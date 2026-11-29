@@ -12,9 +12,11 @@ import { runClientAgentVoiceTurn } from '../src/brain-mode.js';
 import { createClientAgentReachTracker } from '../src/client-agent-reach.js';
 import { agentTimingOf, askClientAgent, buildClientAgentRequest, type ClientAgentResult } from '../src/client-agent.js';
 import { buildCallEndPayload } from '../src/post-call.js';
+import { makeClientAgentTools } from '../tools/client-agent.js';
 import {
   AGENT_MS_METHOD,
   AGENT_STATE_CHANGED,
+  CONVERSATION_ITEM_ADDED,
   FIRST_SOUND_MS_METHOD,
   REPLY_MS_METHOD,
   USER_STATE_CHANGED,
@@ -35,12 +37,13 @@ const CALL_ID = 'f39f8112641da664';
 
 // ── method strings, verbatim (the web pins them)
 assert.equal(AGENT_MS_METHOD, "request sent → answer received (a timeout counts as the time waited), measured by Vox Tamara's server");
-assert.equal(REPLY_MS_METHOD, "end of caller speech → first audio of the real answer (a holding line excluded), measured by Vox Tamara's server");
-assert.equal(FIRST_SOUND_MS_METHOD, "end of caller speech → first audio of anything, a holding line included, measured by Vox Tamara's server");
+assert.equal(REPLY_MS_METHOD, "end of caller speech → first audio of the customer agent's answer (any phrase said while waiting excluded), measured by Vox Tamara's server");
+assert.equal(FIRST_SOUND_MS_METHOD, "end of caller speech → first audio of anything, a phrase said while waiting included, measured by Vox Tamara's server");
 
 // ── the SDK event names used are the SDK's own
 assert.equal(USER_STATE_CHANGED, voice.AgentSessionEventTypes.UserStateChanged);
 assert.equal(AGENT_STATE_CHANGED, voice.AgentSessionEventTypes.AgentStateChanged);
+assert.equal(CONVERSATION_ITEM_ADDED, voice.AgentSessionEventTypes.ConversationItemAdded);
 
 // ── p50 / max rules
 assert.equal(p50([30, 10, 20]), 20, 'odd count: the middle value');
@@ -72,6 +75,7 @@ assert.ok(Number.isInteger(p50([1, 2, 3, 4])!), 'never interpolated');
     totalTurns: 4,
     measuredAgentTurns: 2,
     measuredReplyTurns: 2,
+    unmeasuredReplyTurns: 0,
     measuredFirstSoundTurns: 0,
     agentFailedTurns: 0,
     p50AgentMs: 800,
@@ -92,7 +96,7 @@ assert.ok(Number.isInteger(p50([1, 2, 3, 4])!), 'never interpolated');
   assert.equal(m.p50ReplyMs, 650);
   const none = buildTurnMetrics([]);
   assert.deepEqual(none, {
-    v: 1, turns: [], totalTurns: 0, measuredAgentTurns: 0, measuredReplyTurns: 0, measuredFirstSoundTurns: 0,
+    v: 1, turns: [], totalTurns: 0, measuredAgentTurns: 0, measuredReplyTurns: 0, unmeasuredReplyTurns: 0, measuredFirstSoundTurns: 0,
     agentFailedTurns: 0, p50AgentMs: null, maxAgentMs: null, p50ReplyMs: null, maxReplyMs: null,
     p50FirstSoundMs: null, maxFirstSoundMs: null,
   });
@@ -114,80 +118,83 @@ assert.ok(Number.isInteger(p50([1, 2, 3, 4])!), 'never interpolated');
   assert.ok(l.turns.every((t) => !('agent_ms' in t)), 'latencyMetrics carries no agent_ms');
 }
 
-// ── t_ms relative to the call start; integer ms; reply_ms wiring with the
-// SDK events in the real order (greeting, then two caller turns)
+// ── t_ms relative to the call start; integer ms; per-speech onsets wired
+// from the SDK events in the real order ("own" brain: the answer is the
+// first speech after the caller's turn)
 {
   let clock = 50_000;
-  const tracker = createTurnMetricsTracker({ callStartMs: 50_000, now: () => clock });
+  const tracker = createTurnMetricsTracker({ callStartMs: 50_000, mode: 'own', now: () => clock });
   const session = new EventEmitter();
   wireTurnMetrics(session, tracker);
   const user = (oldState: string, newState: string) => session.emit(USER_STATE_CHANGED, { type: 'user_state_changed', oldState, newState });
   const agent = (oldState: string, newState: string) => session.emit(AGENT_STATE_CHANGED, { type: 'agent_state_changed', oldState, newState });
+  // ConversationItemAdded comes at the END of a speech, with its own onset (seconds)
+  const said = (startedAtMs: number) =>
+    session.emit(CONVERSATION_ITEM_ADDED, {
+      type: 'conversation_item_added',
+      item: { type: 'message', role: 'assistant', content: ['mock'], metrics: { startedSpeakingAt: startedAtMs / 1000 } },
+    });
 
   agent('initializing', 'listening');
   clock = 50_400;
-  agent('listening', 'speaking'); // the greeting: no caller turn yet, ignored
+  agent('listening', 'speaking'); // the greeting: before any caller turn, ignored
   clock = 53_000;
   agent('speaking', 'listening');
+  said(50_400);
   clock = 54_000;
   user('listening', 'speaking');
   clock = 56_250.4;
   user('speaking', 'listening'); // speech_stopped, turn 1
-  clock = 56_600;
   agent('listening', 'thinking');
   clock = 57_100;
-  agent('thinking', 'speaking'); // first reply audio: 849.6 → 850
+  agent('thinking', 'speaking'); // first audio: 849.6 → 850
   clock = 59_000;
   agent('speaking', 'listening');
+  said(57_100);
+  session.emit(CONVERSATION_ITEM_ADDED, { item: { type: 'message', role: 'user', metrics: { startedSpeakingAt: 58 } } }); // a user item: ignored
   clock = 60_000;
   user('listening', 'speaking');
   clock = 61_000;
-  user('speaking', 'listening'); // turn 2
-  clock = 61_300;
-  agent('listening', 'thinking');
-  // the caller speaks again before any reply: turn 2 stays unmeasured
+  user('speaking', 'listening'); // turn 2: the caller speaks again before any reply
   clock = 61_500;
   user('listening', 'speaking');
   clock = 62_000;
   user('speaking', 'listening'); // turn 3
   clock = 62_700;
-  agent('thinking', 'speaking');
-  clock = 63_000;
-  agent('speaking', 'speaking'); // not a transition: ignored
-  // turn 4 ends while the agent is still speaking (overlap): unmeasured
-  user('listening', 'speaking');
+  agent('listening', 'speaking');
   clock = 63_500;
-  user('speaking', 'listening');
+  user('listening', 'speaking'); // turn 4 ends while the agent still speaks
+  user('speaking', 'away'); // 'away' after speaking is a speech_stopped too
   clock = 64_000;
   agent('speaking', 'listening');
+  said(62_700); // arrives after turn 4 started: placed by its onset, in turn 3
   clock = 64_500;
   agent('listening', 'speaking');
-  // 'away' after speaking is a speech_stopped too
-  clock = 70_000;
+  clock = 66_000;
   agent('speaking', 'listening');
-  user('listening', 'speaking');
-  clock = 71_000;
-  user('speaking', 'away');
-  clock = 71_900;
-  agent('listening', 'speaking');
+  said(64_500);
 
-  assert.deepEqual(tracker.turns(), [
+  const turns = tracker.turns();
+  assert.deepEqual(turns, [
     { t_ms: 6250, reply_ms: 850 },
-    { t_ms: 11000 },
+    { t_ms: 11000, replyUnmeasured: true },
     { t_ms: 12000, reply_ms: 700 },
-    { t_ms: 13500 },
-    { t_ms: 21000, reply_ms: 900 },
+    { t_ms: 13500, reply_ms: 1000 },
   ]);
-  for (const t of tracker.turns()) {
+  for (const t of turns) {
     assert.ok(Number.isInteger(t.t_ms));
     if (t.reply_ms !== undefined) assert.ok(Number.isInteger(t.reply_ms));
   }
+  const m = buildLatencyMetrics(turns);
+  assert.equal(m.unmeasuredReplyTurns, 1, 'an unmeasurable turn never vanishes');
+  assert.equal(m.measuredReplyTurns, 3);
+  assert.ok(m.turns.every((t) => !('replyUnmeasured' in t)), 'internal flag never listed');
 }
 
 // ── agent_ms: attributed to the turn during which the request was sent
 {
   let clock = 0;
-  const tracker = createTurnMetricsTracker({ callStartMs: 0, now: () => clock });
+  const tracker = createTurnMetricsTracker({ callStartMs: 0, mode: 'tool', now: () => clock });
   clock = 300;
   tracker.agentAnswered({ agentMs: 250 }); // the opening request, before any turn: not attributed
   clock = 2000;
@@ -262,7 +269,7 @@ assert.ok(Number.isInteger(p50([1, 2, 3, 4])!), 'never interpolated');
 // ── voice mode: the reach tracker forwards agentMs to the turn tracker
 {
   let clock = 1000;
-  const tracker = createTurnMetricsTracker({ callStartMs: 0, now: () => clock });
+  const tracker = createTurnMetricsTracker({ callStartMs: 0, mode: 'tool', now: () => clock });
   const reach = createClientAgentReachTracker({ onAgentTiming: (t) => tracker.agentAnswered(t) });
   tracker.speechStopped();
   clock = 1800;
@@ -287,7 +294,7 @@ assert.ok(Number.isInteger(p50([1, 2, 3, 4])!), 'never interpolated');
 // ── a timeout counts in p50 / max; a network error → agentFailedTurns
 {
   let clock = 0;
-  const tracker = createTurnMetricsTracker({ callStartMs: 0, now: () => clock });
+  const tracker = createTurnMetricsTracker({ callStartMs: 0, mode: 'tool', now: () => clock });
   clock = 1000;
   tracker.speechStopped(); // turn 1: answered in 400
   clock = 1400;
@@ -320,74 +327,200 @@ assert.ok(Number.isInteger(p50([1, 2, 3, 4])!), 'never interpolated');
   assert.ok(m.turns.every((t) => !('agentFailed' in t)), 'agentFailed is never listed');
 }
 
-// ── the holding line: reply_ms after it, first_sound_ms at it, heldWithFiller
-{
-  let clock = 0;
-  const tracker = createTurnMetricsTracker({ callStartMs: 0, now: () => clock });
+// ── the answer = the customer's agent's words (lead and voice), per speech
+const harness = (mode: 'tool' | 'verbatim') => {
+  const h = { clock: 0 };
+  const tracker = createTurnMetricsTracker({ callStartMs: 0, mode, now: () => h.clock });
   const session = new EventEmitter();
   wireTurnMetrics(session, tracker);
-  const user = (oldState: string, newState: string) => session.emit(USER_STATE_CHANGED, { oldState, newState });
-  const agent = (oldState: string, newState: string) => session.emit(AGENT_STATE_CHANGED, { oldState, newState });
+  return {
+    h,
+    tracker,
+    at: (ms: number) => {
+      h.clock = ms;
+    },
+    user: (oldState: string, newState: string) => session.emit(USER_STATE_CHANGED, { oldState, newState }),
+    agent: (oldState: string, newState: string) => session.emit(AGENT_STATE_CHANGED, { oldState, newState }),
+    said: (startedAtMs: number) =>
+      session.emit(CONVERSATION_ITEM_ADDED, { item: { type: 'message', role: 'assistant', metrics: { startedSpeakingAt: startedAtMs / 1000 } } }),
+  };
+};
 
-  agent('initializing', 'listening');
-  // turn 1: slow agent, the holding line plays, then the real answer
-  user('listening', 'speaking');
-  clock = 2000;
-  user('speaking', 'listening');
-  clock = 2300;
-  agent('listening', 'thinking');
-  clock = 3500;
-  tracker.fillerStarted(); // the stall gate is about to say it
-  clock = 3700;
-  agent('thinking', 'speaking'); // the holding line's audio
-  clock = 4800;
-  agent('speaking', 'listening');
-  clock = 5400;
-  agent('listening', 'speaking'); // the real answer
-  clock = 8000;
-  agent('speaking', 'listening');
-  // turn 2: fast answer, no filler
-  user('listening', 'speaking');
-  clock = 10000;
-  user('speaking', 'listening');
-  clock = 10900;
-  agent('listening', 'speaking');
-  clock = 12000;
-  agent('speaking', 'listening');
-  // turn 3: filler, then a different first-sound time
-  user('listening', 'speaking');
-  clock = 14000;
-  user('speaking', 'listening');
-  clock = 15500;
-  tracker.fillerStarted();
-  clock = 15900;
-  agent('listening', 'speaking');
-  clock = 16500;
-  agent('speaking', 'listening');
-  clock = 17000;
-  agent('listening', 'speaking');
+{
+  // lead, the model says its own sentence before the tool: a phrase said while waiting
+  const x = harness('tool');
+  x.agent('initializing', 'listening');
+  x.user('listening', 'speaking');
+  x.at(2000);
+  x.user('speaking', 'listening');
+  x.at(2600);
+  x.agent('listening', 'speaking'); // "let me check" (the model's own)
+  x.at(3400);
+  x.agent('speaking', 'listening');
+  x.said(2600);
+  x.at(4100);
+  x.tracker.answerReady(2100); // tool output with the agent's answer (request started at 2100)
+  x.at(4700);
+  x.agent('listening', 'speaking'); // the answer
+  x.at(7000);
+  x.agent('speaking', 'listening');
+  x.said(4700);
+  assert.deepEqual(x.tracker.turns(), [{ t_ms: 2000, reply_ms: 2700, first_sound_ms: 600, heldWithFiller: true }]);
+}
 
-  const turns = tracker.turns();
+{
+  // lead, no speech before the tool: reply_ms at the post-tool speech, no first_sound_ms
+  const x = harness('tool');
+  x.at(1000);
+  x.user('speaking', 'listening');
+  x.at(1900);
+  x.tracker.answerReady(1050);
+  x.at(2300);
+  x.agent('listening', 'speaking');
+  x.at(3000);
+  x.said(2300);
+  assert.deepEqual(x.tracker.turns(), [{ t_ms: 1000, reply_ms: 1300 }]);
+}
+
+{
+  // lead, our holding line (no chat message) then the answer CHAINED with no gap:
+  // no listening/thinking → speaking in between, the answer's own onset still counts
+  const x = harness('tool');
+  x.at(1000);
+  x.user('speaking', 'listening');
+  x.at(2500);
+  x.tracker.fillerStarted();
+  x.at(2700);
+  x.agent('listening', 'speaking'); // the holding line (addToChatCtx:false)
+  x.at(3200);
+  x.tracker.answerReady(1100);
+  x.at(3900); // the answer starts the very frame the holding line ends: state stays 'speaking'
+  x.agent('speaking', 'speaking');
+  x.at(6000);
+  x.agent('speaking', 'listening');
+  x.said(3900);
+  const turns = x.tracker.turns();
+  assert.deepEqual(turns, [{ t_ms: 1000, reply_ms: 2900, first_sound_ms: 1700, heldWithFiller: true }]);
+  const m = buildTurnMetrics(turns);
+  assert.equal(m.unmeasuredReplyTurns, 0);
+  assert.equal(m.p50ReplyMs, 2900);
+}
+
+{
+  // an ambiguous lead turn: the answer came back after the caller spoke again;
+  // the speech that follows is in the newer turn's window → never guessed
+  const x = harness('tool');
+  x.at(1000);
+  x.user('speaking', 'listening'); // turn 1
+  x.at(2500);
+  x.user('listening', 'speaking');
+  x.at(3000);
+  x.user('speaking', 'listening'); // turn 2, before turn 1's answer
+  x.at(3300);
+  x.tracker.answerReady(1200); // turn 1's request
+  x.at(3600);
+  x.agent('listening', 'speaking');
+  x.at(5000);
+  x.said(3600);
+  const turns = x.tracker.turns();
+  assert.deepEqual(turns, [{ t_ms: 1000, replyUnmeasured: true }, { t_ms: 3000 }]);
+  const m = buildTurnMetrics(turns);
+  assert.equal(m.unmeasuredReplyTurns, 1, 'counted, not dropped');
+  assert.equal(m.measuredReplyTurns, 0);
+  assert.equal(m.p50ReplyMs, null);
+  assert.ok(m.turns.every((t) => !('replyUnmeasured' in t)));
+}
+
+{
+  // lead, a turn the model answers alone (no tool output): no customer answer,
+  // no reply_ms, not counted as unmeasured
+  const x = harness('tool');
+  x.at(1000);
+  x.user('speaking', 'listening');
+  x.at(1600);
+  x.agent('listening', 'speaking');
+  x.said(1600);
+  const m = buildTurnMetrics(x.tracker.turns());
+  assert.deepEqual(m.turns, [{ t_ms: 1000 }]);
+  assert.equal(m.unmeasuredReplyTurns, 0);
+}
+
+{
+  // voice: holding line (a chat message of its own), then the answer;
+  // the first-sound stats cover filler turns only
+  const x = harness('verbatim');
+  x.at(2000);
+  x.user('speaking', 'listening'); // turn 1: slow, held
+  x.at(3500);
+  x.tracker.fillerStarted();
+  x.at(3700);
+  x.agent('listening', 'speaking');
+  x.at(4800);
+  x.agent('speaking', 'listening');
+  x.said(3700); // the holding line's message
+  x.at(5300);
+  x.tracker.answerReady(2100);
+  x.at(5400);
+  x.agent('listening', 'speaking');
+  x.at(8000);
+  x.agent('speaking', 'listening');
+  x.said(5400);
+  x.at(10000);
+  x.user('speaking', 'listening'); // turn 2: fast
+  x.at(10800);
+  x.tracker.answerReady(10100);
+  x.at(10900);
+  x.agent('listening', 'speaking');
+  x.at(12000);
+  x.agent('speaking', 'listening');
+  x.said(10900);
+  x.at(14000);
+  x.user('speaking', 'listening'); // turn 3: held
+  x.at(15500);
+  x.tracker.fillerStarted();
+  x.at(15900);
+  x.agent('listening', 'speaking');
+  x.at(16500);
+  x.agent('speaking', 'listening');
+  x.said(15900);
+  x.at(16900);
+  x.tracker.answerReady(14100);
+  x.at(17000);
+  x.agent('listening', 'speaking');
+  x.said(17000);
+  x.at(20000);
+  x.user('speaking', 'listening'); // turn 4: the agent gave nothing (apology): no answer
+  x.at(22600);
+  x.agent('listening', 'speaking');
+  x.said(22600);
+
+  const turns = x.tracker.turns();
   assert.deepEqual(turns, [
     { t_ms: 2000, reply_ms: 3400, first_sound_ms: 1700, heldWithFiller: true },
     { t_ms: 10000, reply_ms: 900 },
     { t_ms: 14000, reply_ms: 3000, first_sound_ms: 1900, heldWithFiller: true },
+    { t_ms: 20000 },
   ]);
   const m = buildTurnMetrics(turns);
   assert.deepEqual(m.turns[1], { t_ms: 10000, reply_ms: 900 }, 'no first_sound_ms on a no-filler turn');
   assert.equal(m.measuredFirstSoundTurns, 2, 'filler turns only');
   assert.equal(m.p50FirstSoundMs, 1900, 'upper middle of 1700 / 1900, the no-filler 900 excluded');
   assert.equal(m.maxFirstSoundMs, 1900);
-  assert.equal(m.p50ReplyMs, 3000, 'reply over every measured turn: 900 / 3000 / 3400');
+  assert.equal(m.p50ReplyMs, 3000, 'upper middle of 900 / 3000 / 3400');
   assert.equal(m.maxReplyMs, 3400);
+  assert.equal(m.unmeasuredReplyTurns, 0);
   const l = buildLatencyMetrics(turns);
   assert.equal(l.measuredFirstSoundTurns, 2);
   assert.equal(l.p50FirstSoundMs, 1900);
   assert.deepEqual(l.turns[0], { t_ms: 2000, reply_ms: 3400, first_sound_ms: 1700, heldWithFiller: true });
+}
 
-  // a filler with no turn waiting (the greeting, or after the answer) is ignored
-  const idle = createTurnMetricsTracker({ callStartMs: 0, now: () => 100 });
+{
+  // a mark with no turn (the opening, before the caller spoke) is ignored
+  const idle = createTurnMetricsTracker({ callStartMs: 0, mode: 'verbatim', now: () => 100 });
   assert.doesNotThrow(() => idle.fillerStarted());
+  assert.doesNotThrow(() => idle.answerReady(50));
+  idle.assistantSpeech(120);
   assert.deepEqual(idle.turns(), []);
 }
 
@@ -419,6 +552,64 @@ assert.ok(Number.isInteger(p50([1, 2, 3, 4])!), 'never interpolated');
   });
   assert.equal(held, 1, 'one holding line, one hook call');
   assert.deepEqual(said, ['after-hook', 'after-hook'], 'the hook fires before the holding line is spoken');
+}
+
+// ── the answer marks: only when the customer's agent answered
+{
+  const marks: number[] = [];
+  const spoken: string[] = [];
+  const voiceRun = (result: ClientAgentResult) =>
+    runClientAgentVoiceTurn({
+      endpoint: { url: 'https://agent.example.test/hook' },
+      callId: CALL_ID,
+      turnId: 1,
+      language: 'en',
+      callerSaid: 'mock',
+      history: [],
+      speak: async (t) => {
+        spoken.push(`${marks.length}:${t === 'Mock answer.' ? 'answer' : 'other'}`);
+      },
+      ask: (async () => result) as unknown as typeof askClientAgent,
+      stallMs: 10_000,
+      onAnswer: (startedAt) => marks.push(startedAt),
+      log: () => {},
+    });
+  const before = Date.now();
+  await voiceRun({ answer: 'Mock answer.', elapsedMs: 5, agentMs: 4, status: 200 });
+  assert.equal(marks.length, 1);
+  assert.ok(marks[0]! >= before && marks[0]! <= Date.now(), 'the request start');
+  assert.deepEqual(spoken, ['1:answer'], 'marked before the answer is spoken');
+  await voiceRun({ answer: null, elapsedMs: 5, failure: 'network' });
+  assert.equal(marks.length, 1, 'the apology is not an answer: no mark');
+
+  // lead: the tool output carrying the answer
+  const leadMarks: number[] = [];
+  const leadTool = (result: ClientAgentResult) =>
+    makeClientAgentTools({
+      webhook: { url: 'https://agent.example.test/hook' },
+      getCallId: () => CALL_ID,
+      getLanguage: () => 'en',
+      getCallerSaid: async () => 'mock',
+      getHistory: () => [],
+      ask: (async () => result) as unknown as typeof askClientAgent,
+      onAnswer: (startedAt) => leadMarks.push(startedAt),
+    }).ask_client_agent as unknown as { execute: (a: unknown, o: unknown) => Promise<string> };
+  await leadTool({ answer: 'Mock answer.', elapsedMs: 5, agentMs: 4, status: 200 }).execute({ question: 'q' }, {});
+  assert.equal(leadMarks.length, 1, 'tool output with an answer: one mark');
+  await leadTool({ answer: null, elapsedMs: 2500, agentMs: 2500, agentTimedOut: true, failure: 'timeout' }).execute({ question: 'q' }, {});
+  assert.equal(leadMarks.length, 1, 'no answer from the agent: no mark');
+  const throwingMark = makeClientAgentTools({
+    webhook: { url: 'https://agent.example.test/hook' },
+    getCallId: () => CALL_ID,
+    getLanguage: () => 'en',
+    getCallerSaid: async () => 'mock',
+    getHistory: () => [],
+    ask: (async () => ({ answer: 'Mock answer.', elapsedMs: 5, status: 200 })) as unknown as typeof askClientAgent,
+    onAnswer: () => {
+      throw new Error('injected');
+    },
+  }).ask_client_agent as unknown as { execute: (a: unknown, o: unknown) => Promise<string> };
+  assert.match(await throwingMark.execute({ question: 'q' }, {}), /Mock answer\./, 'a throwing mark never changes the tool output');
 }
 
 // ── the log line: numbers only, never words
@@ -478,7 +669,7 @@ assert.equal(latencyMetricsEnabled({ LATENCY_METRICS: 'true' }), true);
   const pOn = buildCallEndPayload({ ...base, extras: on }) as Record<string, unknown>;
   assert.equal('turnMetrics' in pOn, false);
   assert.deepEqual(pOn['latencyMetrics'], {
-    v: 1, turns: [{ t_ms: 6250, reply_ms: 850 }], totalTurns: 1, measuredReplyTurns: 1, measuredFirstSoundTurns: 0,
+    v: 1, turns: [{ t_ms: 6250, reply_ms: 850 }], totalTurns: 1, measuredReplyTurns: 1, unmeasuredReplyTurns: 0, measuredFirstSoundTurns: 0,
     p50ReplyMs: 850, maxReplyMs: 850, p50FirstSoundMs: null, maxFirstSoundMs: null,
   });
 
@@ -494,6 +685,7 @@ assert.equal(latencyMetricsEnabled({ LATENCY_METRICS: 'true' }), true);
       totalTurns: 1,
       measuredAgentTurns: 1,
       measuredReplyTurns: 1,
+      unmeasuredReplyTurns: 0,
       measuredFirstSoundTurns: 0,
       agentFailedTurns: 0,
       p50AgentMs: 400,
@@ -529,18 +721,25 @@ assert.equal(latencyMetricsEnabled({ LATENCY_METRICS: 'true' }), true);
   });
   flaky.speechStopped();
   assert.doesNotThrow(() => flaky.agentStateChanged('speaking'));
-  assert.deepEqual(flaky.turns(), [{ t_ms: 1000 }]);
+  assert.deepEqual(flaky.turns(), [{ t_ms: 1000, replyUnmeasured: true }], 'own brain: counted as unmeasured');
+  assert.doesNotThrow(() => tracker.fillerStarted());
+  assert.doesNotThrow(() => tracker.answerReady(5));
+  assert.doesNotThrow(() => tracker.assistantSpeech(Number.NaN));
 
   const reach = createClientAgentReachTracker({ onAgentTiming: throwing });
   assert.doesNotThrow(() => reach.record(true, { agentMs: 200 }));
   assert.equal(reach.reached, true, 'the reach is unchanged');
 
   const session = new EventEmitter();
-  const broken = { speechStopped: throwing, agentStateChanged: throwing };
+  const broken = { speechStopped: throwing, agentStateChanged: throwing, assistantSpeech: throwing };
   wireTurnMetrics(session, broken);
   assert.doesNotThrow(() => session.emit(USER_STATE_CHANGED, { oldState: 'speaking', newState: 'listening' }));
   assert.doesNotThrow(() => session.emit(AGENT_STATE_CHANGED, { oldState: 'thinking', newState: 'speaking' }));
   assert.doesNotThrow(() => session.emit(USER_STATE_CHANGED, null));
+  assert.doesNotThrow(() =>
+    session.emit(CONVERSATION_ITEM_ADDED, { item: { type: 'message', role: 'assistant', metrics: { startedSpeakingAt: 3 } } }),
+  );
+  assert.doesNotThrow(() => session.emit(CONVERSATION_ITEM_ADDED, null));
 
   const badTurns = [{ get t_ms(): number { throw new Error('injected'); } }] as unknown as MeasuredTurn[];
   assert.equal(callMetricsFields(badTurns, { hasClientAgent: true, latencyMetricsOn: false }), undefined);

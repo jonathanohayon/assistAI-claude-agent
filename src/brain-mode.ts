@@ -226,7 +226,10 @@ export async function runClientAgentVoiceTurn(p: {
   reach?: ClientAgentReachTracker;
   /** The holding line is about to play (turn metrics: src/turn-metrics.ts fillerStarted). */
   onHolding?: () => void;
+  /** The agent's answer is about to be spoken (turn metrics: answerReady). */
+  onAnswer?: (requestStartedAt: number) => void;
 }): Promise<VoiceTurnOutcome> {
+  const requestStartedAt = Date.now();
   let recorded = false;
   const record = (answered: boolean, timing: AgentTiming) => {
     if (recorded) return;
@@ -310,6 +313,13 @@ export async function runClientAgentVoiceTurn(p: {
   }
 
   const answer = result?.answer ?? null;
+  if (answer) {
+    try {
+      p.onAnswer?.(requestStartedAt);
+    } catch {
+      /* turn metrics never change what is said */
+    }
+  }
   try {
     await p.speak(answer ?? apologyLine(p.language));
     return answer ? 'answered' : result ? (result.failure ?? 'shape') : 'error';

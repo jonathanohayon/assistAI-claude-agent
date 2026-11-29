@@ -297,7 +297,7 @@ export default defineAgent<ProcessUserData>({
     // Only T5c lead/voice record into it: tamaravox and the legacy webhook
     // never do, so their payloads are unchanged.
     // Per-turn response times (src/turn-metrics.ts), t_ms from the room join.
-    const turnMetrics = createTurnMetricsTracker({ callStartMs: tConnectDone || phaseT0 });
+    const turnMetrics = createTurnMetricsTracker({ callStartMs: tConnectDone || phaseT0, mode: brainPlan.kind });
     const clientAgentReach = createClientAgentReachTracker({
       onAgentTiming: (timing) => turnMetrics.agentAnswered(timing),
     });
@@ -783,6 +783,7 @@ export default defineAgent<ProcessUserData>({
               isClosed: isSessionClosed,
               reach: clientAgentReach,
               onHolding: () => turnMetrics.fillerStarted(),
+              onAnswer: (startedAt) => turnMetrics.answerReady(startedAt),
             }),
           )
         : null;
@@ -913,6 +914,7 @@ export default defineAgent<ProcessUserData>({
       webhookTurnId += 1;
       const turnId = webhookTurnId;
 
+      const webhookStartedAt = Date.now();
       void (async () => {
         // Filet anti-silence : si le client dépasse ~700 ms, on meuble. Un
         // blanc au téléphone est indistinguable d'une ligne coupée.
@@ -959,6 +961,7 @@ export default defineAgent<ProcessUserData>({
           });
 
           if (result.reply) {
+            turnMetrics.answerReady(webhookStartedAt);
             await speakVerbatim(result.reply);
             return;
           }
@@ -1743,6 +1746,8 @@ export default defineAgent<ProcessUserData>({
         ? makeClientAgentTools({
             webhook: toolEndpoint,
             getCallId: () => currentCallId() ?? 'call',
+            // Turn metrics: the tool output carrying the agent's answer.
+            onAnswer: (startedAt) => turnMetrics.answerReady(startedAt),
             // T5c "lead" only: tamaravox tool calls are not tracked.
             ...(clientAgentLead ? { reach: clientAgentReach } : {}),
             // The same language as "voice", never an "en" default.
