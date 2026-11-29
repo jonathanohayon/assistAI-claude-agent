@@ -65,8 +65,9 @@ export const makeOrdersTools = (ctx: OrdersToolContext) => {
         { headers, timeoutMs: 10_000 },
       );
       if (!res.ok) {
-        const txt = await res.text().catch(() => '');
-        console.log(`[orders] record_order → HTTP ${res.status} ${txt.slice(0, 160)}`);
+        // The status only: the body may echo the order or the tenant.
+        await res.body?.cancel().catch(() => {});
+        console.log(`[orders] record_order → HTTP ${res.status}`);
         return "Je n'ai pas réussi à enregistrer la commande, je réessaie plus tard.";
       }
       return 'Commande enregistrée.';
