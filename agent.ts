@@ -1046,7 +1046,8 @@ export default defineAgent<ProcessUserData>({
       const measured = turnMetrics.turns();
       logTurnLatencies(currentCallId() ?? 'none', measured);
       const metricsFields = callMetricsFields(measured, {
-        hasClientAgent: clientAgentLead || clientAgentVoice,
+        // The mode the call was made in, recorded now (old calls keep their meaning).
+        clientAgentMode: clientAgentLead ? 'lead' : clientAgentVoice ? 'voice' : undefined,
         latencyMetricsOn: latencyMetricsEnabled(),
       });
       const baseExtras = callEndExtras(reached, cfg.connectorRoute);

@@ -103,10 +103,11 @@ export interface ClientAgentResult {
  */
 export function agentTimingOf(result: ClientAgentResult | null | undefined): AgentTiming {
   if (!result) return { failed: true };
+  const answered = Boolean(result.answer);
   if (result.agentMs !== undefined) {
-    return { agentMs: result.agentMs, ...(result.agentTimedOut ? { timedOut: true } : {}) };
+    return { agentMs: result.agentMs, answered, ...(result.agentTimedOut ? { timedOut: true } : {}) };
   }
-  return { failed: true, elapsedMs: result.elapsedMs };
+  return { failed: true, answered, elapsedMs: result.elapsedMs };
 }
 
 /**
