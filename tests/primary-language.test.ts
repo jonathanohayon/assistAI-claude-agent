@@ -1,6 +1,6 @@
 // The account's primary language reaches the call. fetchConfig used to drop
 // `primaryLanguage` from the web payload, so every reader fell back to its own
-// default ('fr' for most, 'en' for the T5c lead tool). Now a supported code is
+// default ('fr' everywhere since #46). Now a supported code is
 // copied; absent or invalid → no key, i.e. today's config byte for byte.
 // Mock data only; every HTTP call is a stubbed fetch.
 // Run with:  npx tsx tests/primary-language.test.ts
@@ -16,6 +16,7 @@ const { geminiLiveOptions, providerLanguageWarning } = await import('../src/real
 const { stallLine } = await import('../src/agent-webhook.js');
 const { apologyLine } = await import('../src/brain-mode.js');
 const { buildClientAgentRequest } = await import('../src/client-agent.js');
+const { callerLanguageOf } = await import('../src/caller-turn.js');
 type FetchedConfig = Awaited<ReturnType<typeof fetchConfig>>;
 
 // ── 1. primaryLanguageField: valid → copied, anything else → no key ──
@@ -68,13 +69,14 @@ for (const origin of ORIGINS) {
 
 // ── 3. Every language-dependent setting of a call, from the config ──
 // The mapping functions are the real ones agent.ts calls. The inline reads in
-// agent.ts (`cfg.primaryLanguage ?? 'fr' | 'en'`) are mirrored here; section 4
+// agent.ts (`cfg.primaryLanguage ?? 'fr'`) are mirrored here; section 4
 // pins them to the source so this table cannot drift from the code.
 const D = DEFAULT_VOICE_PROFILE;
 function settings(cfg: FetchedConfig) {
   const ctx = { model: cfg.model, speed: cfg.speed, primaryLanguage: cfg.primaryLanguage, webhookMode: false };
-  const fr = cfg.primaryLanguage ?? 'fr'; // agent.ts: speakVerbatim, legacy webhook, client-agent voice/opening
-  const en = cfg.primaryLanguage ?? 'en'; // agent.ts: T5c lead tool (getLanguage, holding line)
+  const fr = cfg.primaryLanguage ?? 'fr'; // agent.ts: speakVerbatim, legacy webhook, client-agent opening
+  // agent.ts callerLanguage(): T5c voice turns AND the lead tool (caller not speaking Hebrew).
+  const caller = callerLanguageOf('Bonjour, une question.', cfg.primaryLanguage);
   return {
     openaiTranscriptionLanguage: mapOpenAI(D, ctx).transcriptionLanguage,
     geminiLanguage: mapGemini(D, ctx).language,
@@ -87,13 +89,15 @@ function settings(cfg: FetchedConfig) {
     legacyWebhookLanguage: fr,
     legacyWebhookStall: stallLine(fr),
     clientAgentOpeningLanguage: fr,
-    clientAgentVoiceLanguage: fr,
-    clientAgentVoiceRequest: buildClientAgentRequest({ callId: 'mock', turnId: 1, language: fr, question: 'q', callerSaid: 'q', history: [] }).language,
-    clientAgentVoiceStall: stallLine(fr),
-    clientAgentVoiceApology: apologyLine(fr),
-    leadToolLanguage: en,
-    leadToolStall: stallLine(en),
-    leadToolTtsLanguage: en,
+    clientAgentVoiceLanguage: caller,
+    clientAgentVoiceRequest: buildClientAgentRequest({ callId: 'mock', turnId: 1, language: caller, question: 'q', callerSaid: 'q', history: [] }).language,
+    clientAgentVoiceStall: stallLine(caller),
+    clientAgentVoiceApology: apologyLine(caller),
+    leadToolLanguage: caller,
+    leadToolStall: stallLine(caller),
+    leadToolTtsLanguage: caller,
+    // A Hebrew-speaking caller switches to 'he' whatever the account language.
+    callerSpeaksHebrew: callerLanguageOf('שלום, יש לי שאלה', cfg.primaryLanguage),
   };
 }
 
@@ -114,9 +118,10 @@ const BEFORE = {
   clientAgentVoiceRequest: 'fr',
   clientAgentVoiceStall: 'Un instant, je vérifie.',
   clientAgentVoiceApology: "Désolée, je n'arrive pas à vérifier pour le moment. Pouvez-vous répéter ?",
-  leadToolLanguage: 'en',
-  leadToolStall: 'One moment, let me check.',
-  leadToolTtsLanguage: 'en',
+  leadToolLanguage: 'fr',
+  leadToolStall: 'Un instant, je vérifie.',
+  leadToolTtsLanguage: 'fr',
+  callerSpeaksHebrew: 'he',
 };
 const STALL = { fr: 'Un instant, je vérifie.', he: 'רגע אחד, אני בודקת.', en: 'One moment, let me check.' };
 const APOLOGY = {
@@ -145,6 +150,7 @@ const after = (l: 'fr' | 'he' | 'en') => ({
   leadToolLanguage: l,
   leadToolStall: STALL[l],
   leadToolTtsLanguage: l,
+  callerSpeaksHebrew: 'he',
 });
 
 // Absent / invalid: byte-identical to BEFORE (the snapshot of today's call).
@@ -153,18 +159,19 @@ for (const bad of [ABSENT, null, 'de']) {
 }
 for (const l of ['fr', 'he', 'en'] as const) assert.deepEqual(settings(await load(l)), after(l), `${l}: settings`);
 
-// The fr behaviour change: only the T5c lead-tool sites move ('en' → 'fr').
+// fr accounts: no change anywhere (every reader already defaults to 'fr').
 const frBefore = BEFORE as Record<string, unknown>;
 const frAfter = settings(await load('fr')) as Record<string, unknown>;
 const changedForFr = Object.keys(frAfter).filter((k) => JSON.stringify(frAfter[k]) !== JSON.stringify(frBefore[k]));
-assert.deepEqual(changedForFr, ['leadToolLanguage', 'leadToolStall', 'leadToolTtsLanguage'], 'fr: only the en-fallback sites change');
+assert.deepEqual(changedForFr, [], 'fr: no setting changes');
 
 // ── 4. Source guards: the readers and their fallbacks are the ones above ──
 const agentSrc = readFileSync(new URL('../agent.ts', import.meta.url), 'utf8');
 const count = (s: string) => agentSrc.split(s).length - 1;
-assert.equal(count("cfg.primaryLanguage ?? 'fr'"), 8, "agent.ts: eight 'fr' fallbacks");
-assert.equal(count("cfg.primaryLanguage ?? 'en'"), 3, "agent.ts: three 'en' fallbacks (T5c lead tool)");
-assert.equal(count('cfg.primaryLanguage'), 15, 'agent.ts: no reader outside this table');
+assert.equal(count("cfg.primaryLanguage ?? 'fr'"), 7, "agent.ts: seven 'fr' fallbacks");
+assert.equal(count("cfg.primaryLanguage ?? 'en'"), 0, "agent.ts: no 'en' fallback");
+assert.equal(count('callerLanguageOf('), 1, 'agent.ts: one callerLanguage source (voice + lead)');
+assert.equal(count('cfg.primaryLanguage'), 12, 'agent.ts: no reader outside this table');
 // Per-call context, the pre-rendered opener and the lang_enforce directive do not read it.
 for (const f of ['../src/per-call-context.ts', '../src/greeting-player.ts']) {
   assert.doesNotMatch(readFileSync(new URL(f, import.meta.url), 'utf8'), /primaryLanguage/, `${f} does not read it`);
