@@ -50,6 +50,7 @@ import {
   withKeyFallback,
 } from './src/realtime-provider.js';
 import type { RealtimeProvider } from './src/realtime-provider.js';
+import { chooseSessionVoice, logSessionVoice } from './src/voice-resolution.js';
 import { reportUsage } from './src/usage-report.js';
 import { classifyRealtimeError, createFatalGate, geminiErrorCode } from './src/realtime-errors.js';
 import { reportTurn } from './src/vox-config.js';
@@ -602,6 +603,9 @@ export default defineAgent<ProcessUserData>({
             ? grokOptions(cfg).model
             : cfg.model,
     };
+    // The voice the session really speaks, with its source, logged as one
+    // `[voice]` line after the provider log. Fail-open: today's voice on error.
+    const sessionVoice = chooseSessionVoice(realtimeProvider, cfg, profile);
     const rtModel = realtimeProvider === 'gemini'
       ? new LoggingGeminiModel({
           ...geminiLiveOptions(cfg),
@@ -610,20 +614,20 @@ export default defineAgent<ProcessUserData>({
             automaticActivityDetection: geminiMapped.automaticActivityDetection,
             ...(geminiMapped.activityHandling ? { activityHandling: geminiMapped.activityHandling } : {}),
           },
-          ...(profile.voiceOverrides.gemini ? { voice: profile.voiceOverrides.gemini } : {}),
+          voice: sessionVoice.voice,
         })
       : realtimeProvider === 'xai'
         ? new LoggingGrokModel({
             ...grokOptions(cfg),
             ...(grokMapped.turnDetection ? { turnDetection: grokMapped.turnDetection as never } : {}),
-            ...(profile.voiceOverrides.xai ? { voice: profile.voiceOverrides.xai } : {}),
+            voice: sessionVoice.voice,
           })
         : new LoggingRealtimeModel({
       apiKey,
       baseURL: REALTIME_CONFIG.apiBase,
       model: cfg.model,
       modalities: [...REALTIME_CONFIG.modalities],
-      voice: profile.voiceOverrides.openai ?? cfg.voice,
+      voice: sessionVoice.voice,
       // No temperature: OpenAI Realtime GA rejects it (constructor and
       // session.update alike: `Unknown parameter: 'session.temperature'`).
       speed: oaMapped.speed,
@@ -681,6 +685,7 @@ export default defineAgent<ProcessUserData>({
         ),
       },
     );
+    logSessionVoice(sessionVoice.logLine);
 
     const session = new voice.AgentSession({
       // Pas de VAD local (Silero retiré car saturait le CPU du worker).

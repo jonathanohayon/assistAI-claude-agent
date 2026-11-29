@@ -61,7 +61,7 @@ export const DEFAULT_GEMINI_LIVE_MODEL = 'gemini-3.8-live';
 export const DEFAULT_GEMINI_VOICE = 'Kore';
 
 /** The 30 Gemini Live prebuilt voices (plugin api_proto Voice type). */
-const GEMINI_VOICES = new Set([
+export const GEMINI_VOICES = new Set([
   'Achernar', 'Achird', 'Algenib', 'Algieba', 'Alnilam', 'Aoede', 'Autonoe',
   'Callirrhoe', 'Charon', 'Despina', 'Enceladus', 'Erinome', 'Fenrir', 'Gacrux',
   'Iapetus', 'Kore', 'Laomedeia', 'Leda', 'Orus', 'Pulcherrima', 'Puck',
@@ -162,7 +162,7 @@ export const OPENAI_TO_GROK_VOICE: Record<string, string> = {
   cedar: 'rex', // male
   coral: 'ara', // female
 };
-const GROK_VOICES = new Set([
+export const GROK_VOICES = new Set([
   'altair', 'ara', 'atlas', 'aurora', 'carina', 'castor', 'celeste', 'cosmo',
   'eve', 'helios', 'helix', 'iris', 'kepler', 'leo', 'liora', 'lumen', 'luna',
   'lux', 'naksh', 'orion', 'perseus', 'rex', 'rigel', 'sal', 'sirius', 'ursa',
