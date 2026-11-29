@@ -299,7 +299,7 @@ export default defineAgent<ProcessUserData>({
     // Per-turn response times (src/turn-metrics.ts), t_ms from the room join.
     const turnMetrics = createTurnMetricsTracker({ callStartMs: tConnectDone || phaseT0 });
     const clientAgentReach = createClientAgentReachTracker({
-      onAgentMs: (ms) => turnMetrics.agentAnswered(ms),
+      onAgentTiming: (timing) => turnMetrics.agentAnswered(timing),
     });
     if (voxToolMode) {
       console.log(`[client_agent] tool mode → ${toolEndpoint!.url}`);
@@ -782,6 +782,7 @@ export default defineAgent<ProcessUserData>({
               isStale: turn.isStale,
               isClosed: isSessionClosed,
               reach: clientAgentReach,
+              onHolding: () => turnMetrics.fillerStarted(),
             }),
           )
         : null;
@@ -917,6 +918,7 @@ export default defineAgent<ProcessUserData>({
         // blanc au téléphone est indistinguable d'une ligne coupée.
         const stallTimer = setTimeout(() => {
           // La phrase d'attente ne doit jamais bloquer : on ne l'attend pas.
+          turnMetrics.fillerStarted();
           void speakVerbatim(stallLine(cfg.primaryLanguage ?? 'fr')).catch(
             () => {
               /* jamais bloquant */
@@ -1769,6 +1771,8 @@ export default defineAgent<ProcessUserData>({
                 .speak(line, { voice: cfg.voice, language, ...(cfg.speed ? { speed: cfg.speed } : {}) })
                 .then((audio) => {
                   if (cancelled || isSessionClosed()) return;
+                  // Turn metrics: the next "speaking" is this line, not the answer.
+                  turnMetrics.fillerStarted();
                   session.say(line, { audio, addToChatCtx: false });
                 })
                 .catch((e) => console.warn(`[client_agent] holding line failed: ${(e as Error).message}`));
