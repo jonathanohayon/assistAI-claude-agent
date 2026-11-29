@@ -15,20 +15,33 @@
  * legacy agentWebhook never set it, so their payloads are unchanged.
  */
 
+import type { AgentTiming } from './turn-metrics.js';
+
 export interface ClientAgentReachTracker {
-  /** One finished request to the customer's agent: answered or not. */
-  record(answered: boolean): void;
+  /**
+   * One finished request to the customer's agent: answered or not, and how
+   * it ended for the turn metrics (src/client-agent.ts agentTimingOf).
+   */
+  record(answered: boolean, timing?: AgentTiming): void;
   /** true / false as above; undefined = no attempt (key omitted). */
   readonly reached: boolean | undefined;
 }
 
-export function createClientAgentReachTracker(): ClientAgentReachTracker {
+export function createClientAgentReachTracker(
+  opts: { onAgentTiming?: (timing: AgentTiming) => void } = {},
+): ClientAgentReachTracker {
   let attempts = 0;
   let successes = 0;
   return {
-    record(answered: boolean) {
+    record(answered: boolean, timing?: AgentTiming) {
       attempts += 1;
       if (answered) successes += 1;
+      if (!timing || !opts.onAgentTiming) return;
+      try {
+        opts.onAgentTiming(timing);
+      } catch {
+        /* turn metrics never change the reach */
+      }
     },
     get reached() {
       if (attempts === 0) return undefined;

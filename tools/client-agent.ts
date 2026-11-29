@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import {
   CLIENT_AGENT_STALL_MS,
+  agentTimingOf,
   askClientAgent,
   buildClientAgentRequest,
   toolResultText,
@@ -32,6 +33,11 @@ export interface ClientAgentToolDeps {
    */
   startStall?: () => (() => void) | null;
   /** Monitoring (/api/v1/turns), one call per tool call. */
+  /**
+   * Turn metrics: the customer's agent's answer is being returned as the tool
+   * output (only when there is one). `requestStartedAt` = this call's start.
+   */
+  onAnswer?: (requestStartedAt: number) => void;
   onResult?: (r: ClientAgentResult & { turnId: number; question: string; callerSaid: string; language: string }) => void;
   ask?: typeof askClientAgent;
   /** Connectors B3: one record per tool call (answered or not). */
@@ -63,6 +69,7 @@ export function makeClientAgentTools(deps: ClientAgentToolDeps) {
         .describe("The caller's question, clear and complete in one sentence, with any numbers, names or dates they gave."),
     }),
     execute: async ({ question }) => {
+      const requestStartedAt = Date.now();
       turnId += 1;
       const id = turnId;
       let cancelStall: (() => void) | null = null;
@@ -102,7 +109,7 @@ export function makeClientAgentTools(deps: ClientAgentToolDeps) {
         (cancelStall as (() => void) | null)?.();
         console.log(`[client_agent] turn ${id} → ${result.answer ? 'ok' : result.failure} in ${result.elapsedMs}ms`);
         try {
-          deps.reach?.record(Boolean(result.answer));
+          deps.reach?.record(Boolean(result.answer), agentTimingOf(result));
         } catch {
           /* tracking never changes what the model is told */
         }
@@ -110,6 +117,13 @@ export function makeClientAgentTools(deps: ClientAgentToolDeps) {
           deps.onResult?.({ ...result, turnId: id, question, callerSaid, language });
         } catch {
           /* monitoring never changes what the model is told */
+        }
+        if (result.answer) {
+          try {
+            deps.onAnswer?.(requestStartedAt);
+          } catch {
+            /* turn metrics never change what the model is told */
+          }
         }
         return toolResultText(result);
       } catch (e) {
@@ -121,7 +135,7 @@ export function makeClientAgentTools(deps: ClientAgentToolDeps) {
           /* holding line already gone */
         }
         try {
-          deps.reach?.record(false);
+          deps.reach?.record(false, { failed: true });
         } catch {
           /* tracking never changes what the model is told */
         }

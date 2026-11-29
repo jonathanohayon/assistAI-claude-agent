@@ -93,6 +93,13 @@ import { probeRegionsAtStartup } from './src/region-probe.js';
 import { enterSession, remoteLog } from './src/remote-log.js';
 import { logToolCall } from './src/tool-log.js';
 import { callIdFromRoomName, currentCallId } from './src/session-context.js';
+import {
+  callMetricsFields,
+  createTurnMetricsTracker,
+  latencyMetricsEnabled,
+  logTurnLatencies,
+  wireTurnMetrics,
+} from './src/turn-metrics.js';
 import { extractText } from './src/transcript.js';
 import type {
   ProcessUserData,
@@ -289,7 +296,11 @@ export default defineAgent<ProcessUserData>({
     // `clientAgentReached` in /api/calls/end (src/client-agent-reach.ts).
     // Only T5c lead/voice record into it: tamaravox and the legacy webhook
     // never do, so their payloads are unchanged.
-    const clientAgentReach = createClientAgentReachTracker();
+    // Per-turn response times (src/turn-metrics.ts), t_ms from the room join.
+    const turnMetrics = createTurnMetricsTracker({ callStartMs: tConnectDone || phaseT0, mode: brainPlan.kind });
+    const clientAgentReach = createClientAgentReachTracker({
+      onAgentTiming: (timing) => turnMetrics.agentAnswered(timing),
+    });
     if (voxToolMode) {
       console.log(`[client_agent] tool mode → ${toolEndpoint!.url}`);
     }
@@ -771,6 +782,8 @@ export default defineAgent<ProcessUserData>({
               isStale: turn.isStale,
               isClosed: isSessionClosed,
               reach: clientAgentReach,
+              onHolding: () => turnMetrics.fillerStarted(),
+              onAnswer: (startedAt) => turnMetrics.answerReady(startedAt),
             }),
           )
         : null;
@@ -782,6 +795,9 @@ export default defineAgent<ProcessUserData>({
     session.on(voice.AgentSessionEventTypes.UserStateChanged, (ev) => {
       if ((ev as { oldState?: string }).oldState === 'speaking') callerTurns.speechEnded();
     });
+    // Turn metrics: speech_stopped opens a turn, the next 'speaking' closes
+    // its reply_ms (src/turn-metrics.ts). The tracker never throws.
+    wireTurnMetrics(session, turnMetrics);
     let fromNumber = '';
     let toNumber = origin.kind === 'sip' ? origin.calledNumber : '';
     let recapSent = false;
@@ -859,6 +875,8 @@ export default defineAgent<ProcessUserData>({
       const text = (ev.transcript ?? '').trim();
       // Before the empty check: an empty final transcript ends the turn too.
       callerTurns.finalTranscript(text, ev.itemId);
+      // Turn metrics: an empty caller turn is never blamed on the agent.
+      turnMetrics.callerFinalTranscript(text);
       if (!text) return;
       const entry: TranscriptEntry = { role: 'user', text };
       transcript.push(entry);
@@ -898,11 +916,13 @@ export default defineAgent<ProcessUserData>({
       webhookTurnId += 1;
       const turnId = webhookTurnId;
 
+      const webhookStartedAt = Date.now();
       void (async () => {
         // Filet anti-silence : si le client dépasse ~700 ms, on meuble. Un
         // blanc au téléphone est indistinguable d'une ligne coupée.
         const stallTimer = setTimeout(() => {
           // La phrase d'attente ne doit jamais bloquer : on ne l'attend pas.
+          turnMetrics.fillerStarted();
           void speakVerbatim(stallLine(cfg.primaryLanguage ?? 'fr')).catch(
             () => {
               /* jamais bloquant */
@@ -943,6 +963,7 @@ export default defineAgent<ProcessUserData>({
           });
 
           if (result.reply) {
+            turnMetrics.answerReady(webhookStartedAt);
             await speakVerbatim(result.reply);
             return;
           }
@@ -1024,6 +1045,14 @@ export default defineAgent<ProcessUserData>({
       const reached = clientAgentReach.reached;
       const reachLine = clientAgentReachLogLine(reached, cfg.connectorRoute);
       if (reachLine) console.log(reachLine);
+      const measured = turnMetrics.turns();
+      logTurnLatencies(currentCallId() ?? 'none', measured);
+      const metricsFields = callMetricsFields(measured, {
+        // The mode the call was made in, recorded now (old calls keep their meaning).
+        clientAgentMode: clientAgentLead ? 'lead' : clientAgentVoice ? 'voice' : undefined,
+        latencyMetricsOn: latencyMetricsEnabled(),
+      });
+      const baseExtras = callEndExtras(reached, cfg.connectorRoute);
       await postCallEnd(
         transcript,
         fromNumber,
@@ -1032,7 +1061,7 @@ export default defineAgent<ProcessUserData>({
         origin.kind === 'sip' ? origin.channel : undefined,
         (Date.now() - sessionStartedAt) / 1000,
         engine,
-        callEndExtras(reached, cfg.connectorRoute),
+        metricsFields ? { ...baseExtras, ...metricsFields } : baseExtras,
       );
     };
 
@@ -1720,6 +1749,8 @@ export default defineAgent<ProcessUserData>({
         ? makeClientAgentTools({
             webhook: toolEndpoint,
             getCallId: () => currentCallId() ?? 'call',
+            // Turn metrics: the tool output carrying the agent's answer.
+            onAnswer: (startedAt) => turnMetrics.answerReady(startedAt),
             // T5c "lead" only: tamaravox tool calls are not tracked.
             ...(clientAgentLead ? { reach: clientAgentReach } : {}),
             // The same language as "voice", never an "en" default.
@@ -1748,6 +1779,8 @@ export default defineAgent<ProcessUserData>({
                 .speak(line, { voice: cfg.voice, language, ...(cfg.speed ? { speed: cfg.speed } : {}) })
                 .then((audio) => {
                   if (cancelled || isSessionClosed()) return;
+                  // Turn metrics: the next "speaking" is this line, not the answer.
+                  turnMetrics.fillerStarted();
                   session.say(line, { audio, addToChatCtx: false });
                 })
                 .catch((e) => console.warn(`[client_agent] holding line failed: ${(e as Error).message}`));
