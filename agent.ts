@@ -875,6 +875,8 @@ export default defineAgent<ProcessUserData>({
       const text = (ev.transcript ?? '').trim();
       // Before the empty check: an empty final transcript ends the turn too.
       callerTurns.finalTranscript(text, ev.itemId);
+      // Turn metrics: an empty caller turn is never blamed on the agent.
+      turnMetrics.callerFinalTranscript(text);
       if (!text) return;
       const entry: TranscriptEntry = { role: 'user', text };
       transcript.push(entry);

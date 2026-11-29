@@ -49,10 +49,13 @@
  * - The reply PARTITION (see ReplyCategory): every turn lands in exactly one
  *   of measuredReplyTurns, unmeasuredReplyTurns, agentTimedOutTurns,
  *   agentFailedTurns, turnsWithoutAgent; they sum to totalTurns (all turns,
- *   not only the 50 listed). The LAST request sent during a turn decides.
- *   A timeout is in agentTimedOutTurns for the reply, AND has agent_ms (the
- *   time waited) in the agent stats: measuredAgentTurns = turns with agent_ms
- *   is a separate view. latencyMetrics: measured + unmeasured = total.
+ *   not only the 50 listed). The LAST request sent during a turn decides the
+ *   category. agent_ms = the caller's real wait for the agent: the FIRST
+ *   request sent → the LAST request's outcome (agentTimedOut if ANY request
+ *   timed out, agentRetried when > 1 request). A timeout is in
+ *   agentTimedOutTurns for the reply, AND has agent_ms (the time waited) in
+ *   the agent stats: measuredAgentTurns = turns with agent_ms is a separate
+ *   view. latencyMetrics: measured + unmeasured = total.
  * - turnMetrics.mode = the mode the call was made in ("lead" | "voice"),
  *   recorded at call time from the served clientAgent.
  * - raw integer ms; t_ms is the speech_stopped relative to the call start
@@ -78,8 +81,10 @@ export const MAX_LISTED_TURNS = 50;
 export interface MeasuredTurn {
   t_ms: number;
   agent_ms?: number;
-  /** The request timed out: agent_ms is the time waited. */
+  /** A request of this turn timed out: agent_ms includes the time waited. */
   agentTimedOut?: true;
+  /** More than one request was sent during this turn. */
+  agentRetried?: true;
   reply_ms?: number;
   /** Only when heldWithFiller. */
   first_sound_ms?: number;
@@ -91,16 +96,28 @@ export interface MeasuredTurn {
 
 /**
  * The reply partition: EVERY turn lands in exactly one (turnMetrics):
- * measured + unmeasured + agentTimedOut + agentFailed + withoutAgent = total.
- * Decided by the LAST request sent during the turn:
- * - 'withoutAgent': no request to the customer's agent (the model answered alone);
+ * measured + unmeasured + agentTimedOut + agentFailed + withoutAgent +
+ * callerDiscarded = total. Decided by the LAST request sent during the turn:
+ * - 'callerDiscarded': no request, and nothing the agent should have received:
+ *   the caller's turn was EMPTY (an empty final transcript), or REPLACED
+ *   (overtaken by the caller's next sentence before any request or any reply).
+ *   In voice every turn without a request is this (voice always asks).
+ * - 'withoutAgent': ONLY "the agent should have been asked and wasn't": in
+ *   lead, no request and the model spoke on its own in that turn;
  * - 'agentTimedOut': it timed out (no answer to time; agent_ms = the time waited);
  * - 'agentFailed': no usable answer: network error, refused URL, thrown error,
  *   or a response that was not an answer (non-2xx, bad shape);
  * - 'measured' / 'unmeasured': the agent answered; its speech onset measured or not.
- * latencyMetrics: measured + unmeasured = total (no agent view).
+ * latencyMetrics: measured + unmeasured + callerDiscarded = total (no agent
+ * view; callerDiscarded = an empty turn with no reply).
  */
-export type ReplyCategory = 'measured' | 'unmeasured' | 'agentTimedOut' | 'agentFailed' | 'withoutAgent';
+export type ReplyCategory =
+  | 'measured'
+  | 'unmeasured'
+  | 'agentTimedOut'
+  | 'agentFailed'
+  | 'withoutAgent'
+  | 'callerDiscarded';
 
 /** The mode the call was made in (the served clientAgent's mode, recorded at call time). */
 export type ClientAgentCallMode = 'lead' | 'voice';
@@ -116,6 +133,7 @@ export interface TurnMetricsPayload {
   agentTimedOutTurns: number;
   agentFailedTurns: number;
   turnsWithoutAgent: number;
+  callerTurnsDiscarded: number;
   measuredFirstSoundTurns: number;
   p50AgentMs: number | null;
   maxAgentMs: number | null;
@@ -131,6 +149,7 @@ export interface LatencyMetricsPayload {
   totalTurns: number;
   measuredReplyTurns: number;
   unmeasuredReplyTurns: number;
+  callerTurnsDiscarded: number;
   measuredFirstSoundTurns: number;
   p50ReplyMs: number | null;
   maxReplyMs: number | null;
@@ -188,6 +207,7 @@ export function buildTurnMetrics(turns: MeasuredTurn[], mode: ClientAgentCallMod
       t_ms: t.t_ms,
       ...(t.agent_ms !== undefined ? { agent_ms: t.agent_ms } : {}),
       ...(t.agent_ms !== undefined && t.agentTimedOut ? { agentTimedOut: true as const } : {}),
+      ...(t.agentRetried ? { agentRetried: true as const } : {}),
       ...audioKeys(t),
     })),
     totalTurns: turns.length,
@@ -197,6 +217,7 @@ export function buildTurnMetrics(turns: MeasuredTurn[], mode: ClientAgentCallMod
     agentTimedOutTurns: countOf(turns, 'agentTimedOut'),
     agentFailedTurns: countOf(turns, 'agentFailed'),
     turnsWithoutAgent: countOf(turns, 'withoutAgent'),
+    callerTurnsDiscarded: countOf(turns, 'callerDiscarded'),
     measuredFirstSoundTurns: first.length,
     p50AgentMs: p50(agent),
     maxAgentMs: maxOf(agent),
@@ -215,8 +236,9 @@ export function buildLatencyMetrics(turns: MeasuredTurn[]): LatencyMetricsPayloa
     turns: turns.slice(0, MAX_LISTED_TURNS).map((t) => ({ t_ms: t.t_ms, ...audioKeys(t) })),
     totalTurns: turns.length,
     measuredReplyTurns: reply.length,
-    // no agent view here: every turn is measured or not
-    unmeasuredReplyTurns: turns.length - reply.length,
+    // no agent view here: every turn is measured, discarded, or unmeasured
+    unmeasuredReplyTurns: turns.length - reply.length - countOf(turns, 'callerDiscarded'),
+    callerTurnsDiscarded: countOf(turns, 'callerDiscarded'),
     measuredFirstSoundTurns: first.length,
     p50ReplyMs: p50(reply),
     maxReplyMs: maxOf(reply),
@@ -278,11 +300,20 @@ export type AnswerMode = 'tool' | 'verbatim' | 'own';
 interface OpenTurn {
   t_ms: number;
   stoppedAt: number;
-  agent_ms?: number;
-  agentTimedOut?: true;
-  /** The LAST request sent during this turn: when, and how it ended. */
+  /** Requests sent during this turn. */
+  requests: number;
+  /** The FIRST request's send time: the caller's wait for the agent starts there. */
+  firstSentAt?: number;
+  /** The LAST request sent: when, when it ended, and how. */
   lastSentAt?: number;
+  lastEndAt?: number;
   lastOutcome?: 'answered' | 'timedOut' | 'failed';
+  /** At least one request returned a figure (a response or a timeout). */
+  anyFigure?: true;
+  /** At least one request of the turn timed out. */
+  anyTimedOut?: true;
+  /** The caller's final transcript for this turn was empty. */
+  empty?: true;
   /** Our holding line was started on this turn. */
   holdingLine?: true;
   /** The customer's agent's answer was returned (tool) / is about to be spoken (verbatim). */
@@ -302,6 +333,8 @@ export function createTurnMetricsTracker(opts: { callStartMs: number; mode?: Ans
   /** Per-speech onsets (ms, the speech's own first played frame). */
   const onsets: number[] = [];
   let agentState = 'initializing';
+  /** Turns still waiting for their final transcript, oldest first. */
+  const awaitingFinal: OpenTurn[] = [];
 
   /** The turn whose window [stoppedAt, next stoppedAt) contains `at`. */
   const turnAt = (at: number): OpenTurn | undefined => {
@@ -309,6 +342,19 @@ export function createTurnMetricsTracker(opts: { callStartMs: number; mode?: Ans
     return undefined;
   };
   const latest = (): OpenTurn | undefined => list[list.length - 1];
+
+  /**
+   * Lead, a turn with no request: did the model speak on its own? A speech
+   * that follows an EARLIER turn's answer landing in this window is that
+   * answer, not the model alone.
+   */
+  const modelAlone = (turn: OpenTurn, inWindow: number[]): boolean => {
+    const lateAnswers = list
+      .filter((t) => t !== turn && t.stoppedAt < turn.stoppedAt && t.answerAt !== undefined && t.answerAt >= turn.stoppedAt)
+      .map((t) => t.answerAt!);
+    const cut = lateAnswers.length ? Math.min(...lateAnswers) : Number.POSITIVE_INFINITY;
+    return inWindow.some((o) => o < cut);
+  };
 
   const figuresOf = (turn: OpenTurn, end: number): MeasuredTurn => {
     const inWindow = onsets.filter((o) => o >= turn.stoppedAt && o < end).sort((a, b) => a - b);
@@ -323,18 +369,30 @@ export function createTurnMetricsTracker(opts: { callStartMs: number; mode?: Ans
     const reply = replyAt !== undefined ? asMs(replyAt - turn.stoppedAt) : undefined;
     const first = held && firstAt !== undefined ? asMs(firstAt - turn.stoppedAt) : undefined;
     let category: ReplyCategory;
-    if (mode === 'own') category = reply !== undefined ? 'measured' : 'unmeasured';
-    else {
+    if (mode === 'own') {
+      category = reply !== undefined ? 'measured' : turn.empty ? 'callerDiscarded' : 'unmeasured';
+    } else {
       const outcome = turn.lastOutcome ?? (turn.answerAt !== undefined ? 'answered' : undefined);
       if (outcome === 'answered') category = reply !== undefined ? 'measured' : 'unmeasured';
       else if (outcome === 'timedOut') category = 'agentTimedOut';
       else if (outcome === 'failed') category = 'agentFailed';
-      else category = 'withoutAgent';
+      // No request. Lead: the model spoke on its own in this turn → the agent
+      // should have been asked. Otherwise (empty, replaced, voice) the agent
+      // never had anything to receive.
+      else if (mode === 'tool' && !turn.empty && modelAlone(turn, inWindow)) category = 'withoutAgent';
+      else category = 'callerDiscarded';
     }
+    // The caller's real wait for the agent: the first request sent → the last
+    // request's outcome. Only when some request returned a figure.
+    const agentMs =
+      turn.anyFigure && turn.firstSentAt !== undefined && turn.lastEndAt !== undefined
+        ? asMs(turn.lastEndAt - turn.firstSentAt)
+        : undefined;
     return {
       t_ms: turn.t_ms,
-      ...(turn.agent_ms !== undefined ? { agent_ms: turn.agent_ms } : {}),
-      ...(turn.agentTimedOut ? { agentTimedOut: true as const } : {}),
+      ...(agentMs !== undefined ? { agent_ms: agentMs } : {}),
+      ...(agentMs !== undefined && turn.anyTimedOut ? { agentTimedOut: true as const } : {}),
+      ...(turn.requests > 1 ? { agentRetried: true as const } : {}),
       ...(category === 'measured' && reply !== undefined ? { reply_ms: reply } : {}),
       ...(first !== undefined ? { first_sound_ms: first } : {}),
       ...(held ? { heldWithFiller: true as const } : {}),
@@ -349,9 +407,23 @@ export function createTurnMetricsTracker(opts: { callStartMs: number; mode?: Ans
         const at = now();
         const t_ms = asMs(at - opts.callStartMs);
         if (t_ms === undefined) return;
-        list.push({ t_ms, stoppedAt: at });
+        const turn: OpenTurn = { t_ms, stoppedAt: at, requests: 0 };
+        list.push(turn);
+        awaitingFinal.push(turn);
       } catch {
         /* this turn is just not recorded */
+      }
+    },
+    /**
+     * A final caller transcript (UserInputTranscribed isFinal): it closes the
+     * oldest turn still waiting for one; an empty text marks it empty.
+     */
+    callerFinalTranscript(text: string): void {
+      try {
+        const turn = awaitingFinal.shift();
+        if (turn && !String(text ?? '').trim()) turn.empty = true;
+      } catch {
+        /* unmeasured */
       }
     },
     /** Our holding line is about to play for the current turn. */
@@ -402,8 +474,10 @@ export function createTurnMetricsTracker(opts: { callStartMs: number; mode?: Ans
      * One finished request to the customer's agent. Attributed to the turn
      * during which it was SENT (the last speech_stopped before now − the time
      * waited); a request before any turn (the opening line) is not
-     * attributed. The LAST request sent during a turn decides everything for
-     * that turn: its agent_ms / agentTimedOut and its reply category.
+     * attributed. The LAST request sent during a turn decides its reply
+     * category; its agent_ms runs from the FIRST request sent to the last
+     * request's outcome (the caller's real wait), agentTimedOut if ANY request
+     * timed out, agentRetried when the turn sent more than one.
      */
     agentAnswered(timing: AgentTiming): void {
       try {
@@ -411,16 +485,18 @@ export function createTurnMetricsTracker(opts: { callStartMs: number; mode?: Ans
         // Junk (no figure, not a failure) is ignored.
         if (agentMs === undefined && !timing.failed) return;
         const waited = agentMs ?? asMs(timing.elapsedMs) ?? 0;
-        const sentAt = now() - waited;
+        const endAt = now();
+        const sentAt = endAt - waited;
         const turn = turnAt(sentAt);
         if (!turn) return;
+        turn.requests += 1;
+        if (agentMs !== undefined) turn.anyFigure = true;
+        if (agentMs !== undefined && timing.timedOut) turn.anyTimedOut = true;
+        if (turn.firstSentAt === undefined || sentAt < turn.firstSentAt) turn.firstSentAt = sentAt;
         if (turn.lastSentAt !== undefined && sentAt < turn.lastSentAt) return;
         turn.lastSentAt = sentAt;
+        turn.lastEndAt = endAt;
         turn.lastOutcome = timing.answered ? 'answered' : timing.timedOut ? 'timedOut' : 'failed';
-        if (agentMs !== undefined) turn.agent_ms = agentMs;
-        else delete turn.agent_ms;
-        if (agentMs !== undefined && timing.timedOut) turn.agentTimedOut = true;
-        else delete turn.agentTimedOut;
       } catch {
         /* unmeasured */
       }
