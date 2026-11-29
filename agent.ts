@@ -1717,9 +1717,7 @@ export default defineAgent<ProcessUserData>({
             getCallId: () => currentCallId() ?? 'call',
             // T5c "lead" only: tamaravox tool calls are not tracked.
             ...(clientAgentLead ? { reach: clientAgentReach } : {}),
-            // The same language as "voice", never an "en" default: today
-            // fetchConfig does not copy the web's primaryLanguage into cfg,
-            // so that default was what every "lead" call sent.
+            // The same language as "voice", never an "en" default.
             getLanguage: callerLanguage,
             getCallerSaid: () => callerTurns.callerSaid(),
             getHistory: () =>
