@@ -16,19 +16,30 @@
  */
 
 export interface ClientAgentReachTracker {
-  /** One finished request to the customer's agent: answered or not. */
-  record(answered: boolean): void;
+  /**
+   * One finished request to the customer's agent: answered or not, and the
+   * agent's own time when an answer came back (ClientAgentResult.agentMs).
+   */
+  record(answered: boolean, agentMs?: number): void;
   /** true / false as above; undefined = no attempt (key omitted). */
   readonly reached: boolean | undefined;
 }
 
-export function createClientAgentReachTracker(): ClientAgentReachTracker {
+export function createClientAgentReachTracker(
+  opts: { onAgentMs?: (ms: number) => void } = {},
+): ClientAgentReachTracker {
   let attempts = 0;
   let successes = 0;
   return {
-    record(answered: boolean) {
+    record(answered: boolean, agentMs?: number) {
       attempts += 1;
       if (answered) successes += 1;
+      if (agentMs === undefined || !opts.onAgentMs) return;
+      try {
+        opts.onAgentMs(agentMs);
+      } catch {
+        /* turn metrics never change the reach */
+      }
     },
     get reached() {
       if (attempts === 0) return undefined;

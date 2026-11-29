@@ -102,7 +102,7 @@ export function makeClientAgentTools(deps: ClientAgentToolDeps) {
         (cancelStall as (() => void) | null)?.();
         console.log(`[client_agent] turn ${id} → ${result.answer ? 'ok' : result.failure} in ${result.elapsedMs}ms`);
         try {
-          deps.reach?.record(Boolean(result.answer));
+          deps.reach?.record(Boolean(result.answer), result.agentMs);
         } catch {
           /* tracking never changes what the model is told */
         }

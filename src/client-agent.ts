@@ -85,6 +85,12 @@ export interface ClientAgentResult {
    */
   failure?: 'timeout' | 'http' | 'shape' | 'network' | 'unsafe_url';
   status?: number;
+  /**
+   * The customer's agent's own time, request sent → answer received (around
+   * postToAgent), set only when an HTTP response came back. See
+   * src/turn-metrics.ts AGENT_MS_METHOD.
+   */
+  agentMs?: number;
 }
 
 /**
@@ -115,6 +121,7 @@ export async function askClientAgent(
   const shape = checkUrlShape(webhook.url);
   if (!shape.ok) return refused(shape.reason, startedAt);
 
+  const sentAt = Date.now();
   const outcome = await postToAgent(
     new URL(webhook.url),
     headers,
@@ -123,6 +130,9 @@ export async function askClientAgent(
     opts.deps,
   );
   const elapsedMs = Date.now() - startedAt;
+  // An answer came back (any status): the agent's own time is known.
+  const agentMs = outcome.kind === 'response' ? Date.now() - sentAt : undefined;
+  const timed = agentMs !== undefined ? { agentMs } : {};
 
   if (outcome.kind === 'refused') {
     // A host that does not resolve is a network failure, not an unsafe URL.
@@ -133,9 +143,9 @@ export async function askClientAgent(
 
   // No redirects are followed: a 3xx is a failure, like any non-2xx.
   if (outcome.status < 200 || outcome.status >= 300) {
-    return { answer: null, elapsedMs, failure: 'http', status: outcome.status };
+    return { answer: null, elapsedMs, failure: 'http', status: outcome.status, ...timed };
   }
-  if (outcome.tooLarge) return { answer: null, elapsedMs, failure: 'shape', status: outcome.status };
+  if (outcome.tooLarge) return { answer: null, elapsedMs, failure: 'shape', status: outcome.status, ...timed };
 
   let answer: string | null = null;
   try {
@@ -145,8 +155,8 @@ export async function askClientAgent(
   } catch {
     // non-JSON body → shape failure below
   }
-  if (!answer) return { answer: null, elapsedMs, failure: 'shape', status: outcome.status };
-  return { answer, elapsedMs, status: outcome.status };
+  if (!answer) return { answer: null, elapsedMs, failure: 'shape', status: outcome.status, ...timed };
+  return { answer, elapsedMs, status: outcome.status, ...timed };
 }
 
 /** A refused URL: no request sent, one log with the reason only (no URL, no address). */

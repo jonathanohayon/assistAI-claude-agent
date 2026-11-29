@@ -93,6 +93,13 @@ import { probeRegionsAtStartup } from './src/region-probe.js';
 import { enterSession, remoteLog } from './src/remote-log.js';
 import { logToolCall } from './src/tool-log.js';
 import { callIdFromRoomName, currentCallId } from './src/session-context.js';
+import {
+  callMetricsFields,
+  createTurnMetricsTracker,
+  latencyMetricsEnabled,
+  logTurnLatencies,
+  wireTurnMetrics,
+} from './src/turn-metrics.js';
 import { extractText } from './src/transcript.js';
 import type {
   ProcessUserData,
@@ -289,7 +296,11 @@ export default defineAgent<ProcessUserData>({
     // `clientAgentReached` in /api/calls/end (src/client-agent-reach.ts).
     // Only T5c lead/voice record into it: tamaravox and the legacy webhook
     // never do, so their payloads are unchanged.
-    const clientAgentReach = createClientAgentReachTracker();
+    // Per-turn response times (src/turn-metrics.ts), t_ms from the room join.
+    const turnMetrics = createTurnMetricsTracker({ callStartMs: tConnectDone || phaseT0 });
+    const clientAgentReach = createClientAgentReachTracker({
+      onAgentMs: (ms) => turnMetrics.agentAnswered(ms),
+    });
     if (voxToolMode) {
       console.log(`[client_agent] tool mode → ${toolEndpoint!.url}`);
     }
@@ -782,6 +793,9 @@ export default defineAgent<ProcessUserData>({
     session.on(voice.AgentSessionEventTypes.UserStateChanged, (ev) => {
       if ((ev as { oldState?: string }).oldState === 'speaking') callerTurns.speechEnded();
     });
+    // Turn metrics: speech_stopped opens a turn, the next 'speaking' closes
+    // its reply_ms (src/turn-metrics.ts). The tracker never throws.
+    wireTurnMetrics(session, turnMetrics);
     let fromNumber = '';
     let toNumber = origin.kind === 'sip' ? origin.calledNumber : '';
     let recapSent = false;
@@ -1024,6 +1038,13 @@ export default defineAgent<ProcessUserData>({
       const reached = clientAgentReach.reached;
       const reachLine = clientAgentReachLogLine(reached, cfg.connectorRoute);
       if (reachLine) console.log(reachLine);
+      const measured = turnMetrics.turns();
+      logTurnLatencies(currentCallId() ?? 'none', measured);
+      const metricsFields = callMetricsFields(measured, {
+        hasClientAgent: clientAgentLead || clientAgentVoice,
+        latencyMetricsOn: latencyMetricsEnabled(),
+      });
+      const baseExtras = callEndExtras(reached, cfg.connectorRoute);
       await postCallEnd(
         transcript,
         fromNumber,
@@ -1032,7 +1053,7 @@ export default defineAgent<ProcessUserData>({
         origin.kind === 'sip' ? origin.channel : undefined,
         (Date.now() - sessionStartedAt) / 1000,
         engine,
-        callEndExtras(reached, cfg.connectorRoute),
+        metricsFields ? { ...baseExtras, ...metricsFields } : baseExtras,
       );
     };
 

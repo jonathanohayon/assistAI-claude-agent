@@ -17,6 +17,7 @@
 
 import { POST_CALL_TIMEOUT_MS } from './constants.js';
 import type { CallChannel, TranscriptEntry } from './types.js';
+import type { LatencyMetricsPayload, TurnMetricsPayload } from './turn-metrics.js';
 import { currentCallId } from './session-context.js';
 import { webPost } from './web-api.js';
 
@@ -112,6 +113,10 @@ export interface CallEndExtras {
   clientAgentReached?: boolean;
   /** Opaque token served on connector routes only, echoed unchanged. undefined → key omitted. */
   connectorRoute?: string;
+  /** Per-turn response times, calls with a client agent only (src/turn-metrics.ts). */
+  turnMetrics?: TurnMetricsPayload;
+  /** Reply times on calls without a client agent, behind LATENCY_METRICS. */
+  latencyMetrics?: LatencyMetricsPayload;
 }
 
 /** The /api/calls/end body. Pure, so the exact JSON can be pinned in tests. */
@@ -148,6 +153,10 @@ export function buildCallEndPayload(p: {
     // connector sends exactly the payload it sent before.
     ...(p.extras?.clientAgentReached !== undefined ? { clientAgentReached: p.extras.clientAgentReached } : {}),
     ...(p.extras?.connectorRoute ? { connectorRoute: p.extras.connectorRoute } : {}),
+    // Only when served (src/turn-metrics.ts callMetricsFields): otherwise
+    // the payload is exactly the previous one.
+    ...(p.extras?.turnMetrics ? { turnMetrics: p.extras.turnMetrics } : {}),
+    ...(p.extras?.latencyMetrics ? { latencyMetrics: p.extras.latencyMetrics } : {}),
   };
 }
 

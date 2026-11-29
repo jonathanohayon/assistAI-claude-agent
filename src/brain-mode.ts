@@ -224,10 +224,10 @@ export async function runClientAgentVoiceTurn(p: {
   reach?: ClientAgentReachTracker;
 }): Promise<VoiceTurnOutcome> {
   let recorded = false;
-  const record = (answered: boolean) => {
+  const record = (answered: boolean, agentMs?: number) => {
     if (recorded) return;
     recorded = true;
-    p.reach?.record(answered);
+    p.reach?.record(answered, agentMs);
   };
   const log = p.log ?? console.log;
   const gate = p.stallGate ?? createStallGate();
@@ -284,7 +284,7 @@ export async function runClientAgentVoiceTurn(p: {
   // Reached = the customer's agent answered. A reply dropped as stale, or not
   // spoken because the session closed or speech failed, still counts: the
   // agent DID answer, it is the call that moved on.
-  record(Boolean(result?.answer));
+  record(Boolean(result?.answer), result?.agentMs);
 
   if (closed()) return discarded();
   log(
@@ -340,7 +340,7 @@ export async function clientAgentOpening(p: {
       { budgetMs: CLIENT_AGENT_VOICE_BUDGET_MS },
     );
     log(`[client_agent] opening → ${result.answer ? 'ok' : result.failure} in ${result.elapsedMs}ms`);
-    p.reach?.record(Boolean(result.answer));
+    p.reach?.record(Boolean(result.answer), result.agentMs);
     return result.answer;
   } catch (e) {
     p.reach?.record(false);
