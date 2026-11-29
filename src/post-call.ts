@@ -101,8 +101,9 @@ export async function postCampaignResult(
     );
     return;
   }
-  const body = await res.text().catch(() => '');
-  console.log(`[campaign] /api/agent/campaign-result → ${res.status} ${body.slice(0, 160)}`);
+  // Status + ids only: the response body can carry the tenant's id / e-mail.
+  await res.body?.cancel().catch(() => {});
+  console.log(`[campaign] /api/agent/campaign-result → ${res.status} campaign=${campaignId} contact=${contactId}`);
 }
 
 /** Optional call-end fields; each key is sent only when defined. */
@@ -213,8 +214,8 @@ export async function postCallEnd(
     );
     return;
   }
-  const body = await res.text().catch(() => '');
-  console.log(
-    `[recap] /api/calls/end → ${res.status} ${body.slice(0, 200)}`,
-  );
+  // Status + callId only: the response body carries the tenant's id and
+  // e-mail in clear, so it is never logged.
+  await res.body?.cancel().catch(() => {});
+  console.log(`[recap] /api/calls/end → ${res.status} call=${payload.callId ?? 'none'}`);
 }
