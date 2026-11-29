@@ -37,6 +37,7 @@ import { voxBrainInstructions } from './vox-brain.js';
 import { webGet } from './web-api.js';
 import { parseClientProfile } from './client-profile.js';
 import { clientAgentField } from './brain-mode.js';
+import { connectorRouteField } from './client-agent-reach.js';
 
 /**
  * Permissif par défaut — si le fetch échoue ou si l'admin n'a pas encore
@@ -264,6 +265,9 @@ export async function fetchConfig(
       // Strictly inert until the web serves it: copied only when it is an
       // object with a `centres` array; otherwise no key at all (today's cfg).
       ...businessField((data as Record<string, unknown>)['business']),
+      // Connectors B3: opaque token, served on connector routes only; echoed
+      // unchanged in /api/calls/end. Non-string → absent. Never logged.
+      ...connectorRouteField((data as Record<string, unknown>)['connectorRoute']),
       // exactOptionalPropertyTypes refuse 'undefined' explicite ; on
       // omet la clé si vide pour ne pas planter le typing.
       ...(data.perCallContextTemplate !== undefined
