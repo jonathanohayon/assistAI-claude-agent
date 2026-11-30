@@ -171,9 +171,12 @@ const count = (s: string) => agentSrc.split(s).length - 1;
 assert.equal(count("cfg.primaryLanguage ?? 'fr'"), 7, "agent.ts: seven 'fr' fallbacks");
 assert.equal(count("cfg.primaryLanguage ?? 'en'"), 0, "agent.ts: no 'en' fallback");
 assert.equal(count('callerLanguageOf('), 1, 'agent.ts: one callerLanguage source (voice + lead)');
-assert.equal(count('cfg.primaryLanguage'), 12, 'agent.ts: no reader outside this table');
-// Per-call context, the pre-rendered opener and the lang_enforce directive do not read it.
-for (const f of ['../src/per-call-context.ts', '../src/greeting-player.ts']) {
+assert.equal(count('cfg.primaryLanguage'), 13, 'agent.ts: no reader outside this table');
+// The per-call context reads it for the days-ahead list only (its own 'fr' fallback,
+// tests/days-ahead.test.ts); the rest of that context stays language-blind.
+assert.equal(count('buildPerCallContext(localFromNumber, cfg.perCallContextTemplate, cfg.primaryLanguage)'), 1, 'agent.ts: days-ahead language');
+// The pre-rendered opener and the lang_enforce directive do not read it.
+for (const f of ['../src/greeting-player.ts']) {
   assert.doesNotMatch(readFileSync(new URL(f, import.meta.url), 'utf8'), /primaryLanguage/, `${f} does not read it`);
 }
 assert.match(agentSrc, /'🇮🇱 RÉPONDS EN HÉBREU\.'\s*:\s*'🇫🇷 RÉPONDS DANS LA LANGUE DE LA CLIENTE\.'/, 'lang_enforce is sniffed, not configured');
