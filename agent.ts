@@ -1676,7 +1676,7 @@ export default defineAgent<ProcessUserData>({
     // le template per-plan ou le fallback) — assemblé par
     // src/per-call-context.ts, extrait verbatim de l'inline historique.
     const { perCallContext: basePerCallContext, callerHintBlock } =
-      buildPerCallContext(localFromNumber, cfg.perCallContextTemplate);
+      buildPerCallContext(localFromNumber, cfg.perCallContextTemplate, cfg.primaryLanguage);
     // Loyalty v1: one line on a known caller ('' otherwise → unchanged).
     const loyaltyLine = clientProfileLine(cfg.clientProfile ?? null);
     const PER_CALL_CONTEXT = loyaltyLine

@@ -14,8 +14,7 @@
  * le modèle realtime n'a aucune notion d'horloge et hallucine ou demande.
  * La date est en français long pour une lecture naturelle.
  */
-function nowJerusalem(): { dateFr: string; time: string; isoDate: string } {
-  const d = new Date();
+function nowJerusalem(d: Date): { dateFr: string; time: string; isoDate: string } {
   const dateFr = new Intl.DateTimeFormat('fr-FR', {
     timeZone: 'Asia/Jerusalem',
     weekday: 'long',
@@ -41,7 +40,7 @@ function nowJerusalem(): { dateFr: string; time: string; isoDate: string } {
 // Fallback hardcodé si le web ne renvoie pas perCallContextTemplate
 // (ex. version /api/agent/config trop ancienne). Identique au default
 // côté web (lib/agent-prompt-defaults.ts DEFAULT_PER_CALL_CONTEXT_TEMPLATE).
-const FALLBACK_PCC_TEMPLATE = `
+export const FALLBACK_PCC_TEMPLATE = `
 ──────────────────────────────────────────
 **CONTEXTE TEMPOREL (Asia/Jerusalem)**
 - Aujourd'hui : {date_fr} (\`{iso_date}\`)
@@ -89,34 +88,161 @@ Le numéro de la cliente qui appelle = \`${localFromNumber}\` (format local, ce 
     : '(Pas de numéro caller détecté — caller-ID withheld ou session web LiveTest sans caller phone. Demande à la cliente son numéro normalement.)';
 }
 
+/** The languages the days-ahead list is rendered in; anything else → fr. */
+export type DaysAheadLanguage = 'fr' | 'he' | 'en';
+
+const DAYS_AHEAD_WORDS: Record<
+  DaysAheadLanguage,
+  { locale: string; today: string; tomorrow: string; header: string; rule: string }
+> = {
+  fr: {
+    locale: 'fr-FR',
+    today: "Aujourd'hui : ",
+    tomorrow: 'Demain : ',
+    header: '**PROCHAINS JOURS (Asia/Jerusalem)**',
+    rule: 'Pour dire une date à voix haute, recopie-la de cette liste ; ne la recalcule jamais.',
+  },
+  en: {
+    locale: 'en-US',
+    today: 'Today: ',
+    tomorrow: 'Tomorrow: ',
+    header: '**NEXT DAYS (Asia/Jerusalem)**',
+    rule: 'To say a date aloud, copy it from this list; never compute it.',
+  },
+  he: {
+    locale: 'he-IL',
+    today: 'היום: ',
+    tomorrow: 'מחר: ',
+    header: '**הימים הקרובים (Asia/Jerusalem)**',
+    rule: 'כדי לומר תאריך בקול, יש להעתיק אותו מהרשימה הזאת; אסור לחשב אותו.',
+  },
+};
+
+/** 'fr' | 'he' | 'en' as served; unknown, missing or null → 'fr'. */
+export function daysAheadLanguage(raw: unknown): DaysAheadLanguage {
+  return raw === 'he' || raw === 'en' ? raw : 'fr';
+}
+
+const ISO_JERUSALEM = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Jerusalem',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+/**
+ * The spoken label of one calendar day in the account language
+ * ("mardi 1er décembre 2026", "Tuesday, December 1, 2026",
+ * "יום שלישי, 1 בדצמבר 2026"). `instant` is noon UTC of that day, i.e.
+ * 14:00 or 15:00 in Jerusalem: always the same calendar day, DST or not.
+ */
+function spokenDay(instant: Date, lang: DaysAheadLanguage): string {
+  const parts = new Intl.DateTimeFormat(DAYS_AHEAD_WORDS[lang].locale, {
+    timeZone: 'Asia/Jerusalem',
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  }).formatToParts(instant);
+  // French ordinal for the first of the month: "1er décembre".
+  return parts
+    .map((p) => (lang === 'fr' && p.type === 'day' && p.value === '1' ? '1er' : p.value))
+    .join('');
+}
+
+/**
+ * The `{days_ahead}` block: today, then the next 7 days starting tomorrow,
+ * one line each with the ISO date the tools take, then one rule line, all in
+ * the account language. Today's Jerusalem date is the anchor; the following
+ * days are calendar steps on that date (noon UTC), so a DST change or a call
+ * just before/after Jerusalem midnight cannot shift or repeat a day.
+ */
+export function renderDaysAhead(now: Date, language: unknown): string {
+  const lang = daysAheadLanguage(language);
+  const words = DAYS_AHEAD_WORDS[lang];
+  const [y, m, d] = ISO_JERUSALEM.format(now).split('-').map(Number) as [number, number, number];
+  const lines: string[] = [];
+  for (let i = 0; i <= 7; i++) {
+    const instant = new Date(Date.UTC(y, m - 1, d + i, 12));
+    const iso = ISO_JERUSALEM.format(instant);
+    const label = i === 0 ? words.today : i === 1 ? words.tomorrow : '';
+    lines.push(`- ${label}${spokenDay(instant, lang)} (\`${iso}\`)`);
+  }
+  lines.push(words.rule);
+  return lines.join('\n');
+}
+
+/** The header line put above the block when it is auto-appended. */
+export function daysAheadHeader(language: unknown): string {
+  return DAYS_AHEAD_WORDS[daysAheadLanguage(language)].header;
+}
+
+/**
+ * Where to auto-insert the block in a template that has no `{days_ahead}`:
+ * right after the separator line (only "─" characters) that closes the time
+ * block, i.e. the first such line after the line holding `{time}`. Returns
+ * the index just past that line, or -1 when it cannot be located (no
+ * `{time}`, no closing separator) → the caller appends at the end.
+ */
+function timeBlockEnd(template: string): number {
+  const timeAt = template.indexOf('{time}');
+  if (timeAt < 0) return -1;
+  let lineStart = template.indexOf('\n', timeAt);
+  while (lineStart >= 0) {
+    const next = template.indexOf('\n', lineStart + 1);
+    const lineEnd = next < 0 ? template.length : next;
+    const line = template.slice(lineStart + 1, lineEnd).trim();
+    if (line.length > 0 && /^─+$/.test(line)) return lineEnd;
+    lineStart = next;
+  }
+  return -1;
+}
+
 /**
  * Assemble le PER_CALL_CONTEXT final : substitue les placeholders runtime
- * (`{date_fr}`, `{iso_date}`, `{time}`, `{caller_hint_block}`) dans le
- * template per-plan (ou le fallback). Si un placeholder est absent du
- * template, no-op silencieux.
+ * (`{date_fr}`, `{iso_date}`, `{time}`, `{caller_hint_block}`,
+ * `{days_ahead}`) dans le template per-plan (ou le fallback). Si un
+ * placeholder est absent du template, no-op silencieux, except
+ * `{days_ahead}`: a template without it (every template written before it
+ * existed) gets the block auto-inserted after its time block, or at the end.
+ * Nothing else in the output changes.
  *
  * @param localFromNumber  Numéro de l'appelant en format local israélien
  *                         (déjà converti via `toIsraeliLocal`), '' si inconnu.
  * @param templateOverride `cfg.perCallContextTemplate` (édité depuis /admin),
  *                         undefined/vide → fallback hardcodé.
+ * @param language         The account's primary language (fr / he / en;
+ *                         anything else → fr), for the days-ahead block only.
+ * @param now              The clock (tests pass a fixed one).
  * @returns `perCallContext` (system message complet) + `callerHintBlock`
  *          (exposé séparément pour le snapshot chatctx de debug).
  */
 export function buildPerCallContext(
   localFromNumber: string,
   templateOverride: string | undefined,
+  language?: unknown,
+  now: Date = new Date(),
 ): { perCallContext: string; callerHintBlock: string } {
-  const now = nowJerusalem();
+  const clock = nowJerusalem(now);
   const callerHintBlock = buildCallerHintBlock(localFromNumber);
   const pccTemplate = templateOverride?.trim() || FALLBACK_PCC_TEMPLATE;
-  const perCallContext = pccTemplate
-    .replaceAll('{date_fr}', now.dateFr)
-    .replaceAll('{iso_date}', now.isoDate)
-    .replaceAll('{time}', now.time)
+  const daysAhead = renderDaysAhead(now, language);
+  let template = pccTemplate;
+  if (!pccTemplate.includes('{days_ahead}')) {
+    const insert = `\n\n${daysAheadHeader(language)}\n{days_ahead}`;
+    const at = timeBlockEnd(pccTemplate);
+    template = at < 0 ? `${pccTemplate}${insert}` : `${pccTemplate.slice(0, at)}${insert}${pccTemplate.slice(at)}`;
+  }
+  // `{days_ahead}` first: its value holds no placeholder, and the caller block
+  // (substituted last, as before) can never be rewritten by it.
+  const perCallContext = template
+    .replaceAll('{days_ahead}', daysAhead)
+    .replaceAll('{date_fr}', clock.dateFr)
+    .replaceAll('{iso_date}', clock.isoDate)
+    .replaceAll('{time}', clock.time)
     .replaceAll('{caller_hint_block}', callerHintBlock);
   return { perCallContext, callerHintBlock };
 }
-
 
 /**
  * Session instructions = the static tenant prompt, then the per-call context
