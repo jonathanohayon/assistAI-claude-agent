@@ -240,7 +240,18 @@ const base = { center: 'jerusalem', label: 'Jérusalem', dates: [{ date: '2026-1
 // old web (no new keys): exactly today's text
 assert.equal(formatListDates(base), 'Prochaines dates ouvertes à Jérusalem : mardi 2026-11-24.');
 assert.equal(formatListDates({ ...base, dates: [] }), 'Aucune date trouvée pour Jérusalem.');
-assert.equal(formatListDates({ ...base, error: 'boom' }), 'Erreur : boom');
+{
+  // a bare error code is never handed to the model: neutral text, code in the log
+  const realLog = console.log;
+  const seen: string[] = [];
+  console.log = (...a: unknown[]) => void seen.push(a.map(String).join(' '));
+  try {
+    assert.equal(formatListDates({ ...base, error: 'boom' }), 'Impossible pour le moment.');
+  } finally {
+    console.log = realLog;
+  }
+  assert.deepEqual(seen, ['[calendar] unspeakable refusal boom']);
+}
 // new web, asked date open
 assert.equal(
   formatListDates({ ...base, requested_date: '2026-11-24', requested_date_open: true }),
