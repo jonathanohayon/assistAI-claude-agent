@@ -1,6 +1,6 @@
 // The booking tools offer the account's own places, never the first
 // customer's centres. Covers: no first-customer fact in ANY tool definition
-// the worker registers; the location_id → location resolution table; the
+// the worker registers; the place → location resolution table; the
 // exact request bodies (`location` always present, `center` never); the old
 // web's list-dates 400 reaching the model only as the neutral line; the
 // inert `business` pass-through in the config fetcher.
@@ -112,12 +112,14 @@ for (const [name, tool] of Object.entries(allTools)) {
     assert.doesNotMatch(text, EXTRA_FACTS, `${name} ${what} names a first-customer fact`);
   }
 }
-// No booking tool takes a `center` any more; the place-aware ones take location_id.
+// No booking tool takes a `center` any more; the place-aware ones take a place
+// NAME (`place`), never an id (`location_id` is internal to the worker).
 for (const name of ['list_available_dates', 'check_availability', 'book_appointment', 'reschedule_appointment']) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const props = (llm.toJsonSchema(allTools[name]!.parameters as any) as { properties: Record<string, unknown> }).properties;
   assert.ok(!('center' in props), `${name} still takes center`);
-  assert.ok('location_id' in props, `${name} takes location_id`);
+  assert.ok('place' in props, `${name} takes place`);
+  assert.ok(!('location_id' in props), `${name} never shows location_id to the model`);
 }
 
 // ---- 2. the resolution table ----
@@ -199,9 +201,9 @@ const expectBody = (body: Record<string, unknown>, location: string | null, labe
 for (const [places, idArgs, expected, label, expectedId] of [
   [[], {}, null, 'zero places, id omitted', null],
   [ONE, {}, 'Mock Place A', 'one place, id omitted', 'loc_a'],
-  [ONE, { location_id: 'loc_a' }, 'Mock Place A', 'one place, known id', 'loc_a'],
-  [TWO, { location_id: 'loc_b' }, 'Mock Place B', 'two places, known id', 'loc_b'],
-  [TWO, { location_id: 'Mock Place B' }, 'Mock Place B', 'two places, name given', 'loc_b'],
+  [ONE, { place: 'Mock Place A' }, 'Mock Place A', 'one place, known name', 'loc_a'],
+  [TWO, { place: 'Mock Place B' }, 'Mock Place B', 'two places, known name', 'loc_b'],
+  [TWO, { place: 'mock place b' }, 'Mock Place B', 'two places, free-text name', 'loc_b'],
 ] as const) {
   const tools = toolsWith([...places]);
   for (const [name, path, args] of CALLS) {
@@ -215,16 +217,16 @@ for (const [places, idArgs, expected, label, expectedId] of [
 }
 // The full body of a booking with one known place.
 sent = [];
-await run(toolsWith(ONE).book_appointment, { ...CALLS[2][2], location_id: 'loc_a' });
+await run(toolsWith(ONE).book_appointment, { ...CALLS[2][2], place: 'Mock Place A' });
 assert.deepEqual(Object.keys(sent[0]!.body).sort(), ['date', 'duration', 'location', 'location_id', 'name', 'phone', 'time']);
 
-// Two places, unknown id → the neutral ask, and no request at all.
+// Two places, unknown name → the neutral ask, and no request at all.
 {
   const tools = toolsWith(TWO);
   for (const [name, , args] of CALLS) {
     sent = [];
-    assert.equal(await run(tools[name], { ...args, location_id: 'natanya' }), UNKNOWN_PLACE, `${name}: unknown id`);
-    assert.equal(sent.length, 0, `${name}: nothing sent for an unknown id`);
+    assert.equal(await run(tools[name], { ...args, place: 'natanya' }), UNKNOWN_PLACE, `${name}: unknown name`);
+    assert.equal(sent.length, 0, `${name}: nothing sent for an unknown name`);
   }
   // Two places, id omitted: booking asks; the others send location null.
   sent = [];

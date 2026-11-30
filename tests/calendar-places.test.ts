@@ -1,7 +1,8 @@
 // G1 per-place opening hours, worker side. Covers: `calendarPlaces` read and
 // validated by the config fetcher (malformed → no place, never a crash);
 // the booking tools' places come from it, the business tools stay off; a
-// resolved place sends both `location_id` and `location`; with no place the
+// model chooses a place by NAME only and never sees an id; a resolved place
+// sends both `location_id` and `location`; with no place the
 // request bodies are byte-identical to before; the four place / hours
 // refusals are spoken verbatim, a 7+ digit run still falls back to neutral.
 // Run with:  npx tsx tests/calendar-places.test.ts
@@ -156,12 +157,13 @@ for (const [name, args] of CALLS) {
   assert.equal(sent[0]!.raw, BEFORE[name], `${name}: body byte-identical with no place`);
 }
 
-// A resolved place (by id or by name): both location_id and location.
-for (const locationId of ['loc_b', 'mock place b']) {
+// A place chosen by name (exact or free text): the worker resolves the id
+// and sends both location_id and location.
+for (const locationId of ['Mock Place B', ' mock place b ']) {
   for (const [name, args] of CALLS) {
     sent = [];
     reply = { status: 200, body: OK };
-    await run(toolsWith([PLACE_A, PLACE_B])[name], { ...args, location_id: locationId });
+    await run(toolsWith([PLACE_A, PLACE_B])[name], { ...args, place: locationId });
     const body = JSON.parse(sent[0]!.raw) as Record<string, unknown>;
     assert.equal(body['location_id'], 'loc_b', `${name} (${locationId}): location_id`);
     assert.equal(body['location'], 'Mock Place B', `${name} (${locationId}): location`);
@@ -169,10 +171,11 @@ for (const locationId of ['loc_b', 'mock place b']) {
   }
 }
 
-// The place-aware tools list the account's places and tell the model to ask
-// which one on location_required. (location_id's own description never
-// reaches the model: a nullish parameter's description is dropped from the
-// JSON schema, hence the list lives in the tool description.)
+// The place-aware tools list the account's place NAMES and tell the model to
+// ask which one on location_required. (A nullish parameter's own description
+// is dropped from the JSON schema, hence the list lives in the tool
+// description.) The `place` schema offers the names as an enum and still
+// accepts free text.
 const tools = toolsWith([PLACE_A, PLACE_B]);
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const schemaOf = (t: any) => JSON.stringify(llm.toJsonSchema(t.parameters));
@@ -180,8 +183,45 @@ assert.ok(!schemaOf(tools.book_appointment).includes('places'), 'nullish descrip
 for (const name of ['book_appointment', 'check_availability', 'list_available_dates', 'reschedule_appointment'] as const) {
   const d = tools[name].description;
   assert.match(d, /location_required\), DEMANDE à la personne lequel de nos lieux/, name);
-  assert.ok(d.endsWith(' Nos lieux : "Mock Place A" (location_id loc_a), "Mock Place B" (location_id loc_b).'), name);
+  assert.ok(d.endsWith(' Nos lieux : "Mock Place A", "Mock Place B".'), name);
   assert.doesNotMatch(toolsWith([])[name].description, /Nos lieux/, `${name} without places`);
+  assert.match(schemaOf(tools[name]), /"enum":\["Mock Place A","Mock Place B"\]/, `${name}: names enum`);
+  const callArgs = CALLS.find((c) => c[0] === name)![1];
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const parsed = (tools[name].parameters as any).safeParse({ ...callArgs, place: 'somewhere else' });
+  assert.ok(parsed.success, `${name}: free text accepted`);
+}
+
+// ---- 3b. with places served, no place id ever reaches the model ----
+
+const IDS = /loc_a|loc_b|location_id/;
+for (const [name, t] of Object.entries(tools)) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const tool = t as any;
+  assert.doesNotMatch(tool.description, IDS, `${name}: description holds an id`);
+  assert.doesNotMatch(schemaOf(tool), IDS, `${name}: schema holds an id`);
+}
+// Tool outputs across the replies the tools turn into text (mock web replies
+// carry names only, as the web does).
+const OUTPUT_REPLIES: Array<{ status: number; body: unknown }> = [
+  { status: 200, body: OK },
+  { status: 200, body: { location: 'Mock Place B', dates: [{ date: '2030-01-07', weekday: 'mardi' }], requested_date: '2030-01-07', requested_date_open: true } },
+  { status: 200, body: { date: '2030-01-07', location: 'Mock Place B', available_slots: ['10:00'] } },
+  { status: 200, body: { date: '2030-01-07', location: 'Mock Place B', available_slots: [] } },
+  { status: 409, body: { error: 'slot_conflict', message: 'Slot taken. Free: 11:00.' } },
+  { status: 409, body: { error: 'closed_day' } },
+  { status: 409, body: { error: 'location_required' } },
+  { status: 400, body: { error: 'unknown_location' } },
+  { status: 409, body: { error: 'outside_hours', message: 'Open from 09:00 to 17:00.' } },
+];
+for (const r of OUTPUT_REPLIES) {
+  for (const [name, args] of CALLS) {
+    for (const place of [undefined, 'Mock Place B', 'nowhere']) {
+      reply = r;
+      const out = await run(tools[name], { ...args, place });
+      assert.doesNotMatch(out, IDS, `${name} output holds an id: ${out}`);
+    }
+  }
 }
 
 // ---- 4. the four refusals: allowlisted, spoken verbatim ----
@@ -203,12 +243,22 @@ const REFUSALS = [
 for (const [status, body] of REFUSALS) {
   for (const [name, args] of CALLS) {
     reply = { status, body };
-    assert.equal(await run(tools[name], { ...args, location_id: 'loc_a' }), body.message, `${name} ${body.error}`);
+    assert.equal(await run(tools[name], { ...args, place: 'Mock Place A' }), body.message, `${name} ${body.error}`);
   }
 }
-// without a message: the short refusal text (the code), never a crash
-reply = { status: 409, body: { error: 'closed_day' } };
-assert.equal(await run(tools.book_appointment, { ...CALLS[2][1], location_id: 'loc_a' }), 'Impossible : closed_day');
+// without a usable message (absent, empty, not a string): the neutral text,
+// never the code, for each of the four codes, on every tool
+for (const code of ['unknown_location', 'location_required', 'outside_hours', 'closed_day']) {
+  for (const body of [{ error: code }, { error: code, message: '  ' }, { error: code, message: 42 }]) {
+    for (const [name, args] of CALLS) {
+      reply = { status: code === 'unknown_location' ? 400 : 409, body };
+      const out = await run(tools[name], { ...args, place: 'Mock Place A' });
+      assert.equal(out, NEUTRAL_REFUSAL, `${name} ${JSON.stringify(body)}`);
+      assert.ok(!out.includes(code), `${name}: code spoken`);
+    }
+  }
+  assert.equal(placeRefusalText({ error: code }), NEUTRAL_REFUSAL, `${code}: no message → neutral`);
+}
 // a 7+ digit run anywhere in the body → neutral, on every tool
 for (const body of [
   { error: 'closed_day', message: 'Closed today, call 0501234567.' },
@@ -218,7 +268,7 @@ for (const body of [
 ]) {
   for (const [name, args] of CALLS) {
     reply = { status: 409, body };
-    assert.equal(await run(tools[name], { ...args, location_id: 'loc_a' }), NEUTRAL_REFUSAL, `${name} ${body.error} digits`);
+    assert.equal(await run(tools[name], { ...args, place: 'Mock Place A' }), NEUTRAL_REFUSAL, `${name} ${body.error} digits`);
   }
 }
 // the pure helpers

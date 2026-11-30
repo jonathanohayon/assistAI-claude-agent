@@ -34,8 +34,8 @@ export interface ToolContext {
    *  sont enregistrés. Si non fourni : tout activé (legacy). */
   features?: ToolFeatures;
   /** The account's places (cfg.calendarPlaces from the session config,
-   *  never `business`). Resolves the optional `location_id` the booking
-   *  tools take. Absent / empty = the account has no listed place. */
+   *  never `business`). Resolves the optional place NAME the booking
+   *  tools take (the model never sees a place id). Absent / empty = the account has no listed place. */
   places?: readonly BookingPlace[];
 }
 
@@ -56,7 +56,8 @@ export type PlaceResolution =
   | { ok: false; message: string };
 
 /**
- * `location_id` → the `location` sent to the web. Pure.
+ * The tools' `place` (a place name; an id still resolves, defensively) →
+ * the `location` (name) and `location_id` (id) sent to the web. Pure.
  *   - a known id (or the exact place name, case-insensitive) → that place's name;
  *   - exactly one place → its name (an omitted or unknown id changes nothing);
  *   - no place → null;
@@ -104,23 +105,33 @@ export const placeBody = (
 ): { location: string | null; location_id?: string } =>
   place.location !== null && place.id ? { location: place.location, location_id: place.id } : { location: place.location };
 
-const LOCATION_ID_DESCRIPTION =
-  "The id (or the exact name) of one of the business's places. Omit it when the business has only one place.";
+const PLACE_DESCRIPTION =
+  "The name of one of the business's places. Omit it when the business has only one place.";
 
-/** Tool-description sentence listing the account's places ('' with none).
- *  It goes in the tool description, not in location_id's: a nullish
- *  parameter's own description is dropped from the JSON schema the model
- *  receives, and the business tools that used to list the places stay off. */
+/** Tool-description sentence listing the account's place NAMES ('' with
+ *  none). Never an id: the caller must never hear one. It goes in the tool
+ *  description because a nullish parameter's own description is dropped
+ *  from the JSON schema the model receives, and the business tools that
+ *  used to list the places stay off. */
 export const placesSentence = (places: readonly BookingPlace[] | undefined): string => {
   const named = usablePlaces(places);
   if (named.length === 0) return '';
-  const list = named.map((p) => `"${p.name.trim()}" (location_id ${p.id})`).join(', ');
-  return ` Nos lieux : ${list}.`;
+  return ` Nos lieux : ${named.map((p) => `"${p.name.trim()}"`).join(', ')}.`;
+};
+
+/** The model-facing `place` parameter: a place name. With places, the
+ *  schema offers their names as an enum while still accepting free text
+ *  (resolveLocation matches it, case-insensitive). */
+const placeParam = (places: readonly BookingPlace[] | undefined) => {
+  const names = [...new Set(usablePlaces(places).map((p) => p.name.trim()))];
+  return names.length > 0
+    ? z.union([z.enum(names as [string, ...string[]]), z.string()]).nullish().describe(PLACE_DESCRIPTION)
+    : z.string().nullish().describe(PLACE_DESCRIPTION);
 };
 
 /** Tool-description sentence for the place / opening-hours refusals. */
 const PLACE_REFUSALS_HINT =
-  " Si la réponse demande de choisir un lieu (location_required), DEMANDE à la personne lequel de nos lieux elle souhaite, puis rappelle avec location_id : ne choisis JAMAIS le lieu à sa place. Si elle dit que le lieu est fermé ce jour-là ou que l'heure est hors des horaires, répète-le simplement et propose ce qu'elle indique.";
+  " Si la réponse demande de choisir un lieu (location_required), DEMANDE à la personne lequel de nos lieux elle souhaite, puis rappelle avec son nom dans place : ne choisis JAMAIS le lieu à sa place. Si elle dit que le lieu est fermé ce jour-là ou que l'heure est hors des horaires, répète-le simplement et propose ce qu'elle indique.";
 const DURATION_DESCRIPTION =
   'Duration in minutes: pass the duration of the chosen service, from find_service.';
 
@@ -264,13 +275,13 @@ export const PLACE_REFUSAL_CODES: readonly string[] = [
 ];
 
 /** What the model hears for a place / opening-hours refusal: the web's
- *  `message` verbatim (it is already a sentence for the caller), else the
- *  short refusal text. Null for any other body. Never a 7+ digit run. */
+ *  `message` verbatim (it is already a sentence for the caller). Without a
+ *  usable message (absent, empty, or holding a 7+ digit run): the neutral
+ *  text, NEVER the code. Null for any other body. */
 export const placeRefusalText = (data: { error?: unknown; message?: unknown }): string | null => {
   if (typeof data.error !== 'string' || !PLACE_REFUSAL_CODES.includes(data.error)) return null;
-  const text =
-    typeof data.message === 'string' && data.message.trim() ? data.message.trim() : formatRefusal(data);
-  return DIGIT_RUN.test(text) ? NEUTRAL_REFUSAL : text;
+  const message = typeof data.message === 'string' ? data.message.trim() : '';
+  return message && !DIGIT_RUN.test(message) ? message : NEUTRAL_REFUSAL;
 };
 
 type SuggestedDate = { date: string; weekday: string };
@@ -325,6 +336,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
 
   const places = ctx.places;
   const PLACES = placesSentence(places);
+  const PLACE = placeParam(places);
 
   const listAvailableDates = llm.tool({
     description:
@@ -332,19 +344,19 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       PLACE_REFUSALS_HINT +
       PLACES,
     parameters: z.object({
-      location_id: z.string().nullish().describe(LOCATION_ID_DESCRIPTION),
+      place: PLACE,
       count: z.number().int().nullish().describe("Combien de prochaines dates retourner (défaut 3, max 10)."),
       after: z.string().nullish().describe("Optionnel : YYYY-MM-DD à partir de laquelle chercher, INCLUSE — passe la date demandée pour la vérifier. Sinon, à partir d'aujourd'hui."),
     }),
-    execute: async ({ location_id, count, after }) => {
-      logToolCall('list_available_dates', { location_id, count, after });
-      const place = resolveLocation(places, location_id);
-      if (!place.ok) return place.message;
+    execute: async ({ place, count, after }) => {
+      logToolCall('list_available_dates', { place, count, after });
+      const spot = resolveLocation(places, place);
+      if (!spot.ok) return spot.message;
       // Against a web that predates the `location` shape on list-dates, this
       // answers 400 "center invalide…": not allowlisted, so the model only
       // hears NEUTRAL_REFUSAL (makePost + formatListDates), never the text.
       const data = await post<ListDatesResponse>('/api/calendar/list-dates', {
-        ...placeBody(place),
+        ...placeBody(spot),
         count: count ?? 3,
         after: after ?? undefined,
       });
@@ -359,13 +371,13 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       PLACES,
     parameters: z.object({
       date: z.string().describe("Date au format YYYY-MM-DD (ex: 2026-05-12)."),
-      location_id: z.string().nullish().describe(LOCATION_ID_DESCRIPTION),
+      place: PLACE,
       duration: z.number().int().nullish().describe(DURATION_DESCRIPTION),
     }),
-    execute: async ({ date, location_id, duration }) => {
-      logToolCall('check_availability', { date, location_id, duration });
-      const place = resolveLocation(places, location_id);
-      if (!place.ok) return place.message;
+    execute: async ({ date, place, duration }) => {
+      logToolCall('check_availability', { date, place, duration });
+      const spot = resolveLocation(places, place);
+      if (!spot.ok) return spot.message;
       const data = await post<{
         date: string;
         center?: string;
@@ -384,7 +396,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
         // lib/booking-place.ts isNewShape is `"location" in body`, on the
         // old web too, so no weekday rule applies. `center` is never sent.
         // A resolved place also carries its `location_id` (G1 web).
-        ...placeBody(place),
+        ...placeBody(spot),
         duration: duration ?? 30,
       });
       // Place unknown / required, closed that day, outside the hours: the
@@ -428,16 +440,16 @@ export const makeCalendarTools = (ctx: ToolContext) => {
         ),
       date: z.string().describe("Date au format YYYY-MM-DD."),
       time: z.string().describe("Heure au format HH:MM (ex. 14:30)."),
-      location_id: z.string().nullish().describe(LOCATION_ID_DESCRIPTION),
+      place: PLACE,
       description: z.string().nullish().describe("Objet du rendez-vous : la prestation choisie."),
       email: z.string().nullish().describe("Email du client (optionnel)."),
       duration: z.number().int().nullish().describe(DURATION_DESCRIPTION),
     }),
-    execute: async ({ name, phone, date, time, location_id, description, email, duration }) => {
-      logToolCall('book_appointment', { name, phone, date, time, location_id, description, email, duration });
+    execute: async ({ name, phone, date, time, place, description, email, duration }) => {
+      logToolCall('book_appointment', { name, phone, date, time, place, description, email, duration });
       // With several places a booking must name one: ask, send nothing.
-      const place = resolveLocation(places, location_id, { requireWhenSeveral: true });
-      if (!place.ok) return place.message;
+      const spot = resolveLocation(places, place, { requireWhenSeveral: true });
+      if (!spot.ok) return spot.message;
       // Fallback caller-ID si le LLM ne fournit pas phone. Évite que
       // l'agent demande au client un numéro déjà connu via Twilio.
       const resolvedPhone =
@@ -460,7 +472,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
         date,
         time,
         // Always the `location` key, never `center` (see check_availability).
-        ...placeBody(place),
+        ...placeBody(spot),
         description: description ?? undefined,
         email: email ?? undefined,
         duration: duration ?? 30,
@@ -581,20 +593,20 @@ export const makeCalendarTools = (ctx: ToolContext) => {
 
   const rescheduleAppointment = llm.tool({
     description:
-      "Déplace un rendez-vous existant à une nouvelle date/heure. Utilise l'eventId de find_appointment. Ne passe location_id que si la personne change aussi de lieu." +
+      "Déplace un rendez-vous existant à une nouvelle date/heure. Utilise l'eventId de find_appointment. Ne passe place que si la personne change aussi de lieu." +
       PLACE_REFUSALS_HINT +
       PLACES,
     parameters: z.object({
       event_id: z.string().describe("Identifiant Google Calendar de l'événement."),
       new_date: z.string().describe("Nouvelle date (YYYY-MM-DD)."),
       new_time: z.string().describe("Nouvelle heure (HH:MM, ex. 14:30)."),
-      location_id: z.string().nullish().describe(LOCATION_ID_DESCRIPTION),
+      place: PLACE,
       duration: z.number().int().nullish().describe("Durée en minutes. Si omis, garde la durée actuelle."),
     }),
-    execute: async ({ event_id, new_date, new_time, location_id, duration }) => {
-      logToolCall('reschedule_appointment', { event_id, new_date, new_time, location_id, duration });
-      const place = resolveLocation(places, location_id);
-      if (!place.ok) return place.message;
+    execute: async ({ event_id, new_date, new_time, place, duration }) => {
+      logToolCall('reschedule_appointment', { event_id, new_date, new_time, place, duration });
+      const spot = resolveLocation(places, place);
+      if (!spot.ok) return spot.message;
       const data = await post<{
         success?: boolean;
         summary?: string;
@@ -607,7 +619,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
         newDate: new_date,
         newTime: new_time,
         // Always the `location` key, never `center`; null keeps the place.
-        ...placeBody(place),
+        ...placeBody(spot),
         duration: duration ?? undefined,
       });
       // Place unknown / required, closed that day, outside the hours.
