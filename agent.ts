@@ -1640,11 +1640,12 @@ export default defineAgent<ProcessUserData>({
         calendar: cfg.features.calendar !== false,
         crm: cfg.features.crm !== false,
       },
-      // The business's own places resolve the tools' optional location_id.
-      // They reach the worker only once the web serves `business`; until
-      // then this is empty and every request carries `location: null`.
-      // resolveLocation drops entries without a usable name.
-      places: Array.isArray(cfg.business?.centres) ? cfg.business.centres : [],
+      // The account's places resolve the tools' optional location_id. They
+      // come from `calendarPlaces` (served by the web only for accounts with
+      // places, behind BOOKING_HOURS), never from `business`: the business
+      // tools below stay off. Absent → [] and every request carries
+      // `location: null`, exactly as before.
+      places: cfg.calendarPlaces ?? [],
     });
 
     // Tool de prise de commandes — enregistré UNIQUEMENT si le tenant a activé

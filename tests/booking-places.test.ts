@@ -1,6 +1,6 @@
 // The booking tools offer the account's own places, never the first
 // customer's centres. Covers: no first-customer fact in ANY tool definition
-// the worker registers; the location_id → location resolution table; the
+// the worker registers; the place → location resolution table; the
 // exact request bodies (`location` always present, `center` never); the old
 // web's list-dates 400 reaching the model only as the neutral line; the
 // inert `business` pass-through in the config fetcher.
@@ -112,19 +112,21 @@ for (const [name, tool] of Object.entries(allTools)) {
     assert.doesNotMatch(text, EXTRA_FACTS, `${name} ${what} names a first-customer fact`);
   }
 }
-// No booking tool takes a `center` any more; the place-aware ones take location_id.
+// No booking tool takes a `center` any more; the place-aware ones take a place
+// NAME (`place`), never an id (`location_id` is internal to the worker).
 for (const name of ['list_available_dates', 'check_availability', 'book_appointment', 'reschedule_appointment']) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const props = (llm.toJsonSchema(allTools[name]!.parameters as any) as { properties: Record<string, unknown> }).properties;
   assert.ok(!('center' in props), `${name} still takes center`);
-  assert.ok('location_id' in props, `${name} takes location_id`);
+  assert.ok('place' in props, `${name} takes place`);
+  assert.ok(!('location_id' in props), `${name} never shows location_id to the model`);
 }
 
 // ---- 2. the resolution table ----
 
 const ONE = [{ id: 'loc_a', name: 'Mock Place A' }];
 const TWO = [...ONE, { id: 'loc_b', name: 'Mock Place B' }];
-const ok = (location: string | null) => ({ ok: true, location });
+const ok = (location: string | null, id: string | null = null) => ({ ok: true, location, id });
 const ask = { ok: false, message: UNKNOWN_PLACE };
 
 // zero places
@@ -133,20 +135,20 @@ assert.deepEqual(resolveLocation(undefined, null), ok(null));
 assert.deepEqual(resolveLocation([], 'loc_x'), ok(null));
 assert.deepEqual(resolveLocation([], undefined, { requireWhenSeveral: true }), ok(null));
 // one place
-assert.deepEqual(resolveLocation(ONE, undefined), ok('Mock Place A'));
-assert.deepEqual(resolveLocation(ONE, 'loc_a'), ok('Mock Place A'));
-assert.deepEqual(resolveLocation(ONE, 'loc_x'), ok('Mock Place A'));
-assert.deepEqual(resolveLocation(ONE, undefined, { requireWhenSeveral: true }), ok('Mock Place A'));
+assert.deepEqual(resolveLocation(ONE, undefined), ok('Mock Place A', 'loc_a'));
+assert.deepEqual(resolveLocation(ONE, 'loc_a'), ok('Mock Place A', 'loc_a'));
+assert.deepEqual(resolveLocation(ONE, 'loc_x'), ok('Mock Place A', 'loc_a'));
+assert.deepEqual(resolveLocation(ONE, undefined, { requireWhenSeveral: true }), ok('Mock Place A', 'loc_a'));
 // two places
-assert.deepEqual(resolveLocation(TWO, 'loc_b'), ok('Mock Place B'));
-assert.deepEqual(resolveLocation(TWO, ' mock place b '), ok('Mock Place B'), 'the exact name also resolves');
+assert.deepEqual(resolveLocation(TWO, 'loc_b'), ok('Mock Place B', 'loc_b'));
+assert.deepEqual(resolveLocation(TWO, ' mock place b '), ok('Mock Place B', 'loc_b'), 'the exact name also resolves');
 assert.deepEqual(resolveLocation(TWO, 'loc_x'), ask);
 assert.deepEqual(resolveLocation(TWO, undefined), ok(null));
 assert.deepEqual(resolveLocation(TWO, '  '), ok(null));
 assert.deepEqual(resolveLocation(TWO, undefined, { requireWhenSeveral: true }), ask);
 // entries without a usable name are ignored (partial payload)
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-assert.deepEqual(resolveLocation([null, { id: 'x' }, ...ONE] as any, undefined), ok('Mock Place A'));
+assert.deepEqual(resolveLocation([null, { id: 'x' }, ...ONE] as any, undefined), ok('Mock Place A', 'loc_a'));
 
 // ---- 3. the request bodies: `location` always, `center` never ----
 
@@ -187,17 +189,21 @@ const CALLS = [
 // The old web's lib/booking-place.ts isNewShape is `"location" in body`, so
 // this shape takes its no-weekday-rule path on availability / book /
 // reschedule too; no old-web route other than list-dates requires `center`.
-const expectBody = (body: Record<string, unknown>, location: string | null, label: string) => {
+// A resolved place also carries its id in `location_id`; no place → no key.
+const expectBody = (body: Record<string, unknown>, location: string | null, label: string, id: string | null = null) => {
   assert.ok('location' in body, `${label}: location key present`);
   assert.equal(body['location'], location, `${label}: location value`);
   assert.ok(!('center' in body), `${label}: center never sent`);
+  if (id === null) assert.ok(!('location_id' in body), `${label}: no location_id`);
+  else assert.equal(body['location_id'], id, `${label}: location_id value`);
 };
 
-for (const [places, idArgs, expected, label] of [
-  [[], {}, null, 'zero places, id omitted'],
-  [ONE, {}, 'Mock Place A', 'one place, id omitted'],
-  [ONE, { location_id: 'loc_a' }, 'Mock Place A', 'one place, known id'],
-  [TWO, { location_id: 'loc_b' }, 'Mock Place B', 'two places, known id'],
+for (const [places, idArgs, expected, label, expectedId] of [
+  [[], {}, null, 'zero places, id omitted', null],
+  [ONE, {}, 'Mock Place A', 'one place, id omitted', 'loc_a'],
+  [ONE, { place: 'Mock Place A' }, 'Mock Place A', 'one place, known name', 'loc_a'],
+  [TWO, { place: 'Mock Place B' }, 'Mock Place B', 'two places, known name', 'loc_b'],
+  [TWO, { place: 'mock place b' }, 'Mock Place B', 'two places, free-text name', 'loc_b'],
 ] as const) {
   const tools = toolsWith([...places]);
   for (const [name, path, args] of CALLS) {
@@ -206,21 +212,21 @@ for (const [places, idArgs, expected, label] of [
     await run(tools[name], { ...args, ...idArgs });
     assert.equal(sent.length, 1, `${label} ${name}: one request`);
     assert.equal(sent[0]!.path, path);
-    expectBody(sent[0]!.body, expected, `${label} ${name}`);
+    expectBody(sent[0]!.body, expected, `${label} ${name}`, expectedId);
   }
 }
 // The full body of a booking with one known place.
 sent = [];
-await run(toolsWith(ONE).book_appointment, { ...CALLS[2][2], location_id: 'loc_a' });
-assert.deepEqual(Object.keys(sent[0]!.body).sort(), ['date', 'duration', 'location', 'name', 'phone', 'time']);
+await run(toolsWith(ONE).book_appointment, { ...CALLS[2][2], place: 'Mock Place A' });
+assert.deepEqual(Object.keys(sent[0]!.body).sort(), ['date', 'duration', 'location', 'location_id', 'name', 'phone', 'time']);
 
-// Two places, unknown id → the neutral ask, and no request at all.
+// Two places, unknown name → the neutral ask, and no request at all.
 {
   const tools = toolsWith(TWO);
   for (const [name, , args] of CALLS) {
     sent = [];
-    assert.equal(await run(tools[name], { ...args, location_id: 'natanya' }), UNKNOWN_PLACE, `${name}: unknown id`);
-    assert.equal(sent.length, 0, `${name}: nothing sent for an unknown id`);
+    assert.equal(await run(tools[name], { ...args, place: 'natanya' }), UNKNOWN_PLACE, `${name}: unknown name`);
+    assert.equal(sent.length, 0, `${name}: nothing sent for an unknown name`);
   }
   // Two places, id omitted: booking asks; the others send location null.
   sent = [];

@@ -21,6 +21,8 @@ import {
 import type {
   AgentFeatures,
   BusinessConfig,
+  BusinessWeekDay,
+  CalendarPlace,
   FetchedConfig,
   SessionOrigin,
 } from './types.js';
@@ -139,6 +141,65 @@ export function businessField(v: unknown): { business?: BusinessConfig } {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
   if (!Array.isArray((v as Record<string, unknown>)['centres'])) return {};
   return { business: v as BusinessConfig };
+}
+
+const WEEK_DAYS: readonly BusinessWeekDay[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+const HH_MM = /^(?:[01]\d|2[0-3]):[0-5]\d$|^24:00$/;
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === 'object' && !Array.isArray(v);
+
+/** One `calendarPlaces` entry, normalized to exactly the contract's fields,
+ *  or null when its shape is not the contract's. */
+function parseCalendarPlace(v: unknown): CalendarPlace | null {
+  if (!isPlainObject(v)) return null;
+  const { id, name, hours } = v;
+  if (typeof id !== 'string' || !id.trim()) return null;
+  if (typeof name !== 'string' || !name.trim()) return null;
+  // `hours: null` is valid: the web serves it for a place whose hours are
+  // invalid; the place's name stays usable for the calendar.
+  if (hours === null) return { id: id.trim(), name: name.trim(), hours: null };
+  if (!isPlainObject(hours)) return null;
+  const out = {} as NonNullable<CalendarPlace['hours']>;
+  for (const day of WEEK_DAYS) {
+    const d = hours[day];
+    if (!isPlainObject(d)) return null;
+    const { open, openTime, closeTime } = d;
+    if (typeof open !== 'boolean') return null;
+    if (typeof openTime !== 'string' || !HH_MM.test(openTime)) return null;
+    if (typeof closeTime !== 'string' || !HH_MM.test(closeTime)) return null;
+    out[day] = { open, openTime, closeTime };
+  }
+  return { id: id.trim(), name: name.trim(), hours: out };
+}
+
+/**
+ * The session config's `calendarPlaces`, validated. Pure, never throws.
+ * An entry with `hours: null` is valid (the web's marker for invalid hours).
+ * All or nothing otherwise: one malformed entry → [] (dropping one place of two would
+ * make the booking tools silently default to the other one). Anything that
+ * is not an array → [] (today's behaviour: no place).
+ */
+export function parseCalendarPlaces(v: unknown): CalendarPlace[] {
+  try {
+    if (!Array.isArray(v)) return [];
+    const places: CalendarPlace[] = [];
+    for (const entry of v) {
+      const place = parseCalendarPlace(entry);
+      if (!place) return [];
+      places.push(place);
+    }
+    return places;
+  } catch {
+    return [];
+  }
+}
+
+/** `{ calendarPlaces }` when the payload holds at least one valid place,
+ *  else `{}` (no key: exactly today's cfg). Pure, exported for tests. */
+export function calendarPlacesField(v: unknown): { calendarPlaces?: CalendarPlace[] } {
+  const places = parseCalendarPlaces(v);
+  return places.length > 0 ? { calendarPlaces: places } : {};
 }
 
 /**
@@ -275,10 +336,13 @@ export async function fetchConfig(
       // log line with the reason, never the url or the secret). Absent from
       // the payload → no key at all (today's config, unchanged).
       ...clientAgentField((data as Record<string, unknown>)['clientAgent']),
-      // The business's places (booking tools' location_id, business tools).
-      // Strictly inert until the web serves it: copied only when it is an
+      // The business tools' data. Strictly inert until the web serves it: copied only when it is an
       // object with a `centres` array; otherwise no key at all (today's cfg).
       ...businessField((data as Record<string, unknown>)['business']),
+      // The booking tools' places (G1): served only for accounts with places,
+      // behind the web's BOOKING_HOURS switch. Validated; malformed or absent
+      // → no key at all (today's cfg). Never feeds the business tools.
+      ...calendarPlacesField((data as Record<string, unknown>)['calendarPlaces']),
       // Connectors B3: opaque token, served on connector routes only; echoed
       // unchanged in /api/calls/end. Non-string → absent. Never logged.
       ...connectorRouteField((data as Record<string, unknown>)['connectorRoute']),

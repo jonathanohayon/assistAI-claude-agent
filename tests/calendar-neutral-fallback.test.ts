@@ -74,7 +74,16 @@ for (const name of ['check_availability', 'find_appointment', 'cancel_appointmen
 
 // ---- an HTTP-200 reply carrying { error: "<code>" } without a message, every tool ----
 
-for (const code of ['slot_conflict', 'calendar_busy', 'some_internal_code']) {
+for (const code of [
+  'slot_conflict',
+  'calendar_busy',
+  'some_internal_code',
+  'wrong_day_for_center',
+  'unknown_location',
+  'location_required',
+  'outside_hours',
+  'closed_day',
+]) {
   for (const [name, [tool, args]] of Object.entries(TOOLS)) {
     // book / reschedule keep their own slot_conflict sentence (checked below)
     if (code === 'slot_conflict' && (name === 'book_appointment' || name === 'reschedule_appointment')) continue;
@@ -83,23 +92,8 @@ for (const code of ['slot_conflict', 'calendar_busy', 'some_internal_code']) {
   }
 }
 
-// ---- wrong_day_for_center without a message: the neutral text, never the code ----
-
-for (const status of [200, 400]) {
-  for (const name of ['check_availability', 'book_appointment', 'reschedule_appointment'] as const) {
-    const [tool, args] = TOOLS[name];
-    answer(status, { error: 'wrong_day_for_center' });
-    assertNeutral(await run(tool, args), 'wrong_day_for_center', `${name} ${status} wrong_day_for_center`);
-    // with suggested dates, they still follow the neutral lead
-    answer(status, {
-      error: 'wrong_day_for_center',
-      suggested_dates: [{ date: '2026-12-07', weekday: 'lundi' }],
-    });
-    const out = await run(tool, args);
-    assert.equal(out, `${NEUTRAL_REFUSAL} Propose plutôt : lundi 2026-12-07.`, `${name} ${status}`);
-    assert.ok(!CODE_TOKEN.test(out), out);
-  }
-}
+// (wrong_day_for_center is retired: the web no longer emits it, the worker
+// has no branch for it any more; it is covered as an ordinary code below.)
 
 // ---- formatListDates / formatRefusal directly ----
 
@@ -125,11 +119,6 @@ answer(200, { success: false, error: 'slot_conflict' });
 assert.equal(
   await run(...TOOLS.reschedule_appointment),
   'Ce créneau chevauche un rendez-vous existant. Propose une autre heure.',
-);
-answer(200, { error: 'wrong_day_for_center', message: 'Ashdod est ouvert le lundi uniquement.' });
-assert.equal(
-  await run(...TOOLS.check_availability),
-  'Ashdod est ouvert le lundi uniquement. Propose une de ces dates à la personne.',
 );
 answer(200, { error: 'date invalide : 2026-02-30 (YYYY-MM-DD attendu)' });
 assert.equal(
