@@ -260,3 +260,56 @@ export function buildSessionInstructions(staticInstructions: string, perCallCont
   const ctx = perCallContext.trim();
   return ctx ? `${staticInstructions}\n\n${ctx}` : staticInstructions;
 }
+
+/**
+ * The one line that makes the closing sentence follow the caller's language.
+ * The hangup directive the web serves (per plan, admin-editable) is written in
+ * French with a French example ("Au revoir, à très vite !"), and the model
+ * copied it even in Hebrew calls. Written in French like the rest of the
+ * system block, with one example per language; it applies to whatever the
+ * caller speaks when the call ends, mid-call language switches included.
+ */
+export const CLOSING_LANGUAGE_RULE =
+  "**Langue de la phrase de clôture** : dis-la dans la langue que parle ton interlocuteur à ce moment-là (même s'il a changé de langue en cours d'appel), jamais dans celle d'un exemple — ex. fr « Au revoir, bonne journée ! », he « להתראות, יום טוב! », en « Goodbye, have a great day! ».";
+
+/** A template may place the rule itself with this placeholder. */
+export const CLOSING_LANGUAGE_PLACEHOLDER = '{closing_language_rule}';
+
+/**
+ * End of the hangup directive in the instructions: the first separator line
+ * (only "─" characters) after the line holding its header ("FIN D'APPEL").
+ * Returns the index just past that separator, or -1 when it cannot be
+ * located (no header, or no closing separator after it).
+ */
+function hangupDirectiveEnd(instructions: string): number {
+  const header = /FIN D['’]APPEL/i.exec(instructions);
+  if (!header) return -1;
+  let lineStart = instructions.indexOf('\n', header.index);
+  while (lineStart >= 0) {
+    const next = instructions.indexOf('\n', lineStart + 1);
+    const lineEnd = next < 0 ? instructions.length : next;
+    const line = instructions.slice(lineStart + 1, lineEnd).trim();
+    if (line.length > 0 && /^─+$/.test(line)) return lineEnd;
+    lineStart = next;
+  }
+  return -1;
+}
+
+/**
+ * Adds the closing-language rule to the assembled session instructions, once.
+ * `{closing_language_rule}` present → its first occurrence becomes the rule
+ * (any other occurrence is removed). Otherwise the rule is inserted right
+ * after the hangup directive's closing separator, or appended at the end when
+ * that directive cannot be located. Nothing else in the output changes.
+ */
+export function withClosingLanguageRule(instructions: string): string {
+  const at = instructions.indexOf(CLOSING_LANGUAGE_PLACEHOLDER);
+  if (at >= 0) {
+    const before = instructions.slice(0, at);
+    const after = instructions.slice(at + CLOSING_LANGUAGE_PLACEHOLDER.length).replaceAll(CLOSING_LANGUAGE_PLACEHOLDER, '');
+    return `${before}${CLOSING_LANGUAGE_RULE}${after}`;
+  }
+  const insert = `\n\n${CLOSING_LANGUAGE_RULE}`;
+  const end = hangupDirectiveEnd(instructions);
+  return end < 0 ? `${instructions}${insert}` : `${instructions.slice(0, end)}${insert}${instructions.slice(end)}`;
+}
