@@ -41,6 +41,7 @@ import {
 } from './src/agent-webhook.js';
 import { getTtsEngine } from './src/tts/index.js';
 import { closeWithTimeout, createZombieWatch } from './src/realtime-shutdown.js';
+import { withSessionHook } from './src/session-hook.js';
 import type { ClosableSession } from './src/realtime-shutdown.js';
 import {
   geminiLiveOptions,
@@ -370,7 +371,7 @@ export default defineAgent<ProcessUserData>({
     // Generic OpenAI server-event listener : capture les timings clés pour
     // l'instrumentation latence, et log les errors serveur.
     // Captured ref to the active RealtimeSession, for custom ClientEvents.
-    // Set by the LoggingRealtimeModel.session() override.
+    // Set by the withSessionHook callbacks (src/session-hook.ts).
     let capturedRtSession: ClosableSession | null = null;
     // Flags a Realtime WebSocket that outlives the job (src/realtime-shutdown).
     const zombieWatch = createZombieWatch();
@@ -388,106 +389,102 @@ export default defineAgent<ProcessUserData>({
     // Fires once per call on a non-retryable OpenAI error (src/realtime-errors).
     const fatalGate = createFatalGate();
 
-    class LoggingRealtimeModel extends openai.realtime.RealtimeModel {
-      override session(): openai.realtime.RealtimeSession {
-        const sess = super.session();
-        capturedRtSession = sess;
-        sess.on('openai_server_event_received', (event: unknown) => {
-          if (zombieWatch.onEvent()) {
-            // The job is over but OpenAI is still talking to us: a surviving
-            // WebSocket. Reported once; close it again.
-            void remoteLog(
-              'agent',
-              'realtime_zombie_detected',
-              'OpenAI Realtime event received after job shutdown — closing the session again',
-              'error',
-              { eventType: (event as { type?: string })?.type ?? null },
-            );
-            void closeWithTimeout(sess, 3_000);
-          }
-          const e = event as {
-            type?: string;
-            error?: { code?: string; message?: string; param?: string };
-          };
-          const now = Date.now();
-          switch (e?.type) {
-            case 'input_audio_buffer.speech_stopped':
-              speechStoppedForEouMs = now;
-              speechStoppedForTransMs = now;
-              break;
-            case 'conversation.item.input_audio_transcription.completed':
-              if (speechStoppedForTransMs !== null) {
-                const delta = now - speechStoppedForTransMs;
-                if (delta >= 0) serverTranscriptionDelayMs.push(delta);
-                speechStoppedForTransMs = null;
-              }
-              break;
-            case 'response.created':
-              if (speechStoppedForEouMs !== null) {
-                const delta = now - speechStoppedForEouMs;
-                if (delta >= 0) serverEouDelayMs.push(delta);
-                speechStoppedForEouMs = null;
-              }
-              lastResponseCreatedAtMs = now;
-              firstAudioCapturedForResponse = false;
-              break;
-            case 'response.output_audio.delta':
-              // OpenAI envoie plusieurs deltas par réponse, on garde
-              // uniquement le 1er pour mesurer la latence "time to first
-              // audio chunk côté serveur".
-              if (!firstAudioCapturedForResponse && lastResponseCreatedAtMs !== null) {
-                const delta = now - lastResponseCreatedAtMs;
-                if (delta >= 0) serverFirstAudioDelayMs.push(delta);
-                firstAudioCapturedForResponse = true;
-              }
-              break;
-            case 'error': {
-              const errCode = e.error?.code ?? '';
-              const errMsg = e.error?.message ?? 'erreur inconnue';
-              const kind = classifyRealtimeError(errCode);
-              if (kind === 'fatal') {
-                // Non-retryable (bad key, no quota…): report once, end the
-                // call. Repeats until teardown are dropped on purpose.
-                if (fatalGate(errCode)) {
-                  console.error('[realtime_fatal_error]', errCode, errMsg);
-                  void remoteLog(
-                    'agent',
-                    'realtime_fatal_error',
-                    `OpenAI Realtime fatal (${errCode}) — call ended: ${errMsg.slice(0, 200)}`,
-                    'error',
-                    { code: errCode, rawEvent: event },
-                  );
-                  void closeSession(`openai_fatal:${errCode}`);
-                }
-                break;
-              }
-              // Benign: cancel/response races between the SDK and OpenAI,
-              // no runtime impact. Kept visible as warn, not error.
-              if (kind === 'benign') {
+    const LoggingRealtimeModel = withSessionHook(openai.realtime.RealtimeModel, (sess) => {
+      capturedRtSession = sess;
+      sess.on('openai_server_event_received', (event: unknown) => {
+        if (zombieWatch.onEvent()) {
+          // The job is over but OpenAI is still talking to us: a surviving
+          // WebSocket. Reported once; close it again.
+          void remoteLog(
+            'agent',
+            'realtime_zombie_detected',
+            'OpenAI Realtime event received after job shutdown — closing the session again',
+            'error',
+            { eventType: (event as { type?: string })?.type ?? null },
+          );
+          void closeWithTimeout(sess, 3_000);
+        }
+        const e = event as {
+          type?: string;
+          error?: { code?: string; message?: string; param?: string };
+        };
+        const now = Date.now();
+        switch (e?.type) {
+          case 'input_audio_buffer.speech_stopped':
+            speechStoppedForEouMs = now;
+            speechStoppedForTransMs = now;
+            break;
+          case 'conversation.item.input_audio_transcription.completed':
+            if (speechStoppedForTransMs !== null) {
+              const delta = now - speechStoppedForTransMs;
+              if (delta >= 0) serverTranscriptionDelayMs.push(delta);
+              speechStoppedForTransMs = null;
+            }
+            break;
+          case 'response.created':
+            if (speechStoppedForEouMs !== null) {
+              const delta = now - speechStoppedForEouMs;
+              if (delta >= 0) serverEouDelayMs.push(delta);
+              speechStoppedForEouMs = null;
+            }
+            lastResponseCreatedAtMs = now;
+            firstAudioCapturedForResponse = false;
+            break;
+          case 'response.output_audio.delta':
+            // OpenAI envoie plusieurs deltas par réponse, on garde
+            // uniquement le 1er pour mesurer la latence "time to first
+            // audio chunk côté serveur".
+            if (!firstAudioCapturedForResponse && lastResponseCreatedAtMs !== null) {
+              const delta = now - lastResponseCreatedAtMs;
+              if (delta >= 0) serverFirstAudioDelayMs.push(delta);
+              firstAudioCapturedForResponse = true;
+            }
+            break;
+          case 'error': {
+            const errCode = e.error?.code ?? '';
+            const errMsg = e.error?.message ?? 'erreur inconnue';
+            const kind = classifyRealtimeError(errCode);
+            if (kind === 'fatal') {
+              // Non-retryable (bad key, no quota…): report once, end the
+              // call. Repeats until teardown are dropped on purpose.
+              if (fatalGate(errCode)) {
+                console.error('[realtime_fatal_error]', errCode, errMsg);
                 void remoteLog(
                   'agent',
-                  'realtime_server_warning',
-                  `OpenAI bénin (${errCode}) : ${errMsg.slice(0, 200)}`,
-                  'warn',
-                  { rawEvent: event },
+                  'realtime_fatal_error',
+                  `OpenAI Realtime fatal (${errCode}) — call ended: ${errMsg.slice(0, 200)}`,
+                  'error',
+                  { code: errCode, rawEvent: event },
                 );
-                break;
+                void closeSession(`openai_fatal:${errCode}`);
               }
-              console.warn('[realtime_server_error]', errMsg);
+              break;
+            }
+            // Benign: cancel/response races between the SDK and OpenAI,
+            // no runtime impact. Kept visible as warn, not error.
+            if (kind === 'benign') {
               void remoteLog(
                 'agent',
-                'realtime_server_error',
-                `OpenAI Realtime error : ${errMsg.slice(0, 300)}`,
-                'error',
+                'realtime_server_warning',
+                `OpenAI bénin (${errCode}) : ${errMsg.slice(0, 200)}`,
+                'warn',
                 { rawEvent: event },
               );
               break;
             }
+            console.warn('[realtime_server_error]', errMsg);
+            void remoteLog(
+              'agent',
+              'realtime_server_error',
+              `OpenAI Realtime error : ${errMsg.slice(0, 300)}`,
+              'error',
+              { rawEvent: event },
+            );
+            break;
           }
-        });
-        return sess;
-      }
-    }
+        }
+      });
+    });
 
     // Engine: the tenant's admin-only setting (cfg.realtimeProvider), with
     // REALTIME_PROVIDER as a worker-staging override. BYO external-brain mode
@@ -523,61 +520,53 @@ export default defineAgent<ProcessUserData>({
     });
     // Grok Voice (xAI): OpenAI-compatible Realtime. Session captured for the
     // shutdown close (#14); its error events go through the same fatal gate.
-    class LoggingGrokModel extends xai.realtime.RealtimeModel {
-      override session(): ReturnType<xai.realtime.RealtimeModel['session']> {
-        const sess = super.session();
-        capturedRtSession = sess;
-        // xAI reasoning.effort (session.update; default "high"). plugin-xai
-        // 1.9.5 doesn't send it, so we do, only when the profile says "none".
-        if (grokMapped.reasoningEffort) {
-          sess.sendEvent({ type: 'session.update', session: { reasoning: { effort: grokMapped.reasoningEffort } } } as never);
-        }
-        sess.on('error', (ev: { error?: { code?: string; message?: string; body?: { code?: string } } }) => {
-          const errCode = ev?.error?.code ?? ev?.error?.body?.code ?? '';
-          const errMsg = ev?.error?.message ?? 'unknown error';
-          if (errCode && fatalGate(errCode)) {
-            console.error('[realtime_fatal_error]', errCode, errMsg);
-            void remoteLog(
-              'agent',
-              'realtime_fatal_error',
-              `Grok Voice fatal (${errCode}) — call ended: ${errMsg.slice(0, 200)}`,
-              'error',
-              { code: errCode, provider: 'xai' },
-            );
-            void closeSession(`xai_fatal:${errCode}`);
-          }
-        });
-        return sess;
+    const LoggingGrokModel = withSessionHook(xai.realtime.RealtimeModel, (sess) => {
+      capturedRtSession = sess;
+      // xAI reasoning.effort (session.update; default "high"). plugin-xai
+      // 1.9.5 to 1.11.0 does not send it, so we do, only when the profile says "none".
+      if (grokMapped.reasoningEffort) {
+        sess.sendEvent({ type: 'session.update', session: { reasoning: { effort: grokMapped.reasoningEffort } } } as never);
       }
-    }
+      sess.on('error', (ev: { error?: { code?: string; message?: string; body?: { code?: string } } }) => {
+        const errCode = ev?.error?.code ?? ev?.error?.body?.code ?? '';
+        const errMsg = ev?.error?.message ?? 'unknown error';
+        if (errCode && fatalGate(errCode)) {
+          console.error('[realtime_fatal_error]', errCode, errMsg);
+          void remoteLog(
+            'agent',
+            'realtime_fatal_error',
+            `Grok Voice fatal (${errCode}) — call ended: ${errMsg.slice(0, 200)}`,
+            'error',
+            { code: errCode, provider: 'xai' },
+          );
+          void closeSession(`xai_fatal:${errCode}`);
+        }
+      });
+    });
 
     // Gemini Live: same capture of the session for the shutdown close (#14).
     // The OpenAI-only raw-event latency breakdown and the fatal-error gate
     // (#11) do not apply to it; TTFA and tokens still come from MetricsCollected.
-    class LoggingGeminiModel extends google.realtime.RealtimeModel {
-      override session(): ReturnType<google.realtime.RealtimeModel["session"]> {
-        const sess = super.session();
-        capturedRtSession = sess;
-        // Same fatal gate as OpenAI (#11): bad key / no billing / unknown
-        // model ends the call once, loudly, instead of a silent line.
-        sess.on('error', (ev: { error?: unknown }) => {
-          const errCode = geminiErrorCode(ev?.error);
-          const errMsg = (ev?.error as { message?: string } | undefined)?.message ?? 'unknown error';
-          if (errCode && fatalGate(errCode)) {
-            console.error('[realtime_fatal_error]', errCode, errMsg);
-            void remoteLog(
-              'agent',
-              'realtime_fatal_error',
-              `Gemini Live fatal (${errCode}) — call ended: ${errMsg.slice(0, 200)}`,
-              'error',
-              { code: errCode, provider: 'gemini' },
-            );
-            void closeSession(`gemini_fatal:${errCode}`);
-          }
-        });
-        return sess;
-      }
-    }
+    const LoggingGeminiModel = withSessionHook(google.realtime.RealtimeModel, (sess) => {
+      capturedRtSession = sess;
+      // Same fatal gate as OpenAI (#11): bad key / no billing / unknown
+      // model ends the call once, loudly, instead of a silent line.
+      sess.on('error', (ev: { error?: unknown }) => {
+        const errCode = geminiErrorCode(ev?.error);
+        const errMsg = (ev?.error as { message?: string } | undefined)?.message ?? 'unknown error';
+        if (errCode && fatalGate(errCode)) {
+          console.error('[realtime_fatal_error]', errCode, errMsg);
+          void remoteLog(
+            'agent',
+            'realtime_fatal_error',
+            `Gemini Live fatal (${errCode}) — call ended: ${errMsg.slice(0, 200)}`,
+            'error',
+            { code: errCode, provider: 'gemini' },
+          );
+          void closeSession(`gemini_fatal:${errCode}`);
+        }
+      });
+    });
 
     // Voice profile (admin-only): per-engine options. The default profile maps
     // to exactly the options used before (tests/voice-profile.test.ts).
