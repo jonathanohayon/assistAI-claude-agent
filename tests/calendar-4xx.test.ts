@@ -76,9 +76,17 @@ assert.equal(parseReasoned4xx(400, JSON.stringify({ error: 42 })), null);
 assert.equal(parseReasoned4xx(400, JSON.stringify(['error'])), null);
 assert.equal(parseReasoned4xx(400, 'null'), null);
 assert.equal(formatRefusal({ error: 'code', message: 'Le message.' }), 'Impossible : Le message.');
-assert.equal(formatRefusal({ error: 'code' }), 'Impossible : code');
-assert.equal(formatRefusal({ error: 'code', message: 7 }), 'Impossible : code');
-assert.equal(formatRefusal({ error: 'x'.repeat(500) }).length, 'Impossible : '.length + 200);
+// without a speakable message, a bare code is never spoken: neutral text, code in the log only
+assert.equal(await quiet(async () => formatRefusal({ error: 'code' })), NEUTRAL_REFUSAL);
+assert.deepEqual(logs, ['[calendar] unspeakable refusal code']);
+assert.equal(await quiet(async () => formatRefusal({ error: 'code', message: 7 })), NEUTRAL_REFUSAL);
+assert.deepEqual(logs, ['[calendar] unspeakable refusal code']);
+assert.equal(await quiet(async () => formatRefusal({ error: 'x'.repeat(500) })), NEUTRAL_REFUSAL);
+// an allowlisted wording is still capped at 200 chars
+assert.equal(
+  formatRefusal({ error: `date invalide : ${'x'.repeat(500)}` }).length,
+  'Impossible : '.length + 200,
+);
 
 // ---- the retired wrong_day_for_center (the web no longer emits it) is neutral ----
 

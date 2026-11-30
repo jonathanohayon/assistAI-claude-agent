@@ -251,20 +251,41 @@ export const refusalLogCode = (body: { error: string }): string => {
   return 'unrecognized';
 };
 
+/** A bare code (`slot_conflict`, `closed_day`, ...): never spoken. */
+const CODE_SHAPED = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/i;
+
+/** The web's `error` itself may be spoken only when it is an allowlisted
+ *  wording (prose such as "date invalide : ..."), never a bare code, and
+ *  holds no 7+ digit run. */
+const speakableErrorText = (error: unknown): error is string =>
+  typeof error === 'string' &&
+  !CODE_SHAPED.test(error) &&
+  !DIGIT_RUN.test(error) &&
+  SPEAKABLE_REFUSALS.some((r) => r.test(error));
+
+/** The neutral text for a refusal with nothing speakable; the code goes to
+ *  the log line only, never to the model. */
+const neutralFor = (error: unknown): string => {
+  const code = typeof error === 'string' ? refusalLogCode({ error }) : 'unrecognized';
+  console.log(`[calendar] unspeakable refusal ${code}`);
+  return NEUTRAL_REFUSAL;
+};
+
 /** Short text for a web refusal a tool has no dedicated branch for: the
  *  neutral text for a non-allowlisted refusal, else the web's `message`
- *  when it is a string, else the error code (≤ 200 chars). */
+ *  when it is a string, else the error itself only when it is an allowlisted
+ *  wording (≤ 200 chars); a bare code or anything else is the neutral text,
+ *  with the code in the log. */
 export const formatRefusal = (data: { error?: unknown; message?: unknown }): string => {
   if (data.error === NEUTRAL_REFUSAL_CODE) return NEUTRAL_REFUSAL;
-  const reason =
-    typeof data.message === 'string' && data.message.trim()
-      ? data.message
-      : typeof data.error === 'string'
-        ? data.error
-        : 'erreur inconnue';
-  const text = `Impossible : ${reason.slice(0, 200)}`;
-  return DIGIT_RUN.test(text) ? NEUTRAL_REFUSAL : text;
+  if (typeof data.message === 'string' && data.message.trim()) {
+    const text = `Impossible : ${data.message.slice(0, 200)}`;
+    return DIGIT_RUN.test(text) ? NEUTRAL_REFUSAL : text;
+  }
+  if (!speakableErrorText(data.error)) return neutralFor(data.error);
+  return `Impossible : ${data.error.slice(0, 200)}`;
 };
+
 
 /** The web's place / opening-hours refusal codes (G1). */
 export const PLACE_REFUSAL_CODES: readonly string[] = [
@@ -281,7 +302,7 @@ export const PLACE_REFUSAL_CODES: readonly string[] = [
 export const placeRefusalText = (data: { error?: unknown; message?: unknown }): string | null => {
   if (typeof data.error !== 'string' || !PLACE_REFUSAL_CODES.includes(data.error)) return null;
   const message = typeof data.message === 'string' ? data.message.trim() : '';
-  return message && !DIGIT_RUN.test(message) ? message : NEUTRAL_REFUSAL;
+  return message && !DIGIT_RUN.test(message) ? message : neutralFor(data.error);
 };
 
 type SuggestedDate = { date: string; weekday: string };
@@ -314,7 +335,7 @@ export const formatListDates = (data: ListDatesResponse): string => {
   if (data.error === NEUTRAL_REFUSAL_CODE) return NEUTRAL_REFUSAL;
   const refused = placeRefusalText(data as { error?: unknown; message?: unknown });
   if (refused) return refused;
-  if (data.error) return DIGIT_RUN.test(data.error) ? NEUTRAL_REFUSAL : `Erreur : ${data.error}`;
+  if (data.error) return speakableErrorText(data.error) ? `Erreur : ${data.error}` : neutralFor(data.error);
   const dates = data.dates ?? [];
   const place = data.label || (typeof data.location === 'string' ? data.location : '');
   const at = place ? ` à ${place}` : '';
