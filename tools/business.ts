@@ -3,7 +3,7 @@
  * Remplace `tools/knowledge.ts` (one-tool-per-business legacy).
  *
  * Expose 5 tools fixes au LLM :
- *   - list_centres()                              → liste centres + addresses
+ *   - list_centres()                              → liste centres (noms) + adresses
  *   - get_centre_info(centreId)                   → adresse + résumé hebdo
  *   - get_opening_hours(centreId, day?|isoDate?)  → horaires d'un jour
  *   - list_services(centreId?)                    → services dispo
@@ -62,56 +62,121 @@ const isoDateToWeekDay = (iso: string): WeekDay | null => {
   return ORDERED_DAYS[d.getUTCDay()] ?? null;
 };
 
-const formatCentreHoursSummary = (c: BusinessCentre): string => {
+// What the model hears when a piece of data is missing. Tool texts are
+// written in French today (no tool localises; the model answers in the
+// caller's language), so these sentences are French too. None of them
+// holds an id, a code or the word "undefined".
+export const MISSING = {
+  unknownCentre:
+    'Je ne trouve pas ce lieu. Appelle list_centres pour voir les lieux disponibles.',
+  address: "Je n'ai pas l'adresse de ce lieu.",
+  addressInList: 'adresse non communiquée',
+  hours: "Je n'ai pas les horaires de ce lieu.",
+  dayHours: 'horaires non communiqués',
+  serviceName: 'Prestation sans nom',
+  duration: 'durée non communiquée',
+  price: 'prix non communiqué',
+  serviceWhere: 'lieu non communiqué',
+  emptyQuery: 'Recherche vide : demande au client quelle prestation il cherche.',
+} as const;
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === 'object' && !Array.isArray(v);
+
+const nonEmpty = (v: unknown): string | null =>
+  typeof v === 'string' && v.trim() ? v : null;
+
+/** The name the model hears and passes back for a centre: its own name, or a
+ *  positional label for a centre without one. Never its id (#55: the model
+ *  may read an id aloud, so the follow-up tools take the name). */
+const centreLabel = (business: BusinessConfig, c: BusinessCentre): string =>
+  nonEmpty(c.name) ?? `Lieu n°${business.centres.indexOf(c) + 1}`;
+
+type DayState =
+  | { kind: 'open'; openTime: string; closeTime: string }
+  | { kind: 'closed' }
+  | { kind: 'unknown' };
+
+/** One day's hours. Only an explicit `open: false` is "closed": a missing or
+ *  malformed day is "unknown", never spoken as closed. */
+const dayState = (c: BusinessCentre, d: WeekDay): DayState => {
+  const hours: unknown = c.hours;
+  if (!isPlainObject(hours)) return { kind: 'unknown' };
+  const dh = hours[d];
+  if (!isPlainObject(dh)) return { kind: 'unknown' };
+  if (dh['open'] === false) return { kind: 'closed' };
+  const openTime = nonEmpty(dh['openTime']);
+  const closeTime = nonEmpty(dh['closeTime']);
+  if (dh['open'] === true && openTime && closeTime) return { kind: 'open', openTime, closeTime };
+  return { kind: 'unknown' };
+};
+
+const hasHours = (c: BusinessCentre): boolean => isPlainObject(c.hours as unknown);
+
+/** Weekly summary, or null when the centre has no usable hours at all. */
+const formatCentreHoursSummary = (c: BusinessCentre): string | null => {
+  if (!hasHours(c)) return null;
   const lines: string[] = [];
   for (const d of ORDERED_DAYS) {
-    const dh = c.hours?.[d];
-    if (!dh || !dh.open) lines.push(`${DAY_LABELS_FR[d]} : fermé`);
-    else lines.push(`${DAY_LABELS_FR[d]} : ${dh.openTime}–${dh.closeTime}`);
+    const st = dayState(c, d);
+    if (st.kind === 'closed') lines.push(`${DAY_LABELS_FR[d]} : fermé`);
+    else if (st.kind === 'open') lines.push(`${DAY_LABELS_FR[d]} : ${st.openTime}–${st.closeTime}`);
+    else lines.push(`${DAY_LABELS_FR[d]} : ${MISSING.dayHours}`);
   }
   return lines.join(' · ');
 };
 
+/** Resolves what the model passed (a name, a positional label, or an id it
+ *  still remembers) to a centre. An empty query resolves to nothing. */
 const findCentre = (
   business: BusinessConfig,
-  centreId: string,
+  query: string | null | undefined,
 ): BusinessCentre | null => {
-  const exact = business.centres.find((c) => c.id === centreId);
+  const lower = (query ?? '').toLowerCase().trim();
+  if (!lower) return null;
+  const exact = business.centres.find((c) => c.id === query?.trim());
   if (exact) return exact;
-  // Fallback : match insensible par nom (le LLM peut passer le nom du centre
-  // au lieu de l'id `ctr_xyz`). Best-effort. `c.name ?? ''` : lecture
-  // défensive sur payload partiel (C3).
-  const lower = centreId.toLowerCase().trim();
   return (
-    business.centres.find((c) => (c.name ?? '').toLowerCase() === lower) ??
-    business.centres.find((c) => (c.name ?? '').toLowerCase().includes(lower)) ??
+    business.centres.find((c) => centreLabel(business, c).toLowerCase() === lower) ??
+    business.centres.find((c) => (nonEmpty(c.name) ?? '').toLowerCase().includes(lower)) ??
     null
   );
 };
 
 const servicesForCentre = (
   business: BusinessConfig,
-  centreId?: string | null,
+  centre: BusinessCentre | null,
 ): BusinessService[] => {
-  if (!centreId) return business.services;
-  const c = findCentre(business, centreId);
-  const resolvedId = c?.id ?? centreId;
+  if (!centre) return business.services;
   return business.services.filter(
     (s) =>
       s.centreIds === 'all' ||
-      (Array.isArray(s.centreIds) && s.centreIds.includes(resolvedId)),
+      (Array.isArray(s.centreIds) && s.centreIds.includes(centre.id)),
   );
 };
 
 const formatService = (s: BusinessService, business: BusinessConfig): string => {
   // C3 : `Array.isArray` — centreIds peut manquer dans un payload partiel.
+  // An id with no known centre is dropped, never spoken.
   const where =
     s.centreIds === 'all'
       ? 'tous les centres'
       : (Array.isArray(s.centreIds) ? s.centreIds : [])
-          .map((id) => business.centres.find((c) => c.id === id)?.name ?? id)
-          .join(', ') || '(aucun centre)';
-  return `${s.name} — ${s.durationMinutes} min, ${s.priceILS} ₪ (dispo à ${where})${s.description ? ` — ${s.description}` : ''}`;
+          .map((id) => business.centres.find((c) => c.id === id))
+          .filter((c): c is BusinessCentre => !!c)
+          .map((c) => centreLabel(business, c))
+          .join(', ');
+  const name = nonEmpty(s.name) ?? MISSING.serviceName;
+  const duration =
+    typeof s.durationMinutes === 'number' && Number.isFinite(s.durationMinutes) && s.durationMinutes > 0
+      ? `${s.durationMinutes} min`
+      : MISSING.duration;
+  const price =
+    typeof s.priceILS === 'number' && Number.isFinite(s.priceILS) && s.priceILS >= 0
+      ? `${s.priceILS} ₪`
+      : MISSING.price;
+  const description = nonEmpty(s.description);
+  return `${name} — ${duration}, ${price} (${where ? `dispo à ${where}` : MISSING.serviceWhere})${description ? ` — ${description}` : ''}`;
 };
 
 export function makeBusinessTools(
@@ -121,12 +186,12 @@ export function makeBusinessTools(
   // C3 : lectures défensives — /api/agent/config peut renvoyer un payload
   // partiel (migration en cours, ancien deploy web, champ jsonb incomplet).
   // On normalise UNE fois ici pour qu'aucun accès propriété ne puisse
-  // throw à l'intérieur de entry().
+  // throw à l'intérieur de entry(). Entries that are not objects are dropped.
   const business: BusinessConfig = {
     ...rawBusiness,
     identity: rawBusiness.identity ?? { name: '', tagline: '', email: '' },
-    centres: rawBusiness.centres ?? [],
-    services: rawBusiness.services ?? [],
+    centres: (Array.isArray(rawBusiness.centres) ? rawBusiness.centres : []).filter(isPlainObject),
+    services: (Array.isArray(rawBusiness.services) ? rawBusiness.services : []).filter(isPlainObject),
   };
   const hasCentres = business.centres.length > 0;
   const hasServices = business.services.length > 0;
@@ -137,16 +202,13 @@ export function makeBusinessTools(
   if (hasCentres) {
     tools['list_centres'] = llm.tool({
       description:
-        "Liste tous les centres du business du tenant avec leurs ids, noms et addresses. Appelle ce tool pour aiguiller le client vers le bon centre ou avant d'appeler get_centre_info / get_opening_hours.",
+        "Liste tous les centres du business du tenant avec leurs noms et adresses. Appelle ce tool pour aiguiller le client vers le bon centre ou avant d'appeler get_centre_info / get_opening_hours (passe-leur le nom du centre tel que ce tool le donne).",
       parameters: z.object({}),
       execute: async () => {
         logToolCall('list_centres', {});
-        if (business.centres.length === 0) {
-          return 'Aucun centre défini pour ce tenant.';
-        }
         const lines = business.centres.map(
           (c, i) =>
-            `${i + 1}. ${c.name} (id: \`${c.id}\`)${c.address ? ` — ${c.address}` : ''}`,
+            `${i + 1}. ${centreLabel(business, c)} — ${nonEmpty(c.address) ?? MISSING.addressInList}`,
         );
         return `Centres disponibles :\n${lines.join('\n')}`;
       },
@@ -154,21 +216,24 @@ export function makeBusinessTools(
 
     tools['get_centre_info'] = llm.tool({
       description:
-        "Renvoie l'adresse complète + résumé des horaires hebdo d'un centre. Le centreId est l'id retourné par list_centres ; tu peux aussi passer le nom du centre, le tool fera le match insensible à la casse.",
+        "Renvoie l'adresse complète + résumé des horaires hebdo d'un centre. Passe le nom du centre tel que list_centres le donne (match insensible à la casse).",
       parameters: z.object({
         centreId: z
           .string()
-          .describe("L'id du centre (ex: ctr_abc) OU le nom (tel que list_centres le donne)."),
+          .describe('Le nom du centre, tel que list_centres le donne.'),
       }),
       execute: async ({ centreId }) => {
         logToolCall('get_centre_info', { centreId });
         const c = findCentre(business, centreId);
-        if (!c) return `Centre introuvable : "${centreId}". Appelle list_centres pour voir les centres disponibles.`;
-        const addrLine = c.address ? `Adresse : ${c.address}.` : '';
+        if (!c) return MISSING.unknownCentre;
+        const address = nonEmpty(c.address);
+        const addrLine = address ? `Adresse : ${address}.` : MISSING.address;
         const hours = formatCentreHoursSummary(c);
-        return [`Centre ${c.name} (id: ${c.id}).`, addrLine, `Horaires : ${hours}`]
-          .filter(Boolean)
-          .join('\n');
+        return [
+          `Centre ${centreLabel(business, c)}.`,
+          addrLine,
+          hours ? `Horaires : ${hours}` : MISSING.hours,
+        ].join('\n');
       },
     });
 
@@ -176,7 +241,7 @@ export function makeBusinessTools(
       description:
         "Renvoie les horaires d'un centre pour UN JOUR donné. Tu peux passer soit un day code (mon/tue/wed/thu/fri/sat/sun), soit un isoDate au format YYYY-MM-DD (le tool calcule le jour de la semaine). Si rien n'est fourni → renvoie tous les jours.",
       parameters: z.object({
-        centreId: z.string().describe("Id du centre (ou nom)."),
+        centreId: z.string().describe('Le nom du centre, tel que list_centres le donne.'),
         day: z
           .enum(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'])
           .nullish()
@@ -191,18 +256,23 @@ export function makeBusinessTools(
       execute: async ({ centreId, day, isoDate }) => {
         logToolCall('get_opening_hours', { centreId, day, isoDate });
         const c = findCentre(business, centreId);
-        if (!c) return `Centre introuvable : "${centreId}".`;
+        if (!c) return MISSING.unknownCentre;
+        const label = centreLabel(business, c);
         let resolvedDay: WeekDay | null = (day as WeekDay) ?? null;
         if (!resolvedDay && isoDate) resolvedDay = isoDateToWeekDay(isoDate);
         if (!resolvedDay) {
           // Pas de jour → renvoie tout le hebdo
-          return `Horaires de ${c.name} :\n${formatCentreHoursSummary(c)}`;
+          const summary = formatCentreHoursSummary(c);
+          return summary ? `Horaires de ${label} :\n${summary}` : MISSING.hours;
         }
-        const dh = c.hours?.[resolvedDay];
-        if (!dh || !dh.open) {
-          return `${c.name} est FERMÉ le ${DAY_LABELS_FR[resolvedDay]}${isoDate ? ` (date demandée : ${isoDate})` : ''}.`;
+        const st = dayState(c, resolvedDay);
+        if (st.kind === 'unknown') {
+          return `Je n'ai pas les horaires de ${label} pour le ${DAY_LABELS_FR[resolvedDay]}${isoDate ? ` (date demandée : ${isoDate})` : ''}.`;
         }
-        return `${c.name} est OUVERT le ${DAY_LABELS_FR[resolvedDay]}${isoDate ? ` (${isoDate})` : ''} de ${dh.openTime} à ${dh.closeTime}.`;
+        if (st.kind === 'closed') {
+          return `${label} est FERMÉ le ${DAY_LABELS_FR[resolvedDay]}${isoDate ? ` (date demandée : ${isoDate})` : ''}.`;
+        }
+        return `${label} est OUVERT le ${DAY_LABELS_FR[resolvedDay]}${isoDate ? ` (${isoDate})` : ''} de ${st.openTime} à ${st.closeTime}.`;
       },
     });
   }
@@ -210,25 +280,28 @@ export function makeBusinessTools(
   if (hasServices) {
     tools['list_services'] = llm.tool({
       description:
-        "Liste les prestations dispo (nom, durée, prix). Tu peux filtrer par centre via centreId, sinon tout le catalogue est renvoyé. Utilise ce tool quand le client demande 'qu'est-ce que vous proposez', 'quels services', etc.",
+        "Liste les prestations dispo (nom, durée, prix). Tu peux filtrer par centre via centreId (le nom du centre), sinon tout le catalogue est renvoyé. Utilise ce tool quand le client demande 'qu'est-ce que vous proposez', 'quels services', etc.",
       parameters: z.object({
         centreId: z
           .string()
           .nullish()
-          .describe("Optionnel — filtre les services dispo à ce centre."),
+          .describe('Optionnel — le nom du centre, filtre les services dispo à ce centre.'),
       }),
       execute: async ({ centreId }) => {
         logToolCall('list_services', { centreId });
-        const matched = servicesForCentre(business, centreId);
+        const filtered = !!centreId?.trim();
+        const centre = filtered ? findCentre(business, centreId) : null;
+        if (filtered && !centre) return MISSING.unknownCentre;
+        const matched = servicesForCentre(business, centre);
         if (matched.length === 0) {
-          return centreId
+          return centre
             ? `Aucune prestation disponible pour ce centre.`
             : `Aucune prestation définie.`;
         }
         const lines = matched.map(
           (s, i) => `${i + 1}. ${formatService(s, business)}`,
         );
-        return `Prestations disponibles${centreId ? ` (centre ${centreId})` : ''} :\n${lines.join('\n')}`;
+        return `Prestations disponibles${centre ? ` (centre ${centreLabel(business, centre)})` : ''} :\n${lines.join('\n')}`;
       },
     });
 
@@ -240,21 +313,24 @@ export function makeBusinessTools(
         centreId: z
           .string()
           .nullish()
-          .describe("Optionnel — restreint la recherche à ce centre."),
+          .describe('Optionnel — le nom du centre, restreint la recherche à ce centre.'),
       }),
       execute: async ({ query, centreId }) => {
         logToolCall('find_service', { query, centreId });
-        const pool = servicesForCentre(business, centreId);
-        const q = query.toLowerCase().trim();
-        if (!q) return 'Query vide — précise un mot-clé.';
-        // C3 : `?? ''` — name/description peuvent manquer (payload partiel).
+        const q = (query ?? '').toLowerCase().trim();
+        if (!q) return MISSING.emptyQuery;
+        const filtered = !!centreId?.trim();
+        const centre = filtered ? findCentre(business, centreId) : null;
+        if (filtered && !centre) return MISSING.unknownCentre;
+        const pool = servicesForCentre(business, centre);
+        // C3 : name/description peuvent manquer (payload partiel).
         const matches = pool.filter(
           (s) =>
-            (s.name ?? '').toLowerCase().includes(q) ||
-            (s.description ?? '').toLowerCase().includes(q),
+            (nonEmpty(s.name) ?? '').toLowerCase().includes(q) ||
+            (nonEmpty(s.description) ?? '').toLowerCase().includes(q),
         );
         if (matches.length === 0) {
-          return `Aucune prestation ne matche "${query}"${centreId ? ` au centre ${centreId}` : ''}. Appelle list_services pour voir tout le catalogue.`;
+          return `Aucune prestation ne matche "${query}"${centre ? ` au centre ${centreLabel(business, centre)}` : ''}. Appelle list_services pour voir tout le catalogue.`;
         }
         const lines = matches.map((s) => formatService(s, business));
         return `${matches.length} prestation(s) trouvée(s) pour "${query}" :\n${lines.join('\n')}`;
