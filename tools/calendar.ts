@@ -198,19 +198,47 @@ export const refusalLogCode = (body: { error: string }): string => {
   return 'unrecognized';
 };
 
+/** A bare code (`slot_conflict`, `wrong_day_for_center`, ...): never spoken. */
+const CODE_SHAPED = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/i;
+
+/** The web's `error` itself may be spoken only when it is an allowlisted
+ *  wording (prose such as "date invalide : ..."), never a bare code, and
+ *  holds no 7+ digit run. */
+const speakableErrorText = (error: unknown): error is string =>
+  typeof error === 'string' &&
+  !CODE_SHAPED.test(error) &&
+  !DIGIT_RUN.test(error) &&
+  SPEAKABLE_REFUSALS.some((r) => r.test(error));
+
+/** The neutral text for a refusal with nothing speakable; the code goes to
+ *  the log line only, never to the model. */
+const neutralFor = (error: unknown): string => {
+  const code = typeof error === 'string' ? refusalLogCode({ error }) : 'unrecognized';
+  console.log(`[calendar] unspeakable refusal ${code}`);
+  return NEUTRAL_REFUSAL;
+};
+
 /** Short text for a web refusal a tool has no dedicated branch for: the
  *  neutral text for a non-allowlisted refusal, else the web's `message`
- *  when it is a string, else the error code (≤ 200 chars). */
+ *  when it is a string, else the error itself only when it is an allowlisted
+ *  wording (≤ 200 chars); a bare code or anything else is the neutral text,
+ *  with the code in the log. */
 export const formatRefusal = (data: { error?: unknown; message?: unknown }): string => {
   if (data.error === NEUTRAL_REFUSAL_CODE) return NEUTRAL_REFUSAL;
-  const reason =
-    typeof data.message === 'string' && data.message.trim()
-      ? data.message
-      : typeof data.error === 'string'
-        ? data.error
-        : 'erreur inconnue';
-  const text = `Impossible : ${reason.slice(0, 200)}`;
-  return DIGIT_RUN.test(text) ? NEUTRAL_REFUSAL : text;
+  if (typeof data.message === 'string' && data.message.trim()) {
+    const text = `Impossible : ${data.message.slice(0, 200)}`;
+    return DIGIT_RUN.test(text) ? NEUTRAL_REFUSAL : text;
+  }
+  if (!speakableErrorText(data.error)) return neutralFor(data.error);
+  return `Impossible : ${data.error.slice(0, 200)}`;
+};
+
+/** wrong_day_for_center: the web's message (it names the open days), else
+ *  the neutral text; the suggested dates follow either way. */
+const formatWrongDay = (data: { error?: unknown; message?: unknown; suggested_dates?: SuggestedDate[] }): string => {
+  const next = formatSuggested(data.suggested_dates);
+  const lead = typeof data.message === 'string' && data.message.trim() ? data.message : neutralFor(data.error);
+  return `${lead}${next ? ` Propose plutôt : ${next}.` : ''}`;
 };
 
 type SuggestedDate = { date: string; weekday: string };
@@ -240,7 +268,7 @@ export interface ListDatesResponse {
  *  asked date comes first so the model can't misread the list. */
 export const formatListDates = (data: ListDatesResponse): string => {
   if (data.error === NEUTRAL_REFUSAL_CODE) return NEUTRAL_REFUSAL;
-  if (data.error) return DIGIT_RUN.test(data.error) ? NEUTRAL_REFUSAL : `Erreur : ${data.error}`;
+  if (data.error) return speakableErrorText(data.error) ? `Erreur : ${data.error}` : neutralFor(data.error);
   const dates = data.dates ?? [];
   const place = data.label || (typeof data.location === 'string' ? data.location : '');
   const at = place ? ` à ${place}` : '';
@@ -321,6 +349,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       // Wrong day for requested center → server already gave us the next
       // valid dates for that center. Surface them to the LLM verbatim.
       if (data.error === 'wrong_day_for_center') {
+        if (typeof data.message !== 'string' || !data.message.trim()) return formatWrongDay(data);
         return `${data.message} Propose une de ces dates à la personne.`;
       }
       // Any other refusal (invalid date, calendar not connected, ...).
@@ -398,10 +427,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       if (!data.success) {
         // Wrong center for the day → server gave us next valid dates for
         // the requested center. Hand them back so the LLM can re-propose.
-        if (data.error === 'wrong_day_for_center') {
-          const next = formatSuggested(data.suggested_dates);
-          return `${data.message ?? data.error}${next ? ` Propose plutôt : ${next}.` : ''}`;
-        }
+        if (data.error === 'wrong_day_for_center') return formatWrongDay(data);
         // Overlap with an existing booking — REFUSÉ côté serveur. Le message
         // contient déjà les créneaux libres : propose-les, ne réessaie jamais
         // la même heure.
@@ -541,10 +567,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
         duration: duration ?? undefined,
       });
       // Mauvais centre pour le jour → l'API renvoie les prochaines dates valides.
-      if (data.error === 'wrong_day_for_center') {
-        const next = formatSuggested(data.suggested_dates);
-        return `${data.message ?? data.error}${next ? ` Propose plutôt : ${next}.` : ''}`;
-      }
+      if (data.error === 'wrong_day_for_center') return formatWrongDay(data);
       // Overlap refusé côté serveur : le message liste les créneaux libres.
       if (data.error === 'slot_conflict') {
         return (
