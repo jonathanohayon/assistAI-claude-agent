@@ -34,6 +34,14 @@ assert.deepEqual(parseCalendarPlaces([PLACE_A, PLACE_B]), [PLACE_A, PLACE_B]);
 assert.deepEqual(calendarPlacesField([PLACE_A]), { calendarPlaces: [PLACE_A] });
 // extra fields are dropped, names / ids trimmed
 assert.deepEqual(parseCalendarPlaces([{ ...PLACE_A, id: ' loc_a ', name: ' Mock Place A ', extra: 1 }]), [PLACE_A]);
+// `hours: null` (the web's marker for invalid hours) is a valid entry: kept
+// next to a valid place, alone too.
+const PLACE_NULL_HOURS = { id: 'loc_n', name: 'Mock Place N', hours: null };
+assert.deepEqual(parseCalendarPlaces([PLACE_NULL_HOURS, PLACE_A]), [PLACE_NULL_HOURS, PLACE_A]);
+assert.deepEqual(calendarPlacesField([PLACE_NULL_HOURS]), { calendarPlaces: [PLACE_NULL_HOURS] });
+// a null-hours place next to a truly malformed entry → none
+assert.deepEqual(parseCalendarPlaces([PLACE_NULL_HOURS, { id: 'loc_x', name: 'Mock Place X', hours: 'x' }]), []);
+assert.deepEqual(parseCalendarPlaces([PLACE_NULL_HOURS, PLACE_A, { id: 'loc_x', name: 'Mock Place X' }]), []);
 const MALFORMED: unknown[] = [
   undefined,
   null,
@@ -99,6 +107,8 @@ for (const bad of [{ calendarPlaces: 'x' }, { calendarPlaces: [{ id: 'loc_a' }] 
 configReply({ ...PAYLOAD, calendarPlaces: [PLACE_A] });
 const served = await silent(() => fetchConfig(SIP));
 assert.deepEqual(served, { ...today, calendarPlaces: [PLACE_A] });
+configReply({ ...PAYLOAD, calendarPlaces: [PLACE_NULL_HOURS, PLACE_A] });
+assert.deepEqual(await silent(() => fetchConfig(SIP)), { ...today, calendarPlaces: [PLACE_NULL_HOURS, PLACE_A] });
 
 // ---- 2. calendarPlaces served, no business → no business tool is registered ----
 
@@ -124,7 +134,7 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const run = (tool: any, args: Record<string, unknown>): Promise<string> =>
   silent(() => tool.execute(args, {}) as Promise<string>);
-const toolsWith = (places: (typeof PLACE_A)[]) =>
+const toolsWith = (places: { id: string; name: string }[]) =>
   makeCalendarTools({
     dialedPhone: '+15550000000',
     tenantUserId: '',
@@ -193,14 +203,11 @@ for (const name of ['book_appointment', 'check_availability', 'list_available_da
 }
 
 // ---- 3b. with places served, no place id ever reaches the model ----
+// Covered for two accounts: two valid places, and a null-hours place (the
+// web's marker for invalid hours) next to a valid one, as parsed from the
+// served config.
 
-const IDS = /loc_a|loc_b|location_id/;
-for (const [name, t] of Object.entries(tools)) {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const tool = t as any;
-  assert.doesNotMatch(tool.description, IDS, `${name}: description holds an id`);
-  assert.doesNotMatch(schemaOf(tool), IDS, `${name}: schema holds an id`);
-}
+const IDS = /loc_a|loc_b|loc_n|location_id/;
 // Tool outputs across the replies the tools turn into text (mock web replies
 // carry names only, as the web does).
 const OUTPUT_REPLIES: Array<{ status: number; body: unknown }> = [
@@ -214,14 +221,38 @@ const OUTPUT_REPLIES: Array<{ status: number; body: unknown }> = [
   { status: 400, body: { error: 'unknown_location' } },
   { status: 409, body: { error: 'outside_hours', message: 'Open from 09:00 to 17:00.' } },
 ];
-for (const r of OUTPUT_REPLIES) {
-  for (const [name, args] of CALLS) {
-    for (const place of [undefined, 'Mock Place B', 'nowhere']) {
-      reply = r;
-      const out = await run(tools[name], { ...args, place });
-      assert.doesNotMatch(out, IDS, `${name} output holds an id: ${out}`);
+const ACCOUNTS = [
+  ['two valid places', [PLACE_A, PLACE_B], ['Mock Place B', 'Mock Place A']],
+  ['a null-hours place + a valid one', parseCalendarPlaces([PLACE_NULL_HOURS, PLACE_A]), ['Mock Place N', 'Mock Place A']],
+  ['a null-hours place alone', parseCalendarPlaces([PLACE_NULL_HOURS]), ['Mock Place N']],
+] as const;
+for (const [account, accountPlaces, placeNames] of ACCOUNTS) {
+  assert.ok(accountPlaces.length > 0, `${account}: places kept`);
+  const accountTools = toolsWith([...accountPlaces]);
+  for (const [name, t] of Object.entries(accountTools)) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const tool = t as any;
+    assert.doesNotMatch(tool.description, IDS, `${account} ${name}: description holds an id`);
+    assert.doesNotMatch(schemaOf(tool), IDS, `${account} ${name}: schema holds an id`);
+  }
+  for (const r of OUTPUT_REPLIES) {
+    for (const [name, args] of CALLS) {
+      for (const place of [undefined, ...placeNames, 'nowhere']) {
+        reply = r;
+        const out = await run(accountTools[name], { ...args, place });
+        assert.doesNotMatch(out, IDS, `${account} ${name} output holds an id: ${out}`);
+      }
     }
   }
+}
+// The null-hours place stays bookable by name: the web still gets its id.
+sent = [];
+reply = { status: 200, body: OK };
+await run(toolsWith(parseCalendarPlaces([PLACE_NULL_HOURS, PLACE_A])).book_appointment, { ...CALLS[2][1], place: 'Mock Place N' });
+{
+  const body = JSON.parse(sent[0]!.raw) as Record<string, unknown>;
+  assert.equal(body['location_id'], 'loc_n');
+  assert.equal(body['location'], 'Mock Place N');
 }
 
 // ---- 4. the four refusals: allowlisted, spoken verbatim ----

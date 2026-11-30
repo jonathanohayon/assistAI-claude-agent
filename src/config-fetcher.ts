@@ -156,8 +156,11 @@ function parseCalendarPlace(v: unknown): CalendarPlace | null {
   const { id, name, hours } = v;
   if (typeof id !== 'string' || !id.trim()) return null;
   if (typeof name !== 'string' || !name.trim()) return null;
+  // `hours: null` is valid: the web serves it for a place whose hours are
+  // invalid; the place's name stays usable for the calendar.
+  if (hours === null) return { id: id.trim(), name: name.trim(), hours: null };
   if (!isPlainObject(hours)) return null;
-  const out = {} as CalendarPlace['hours'];
+  const out = {} as NonNullable<CalendarPlace['hours']>;
   for (const day of WEEK_DAYS) {
     const d = hours[day];
     if (!isPlainObject(d)) return null;
@@ -172,7 +175,8 @@ function parseCalendarPlace(v: unknown): CalendarPlace | null {
 
 /**
  * The session config's `calendarPlaces`, validated. Pure, never throws.
- * All or nothing: one malformed entry → [] (dropping one place of two would
+ * An entry with `hours: null` is valid (the web's marker for invalid hours).
+ * All or nothing otherwise: one malformed entry → [] (dropping one place of two would
  * make the booking tools silently default to the other one). Anything that
  * is not an array → [] (today's behaviour: no place).
  */

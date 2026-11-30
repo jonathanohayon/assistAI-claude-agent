@@ -128,7 +128,10 @@ export interface FetchedConfig {
 export interface CalendarPlace {
   id: string;
   name: string;
-  hours: Record<BusinessWeekDay, { open: boolean; openTime: string; closeTime: string }>;
+  /** null: the web found this place's hours invalid (and alerted the
+   *  admins); the place stays bookable by name, the web applies its
+   *  no-place fallback for the slots. */
+  hours: Record<BusinessWeekDay, { open: boolean; openTime: string; closeTime: string }> | null;
 }
 
 export type BusinessWeekDay =
