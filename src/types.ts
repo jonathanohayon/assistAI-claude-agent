@@ -115,6 +115,20 @@ export interface FetchedConfig {
    * find_service) — voir `tools/business.ts`.
    */
   business?: BusinessConfig;
+  /**
+   * The account's places for the booking tools (`calendarPlaces` in the
+   * session config). Served by the web only for accounts with places,
+   * behind its BOOKING_HOURS switch. Deliberately NOT `business`: the
+   * business tools read `business` and stay off. Absent = no place.
+   */
+  calendarPlaces?: CalendarPlace[];
+}
+
+/** One place the booking tools can book at, with its weekly hours. */
+export interface CalendarPlace {
+  id: string;
+  name: string;
+  hours: Record<BusinessWeekDay, { open: boolean; openTime: string; closeTime: string }>;
 }
 
 export type BusinessWeekDay =

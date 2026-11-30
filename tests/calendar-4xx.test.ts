@@ -80,27 +80,18 @@ assert.equal(formatRefusal({ error: 'code' }), 'Impossible : code');
 assert.equal(formatRefusal({ error: 'code', message: 7 }), 'Impossible : code');
 assert.equal(formatRefusal({ error: 'x'.repeat(500) }).length, 'Impossible : '.length + 200);
 
-// ---- book on the wrong centre's day: 400 wrong_day_for_center → suggested dates ----
+// ---- the retired wrong_day_for_center (the web no longer emits it) is neutral ----
 
 answer(400, WRONG_DAY);
 {
   const out = await run(cal.book_appointment, BOOK_ARGS);
-  assert.equal(
-    out,
-    'Ashdod est ouvert le lundi uniquement. Propose plutôt : lundi 2026-12-07, lundi 2026-12-14.',
-  );
+  assert.equal(out, NEUTRAL_REFUSAL);
   assert.ok(logs.some((l) => l.startsWith('[calendar-latency] /api/calendar/book → 400 ')));
   // the auto-save to the CRM only runs on a successful booking
   assert.ok(!urls.some((u) => u.endsWith('/api/sheets/contact')));
 }
-
-// ---- reschedule on the wrong centre's day: same branch ----
-
 answer(400, WRONG_DAY);
-assert.equal(
-  await run(cal.reschedule_appointment, RESCHEDULE_ARGS),
-  'Ashdod est ouvert le lundi uniquement. Propose plutôt : lundi 2026-12-07, lundi 2026-12-14.',
-);
+assert.equal(await run(cal.reschedule_appointment, RESCHEDULE_ARGS), NEUTRAL_REFUSAL);
 
 // ---- slot_conflict (409) → the existing branch text ----
 
@@ -190,7 +181,18 @@ assert.ok(logs.includes('[calendar] refused 400 unknown_internal_code'));
 // the allowlist is exactly the actionable refusals
 assert.deepEqual(
   SPEAKABLE_REFUSALS.map((r) => r.name),
-  ['wrong_day_for_center', 'slot_conflict', 'invalid_date', 'invalid_datetime', 'past_slot', 'invalid_time', 'invalid_duration'],
+  [
+    'slot_conflict',
+    'unknown_location',
+    'location_required',
+    'outside_hours',
+    'closed_day',
+    'invalid_date',
+    'invalid_datetime',
+    'past_slot',
+    'invalid_time',
+    'invalid_duration',
+  ],
 );
 
 // the web's invalid time / duration wordings (lib/booking-request) reach the model verbatim: it can retry
@@ -322,12 +324,10 @@ assert.equal(
   await run(cal.check_availability, { date: '2026-12-07', duration: 30 }),
   'Le 2026-12-07 (centre Ashdod), créneaux libres : 10:00, 11:00',
 );
-// availability's own 200 wrong_day_for_center keeps its branch
+// availability no longer has a wrong_day_for_center branch: a 200 carrying it
+// is an ordinary refusal
 answer(200, { ...WRONG_DAY, date: '2026-12-01' });
-assert.equal(
-  await run(cal.check_availability, { date: '2026-12-01' }),
-  'Ashdod est ouvert le lundi uniquement. Propose une de ces dates à la personne.',
-);
+assert.equal(await run(cal.check_availability, { date: '2026-12-01' }), `Impossible : ${WRONG_DAY.message}`);
 answer(200, { success: true, summary: 'RDV déplacé au 2026-12-07.' });
 assert.equal(await run(cal.reschedule_appointment, RESCHEDULE_ARGS), 'RDV déplacé au 2026-12-07.');
 answer(200, { success: true, message: 'RDV annulé.' });

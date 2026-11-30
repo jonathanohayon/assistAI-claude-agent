@@ -1,0 +1,231 @@
+// G1 per-place opening hours, worker side. Covers: `calendarPlaces` read and
+// validated by the config fetcher (malformed → no place, never a crash);
+// the booking tools' places come from it, the business tools stay off; a
+// resolved place sends both `location_id` and `location`; with no place the
+// request bodies are byte-identical to before; the four place / hours
+// refusals are spoken verbatim, a 7+ digit run still falls back to neutral.
+// Run with:  npx tsx tests/calendar-places.test.ts
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+// Mock web env only — no real host, no real secret.
+process.env['APP_URL'] = 'http://web.invalid';
+process.env['INTERNAL_SECRET'] = 'mock';
+
+const { llm } = await import('@livekit/agents');
+const { makeCalendarTools, NEUTRAL_REFUSAL, SPEAKABLE_REFUSALS, placeRefusalText, formatListDates } = await import(
+  '../tools/calendar.js'
+);
+const { makeBusinessTools } = await import('../tools/business.js');
+const { calendarPlacesField, parseCalendarPlaces, fetchConfig } = await import('../src/config-fetcher.js');
+
+// ---- mock data ----
+
+const DAY = { open: true, openTime: '09:00', closeTime: '17:00' };
+const CLOSED = { open: false, openTime: '09:00', closeTime: '17:00' };
+const HOURS = { sun: DAY, mon: DAY, tue: DAY, wed: DAY, thu: DAY, fri: CLOSED, sat: CLOSED };
+const PLACE_A = { id: 'loc_a', name: 'Mock Place A', hours: HOURS };
+const PLACE_B = { id: 'loc_b', name: 'Mock Place B', hours: HOURS };
+
+// ---- 1. config: calendarPlaces validated, all or nothing ----
+
+assert.deepEqual(parseCalendarPlaces([PLACE_A, PLACE_B]), [PLACE_A, PLACE_B]);
+assert.deepEqual(calendarPlacesField([PLACE_A]), { calendarPlaces: [PLACE_A] });
+// extra fields are dropped, names / ids trimmed
+assert.deepEqual(parseCalendarPlaces([{ ...PLACE_A, id: ' loc_a ', name: ' Mock Place A ', extra: 1 }]), [PLACE_A]);
+const MALFORMED: unknown[] = [
+  undefined,
+  null,
+  'x',
+  42,
+  {},
+  { places: [PLACE_A] },
+  [null],
+  ['loc_a'],
+  [{ name: 'Mock Place A', hours: HOURS }],
+  [{ id: '', name: 'Mock Place A', hours: HOURS }],
+  [{ id: 'loc_a', name: '  ', hours: HOURS }],
+  [{ id: 'loc_a', name: 'Mock Place A' }],
+  [{ id: 'loc_a', name: 'Mock Place A', hours: [] }],
+  [{ ...PLACE_A, hours: { ...HOURS, sat: undefined } }],
+  [{ ...PLACE_A, hours: { ...HOURS, mon: { ...DAY, open: 'yes' } } }],
+  [{ ...PLACE_A, hours: { ...HOURS, mon: { ...DAY, openTime: '9h' } } }],
+  [{ ...PLACE_A, hours: { ...HOURS, mon: { ...DAY, closeTime: 1700 } } }],
+  // one bad entry drops them all (never silently default to the other place)
+  [PLACE_A, { id: 'loc_b' }],
+];
+for (const v of MALFORMED) {
+  assert.deepEqual(parseCalendarPlaces(v), [], `malformed → []: ${JSON.stringify(v)}`);
+  assert.deepEqual(calendarPlacesField(v), {}, `malformed → no key: ${JSON.stringify(v)}`);
+}
+// a hostile getter never crashes the parser
+const hostile = [{ get id(): string { throw new Error('boom'); }, name: 'x', hours: HOURS }];
+assert.deepEqual(parseCalendarPlaces(hostile), []);
+
+// fetchConfig end to end
+const PAYLOAD = { instructions: 'Mock instructions', greetingInstructions: '', features: { calendar: true, crm: true } };
+const configReply = (body: unknown) => {
+  globalThis.fetch = (async (url: string) => {
+    const path = new URL(url).pathname;
+    if (path.startsWith('/api/vox')) return new Response('{}', { status: 404 });
+    if (path === '/api/events') return new Response('{"ok":true}', { status: 200 });
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  }) as typeof fetch;
+};
+const SIP = { kind: 'sip', calledNumber: '+15550000000', channel: 'pstn' } as const;
+const realWarn = console.warn;
+const realLog = console.log;
+const realError = console.error;
+const silent = async <T>(fn: () => Promise<T>): Promise<T> => {
+  console.warn = () => {};
+  console.log = () => {};
+  console.error = () => {};
+  try {
+    return await fn();
+  } finally {
+    console.warn = realWarn;
+    console.log = realLog;
+    console.error = realError;
+  }
+};
+configReply(PAYLOAD);
+const today = await silent(() => fetchConfig(SIP));
+assert.ok(!('calendarPlaces' in today), 'absent calendarPlaces → no key');
+for (const bad of [{ calendarPlaces: 'x' }, { calendarPlaces: [{ id: 'loc_a' }] }, { calendarPlaces: null }]) {
+  configReply({ ...PAYLOAD, ...bad });
+  assert.deepEqual(await silent(() => fetchConfig(SIP)), today, `malformed calendarPlaces changes nothing: ${JSON.stringify(bad)}`);
+}
+configReply({ ...PAYLOAD, calendarPlaces: [PLACE_A] });
+const served = await silent(() => fetchConfig(SIP));
+assert.deepEqual(served, { ...today, calendarPlaces: [PLACE_A] });
+
+// ---- 2. calendarPlaces served, no business → no business tool is registered ----
+
+assert.ok(!('business' in served), 'calendarPlaces never becomes business');
+assert.deepEqual(makeBusinessTools(served.business), {}, 'business tools stay off');
+// agent.ts wiring: the calendar tools take cfg.calendarPlaces, the business
+// tools still take cfg.business (and nothing else).
+const agentSrc = readFileSync(new URL('../agent.ts', import.meta.url), 'utf8');
+assert.match(agentSrc, /places: cfg\.calendarPlaces \?\? \[\],/);
+assert.doesNotMatch(agentSrc, /cfg\.business\?*\.centres/, 'places no longer read from business');
+assert.equal((agentSrc.match(/makeBusinessTools\(/g) ?? []).length, 1);
+assert.match(agentSrc, /makeBusinessTools\(cfg\.business\)/);
+
+// ---- 3. request bodies ----
+
+let sent: Array<{ path: string; raw: string }> = [];
+let reply: { status: number; body: unknown } = { status: 200, body: {} };
+globalThis.fetch = (async (url: string, init?: RequestInit) => {
+  sent.push({ path: new URL(url).pathname, raw: String(init?.body ?? '') });
+  return new Response(JSON.stringify(reply.body), { status: reply.status, headers: { 'content-type': 'application/json' } });
+}) as typeof fetch;
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const run = (tool: any, args: Record<string, unknown>): Promise<string> =>
+  silent(() => tool.execute(args, {}) as Promise<string>);
+const toolsWith = (places: (typeof PLACE_A)[]) =>
+  makeCalendarTools({
+    dialedPhone: '+15550000000',
+    tenantUserId: '',
+    getCallerPhone: () => '0500000000',
+    features: { calendar: true, crm: false },
+    places,
+  });
+
+const OK = { success: true, summary: 'ok', dates: [], available_slots: [] };
+const CALLS = [
+  ['list_available_dates', { count: 3, after: '2030-01-07' }],
+  ['check_availability', { date: '2030-01-07', duration: 45 }],
+  ['book_appointment', { name: 'Mock Client', date: '2030-01-07', time: '10:00', duration: 45 }],
+  ['reschedule_appointment', { event_id: 'evt_mock', new_date: '2030-01-08', new_time: '11:00' }],
+] as const;
+
+// No place: the exact bytes the worker sent before G1.
+const BEFORE: Record<string, string> = {
+  list_available_dates: '{"location":null,"count":3,"after":"2030-01-07"}',
+  check_availability: '{"date":"2030-01-07","location":null,"duration":45}',
+  book_appointment:
+    '{"name":"Mock Client","phone":"0500000000","date":"2030-01-07","time":"10:00","location":null,"duration":45}',
+  reschedule_appointment: '{"eventId":"evt_mock","newDate":"2030-01-08","newTime":"11:00","location":null}',
+};
+for (const [name, args] of CALLS) {
+  sent = [];
+  reply = { status: 200, body: OK };
+  await run(toolsWith([])[name], { ...args });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.raw, BEFORE[name], `${name}: body byte-identical with no place`);
+}
+
+// A resolved place (by id or by name): both location_id and location.
+for (const locationId of ['loc_b', 'mock place b']) {
+  for (const [name, args] of CALLS) {
+    sent = [];
+    reply = { status: 200, body: OK };
+    await run(toolsWith([PLACE_A, PLACE_B])[name], { ...args, location_id: locationId });
+    const body = JSON.parse(sent[0]!.raw) as Record<string, unknown>;
+    assert.equal(body['location_id'], 'loc_b', `${name} (${locationId}): location_id`);
+    assert.equal(body['location'], 'Mock Place B', `${name} (${locationId}): location`);
+    assert.ok(!('center' in body));
+  }
+}
+
+// The place-aware tools list the account's places and tell the model to ask
+// which one on location_required. (location_id's own description never
+// reaches the model: a nullish parameter's description is dropped from the
+// JSON schema, hence the list lives in the tool description.)
+const tools = toolsWith([PLACE_A, PLACE_B]);
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const schemaOf = (t: any) => JSON.stringify(llm.toJsonSchema(t.parameters));
+assert.ok(!schemaOf(tools.book_appointment).includes('places'), 'nullish descriptions are dropped');
+for (const name of ['book_appointment', 'check_availability', 'list_available_dates', 'reschedule_appointment'] as const) {
+  const d = tools[name].description;
+  assert.match(d, /location_required\), DEMANDE à la personne lequel de nos lieux/, name);
+  assert.ok(d.endsWith(' Nos lieux : "Mock Place A" (location_id loc_a), "Mock Place B" (location_id loc_b).'), name);
+  assert.doesNotMatch(toolsWith([])[name].description, /Nos lieux/, `${name} without places`);
+}
+
+// ---- 4. the four refusals: allowlisted, spoken verbatim ----
+
+const names = SPEAKABLE_REFUSALS.map((r) => r.name);
+for (const code of ['unknown_location', 'location_required', 'outside_hours', 'closed_day']) {
+  assert.ok(names.includes(code), `${code} allowlisted`);
+}
+assert.ok(!names.includes('wrong_day_for_center'), 'wrong_day_for_center retired');
+
+// Mock sentences, as the web would send them in the account's language.
+const REFUSALS = [
+  [400, { error: 'unknown_location', message: 'We do not have that place. Which of our places would you like?' }],
+  [409, { error: 'location_required', message: 'Which of our places would you like: Mock Place A or Mock Place B?' }],
+  [409, { error: 'outside_hours', message: 'Mock Place A is open from 09:00 to 17:00 that day.' }],
+  [409, { error: 'closed_day', message: 'Mock Place A is closed on Friday. The next open day is Sunday 2030-01-13.' }],
+  [409, { error: 'closed_day', message: 'המקום סגור ביום שישי. היום הפתוח הבא: יום ראשון.' }],
+] as const;
+for (const [status, body] of REFUSALS) {
+  for (const [name, args] of CALLS) {
+    reply = { status, body };
+    assert.equal(await run(tools[name], { ...args, location_id: 'loc_a' }), body.message, `${name} ${body.error}`);
+  }
+}
+// without a message: the short refusal text (the code), never a crash
+reply = { status: 409, body: { error: 'closed_day' } };
+assert.equal(await run(tools.book_appointment, { ...CALLS[2][1], location_id: 'loc_a' }), 'Impossible : closed_day');
+// a 7+ digit run anywhere in the body → neutral, on every tool
+for (const body of [
+  { error: 'closed_day', message: 'Closed today, call 0501234567.' },
+  { error: 'outside_hours', message: 'Open 09:00 to 17:00.', next: '15550000001' },
+  { error: 'location_required', message: 'Which place? Ref 1234567.' },
+  { error: 'unknown_location', message: 'Unknown place 9999999.' },
+]) {
+  for (const [name, args] of CALLS) {
+    reply = { status: 409, body };
+    assert.equal(await run(tools[name], { ...args, location_id: 'loc_a' }), NEUTRAL_REFUSAL, `${name} ${body.error} digits`);
+  }
+}
+// the pure helpers
+assert.equal(placeRefusalText({ error: 'slot_conflict', message: 'm' }), null);
+assert.equal(placeRefusalText({ error: 'closed_day', message: ' Closed. ' }), 'Closed.');
+assert.equal(placeRefusalText({ error: 'closed_day', message: 'call 0501234567' }), NEUTRAL_REFUSAL);
+assert.equal(formatListDates({ error: 'closed_day', message: 'Closed that day.', dates: [] }), 'Closed that day.');
+
+console.log('ALL CALENDAR-PLACES TESTS PASSED');
+process.exit(0);

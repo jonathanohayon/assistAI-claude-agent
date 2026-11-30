@@ -33,9 +33,9 @@ export interface ToolContext {
   /** Plan features renvoyées par /api/agent/config. Pilotent quels tools
    *  sont enregistrés. Si non fourni : tout activé (legacy). */
   features?: ToolFeatures;
-  /** The business's own places (cfg.business.centres from the session
-   *  config). Resolves the optional `location_id` the booking tools take.
-   *  Absent / empty = the business has no listed place. */
+  /** The account's places (cfg.calendarPlaces from the session config,
+   *  never `business`). Resolves the optional `location_id` the booking
+   *  tools take. Absent / empty = the account has no listed place. */
   places?: readonly BookingPlace[];
 }
 
@@ -49,7 +49,11 @@ export interface BookingPlace {
 export const UNKNOWN_PLACE =
   'Lieu inconnu : demandez à la personne lequel de nos lieux elle souhaite.';
 
-export type PlaceResolution = { ok: true; location: string | null } | { ok: false; message: string };
+/** `location` is the place's name sent to the web, `id` its id (both null
+ *  when no place applies). */
+export type PlaceResolution =
+  | { ok: true; location: string | null; id: string | null }
+  | { ok: false; message: string };
 
 /**
  * `location_id` → the `location` sent to the web. Pure.
@@ -65,25 +69,58 @@ export const resolveLocation = (
   locationId: string | null | undefined,
   opts: { requireWhenSeveral?: boolean } = {},
 ): PlaceResolution => {
-  // Defensive: a partial payload may hold entries without a usable name.
-  const places = (Array.isArray(rawPlaces) ? rawPlaces : []).filter(
-    (p): p is BookingPlace => !!p && typeof p.name === 'string' && p.name.trim().length > 0,
-  );
+  const places = usablePlaces(rawPlaces);
+  const picked = (p: BookingPlace): PlaceResolution => ({
+    ok: true,
+    location: p.name.trim(),
+    id: typeof p.id === 'string' && p.id.trim() ? p.id.trim() : null,
+  });
   const id = typeof locationId === 'string' ? locationId.trim() : '';
   if (id) {
     const lower = id.toLowerCase();
     const hit =
       places.find((p) => p.id === id) ?? places.find((p) => p.name.trim().toLowerCase() === lower);
-    if (hit) return { ok: true, location: hit.name.trim() };
+    if (hit) return picked(hit);
   }
-  if (places.length === 0) return { ok: true, location: null };
-  if (places.length === 1) return { ok: true, location: places[0]!.name.trim() };
+  if (places.length === 0) return { ok: true, location: null, id: null };
+  if (places.length === 1) return picked(places[0]!);
   if (id || opts.requireWhenSeveral) return { ok: false, message: UNKNOWN_PLACE };
-  return { ok: true, location: null };
+  return { ok: true, location: null, id: null };
 };
 
+/** Defensive: a partial payload may hold entries without a usable name. */
+const usablePlaces = (rawPlaces: readonly BookingPlace[] | undefined): BookingPlace[] =>
+  (Array.isArray(rawPlaces) ? rawPlaces : []).filter(
+    (p): p is BookingPlace => !!p && typeof p.name === 'string' && p.name.trim().length > 0,
+  );
+
+/**
+ * The place fields of a request body. No place → `{ location: null }`,
+ * exactly the historical body. A resolved place → its name in `location`
+ * (accepted by every web) and its id in `location_id` (G1 web).
+ */
+export const placeBody = (
+  place: { location: string | null; id: string | null },
+): { location: string | null; location_id?: string } =>
+  place.location !== null && place.id ? { location: place.location, location_id: place.id } : { location: place.location };
+
 const LOCATION_ID_DESCRIPTION =
-  "The id of one of the business's places (from list_centres / get_centre_info). Omit it when the business has only one place.";
+  "The id (or the exact name) of one of the business's places. Omit it when the business has only one place.";
+
+/** Tool-description sentence listing the account's places ('' with none).
+ *  It goes in the tool description, not in location_id's: a nullish
+ *  parameter's own description is dropped from the JSON schema the model
+ *  receives, and the business tools that used to list the places stay off. */
+export const placesSentence = (places: readonly BookingPlace[] | undefined): string => {
+  const named = usablePlaces(places);
+  if (named.length === 0) return '';
+  const list = named.map((p) => `"${p.name.trim()}" (location_id ${p.id})`).join(', ');
+  return ` Nos lieux : ${list}.`;
+};
+
+/** Tool-description sentence for the place / opening-hours refusals. */
+const PLACE_REFUSALS_HINT =
+  " Si la réponse demande de choisir un lieu (location_required), DEMANDE à la personne lequel de nos lieux elle souhaite, puis rappelle avec location_id : ne choisis JAMAIS le lieu à sa place. Si elle dit que le lieu est fermé ce jour-là ou que l'heure est hors des horaires, répète-le simplement et propose ce qu'elle indique.";
 const DURATION_DESCRIPTION =
   'Duration in minutes: pass the duration of the chosen service, from find_service.';
 
@@ -112,7 +149,7 @@ const makePost =
     if (!res.ok) {
       const text = await res.text();
       // A 4xx that carries a reason (`{ error: string, ... }`) is an answer
-      // for the model (wrong day for the centre, slot taken, invalid date):
+      // for the model (place closed that day, slot taken, invalid date):
       // hand it back so the tool's own branches run. 401, 5xx, a non-JSON
       // body or a JSON without `error` keep throwing exactly as before.
       // Only an allowlisted refusal keeps its wording (see speakableRefusal);
@@ -163,8 +200,13 @@ const DIGIT_RUN = /\d{7,}/;
  *  is neutral by default. The web has no 4xx for "appointment not found"
  *  today (find answers 200 with no events), so nothing is listed for it. */
 export const SPEAKABLE_REFUSALS: readonly { name: string; test: (error: string) => boolean }[] = [
-  { name: 'wrong_day_for_center', test: (e) => e === 'wrong_day_for_center' },
   { name: 'slot_conflict', test: (e) => e === 'slot_conflict' },
+  // G1 per-place opening hours: the web sends a speakable `message` in the
+  // account's language (no code, no id, no phone number).
+  { name: 'unknown_location', test: (e) => e === 'unknown_location' },
+  { name: 'location_required', test: (e) => e === 'location_required' },
+  { name: 'outside_hours', test: (e) => e === 'outside_hours' },
+  { name: 'closed_day', test: (e) => e === 'closed_day' },
   // lib/iso-date invalidDateError + lib/booking-request: "date invalide : …"
   { name: 'invalid_date', test: (e) => /^date invalide : /i.test(e) },
   // book / reschedule: "Date/heure invalide : …"
@@ -213,6 +255,24 @@ export const formatRefusal = (data: { error?: unknown; message?: unknown }): str
   return DIGIT_RUN.test(text) ? NEUTRAL_REFUSAL : text;
 };
 
+/** The web's place / opening-hours refusal codes (G1). */
+export const PLACE_REFUSAL_CODES: readonly string[] = [
+  'unknown_location',
+  'location_required',
+  'outside_hours',
+  'closed_day',
+];
+
+/** What the model hears for a place / opening-hours refusal: the web's
+ *  `message` verbatim (it is already a sentence for the caller), else the
+ *  short refusal text. Null for any other body. Never a 7+ digit run. */
+export const placeRefusalText = (data: { error?: unknown; message?: unknown }): string | null => {
+  if (typeof data.error !== 'string' || !PLACE_REFUSAL_CODES.includes(data.error)) return null;
+  const text =
+    typeof data.message === 'string' && data.message.trim() ? data.message.trim() : formatRefusal(data);
+  return DIGIT_RUN.test(text) ? NEUTRAL_REFUSAL : text;
+};
+
 type SuggestedDate = { date: string; weekday: string };
 
 const formatSuggested = (suggested?: SuggestedDate[]): string =>
@@ -231,6 +291,7 @@ export interface ListDatesResponse {
   location?: string | null;
   dates: SuggestedDate[];
   error?: string;
+  message?: string;
   requested_date?: string;
   requested_date_open?: boolean;
 }
@@ -240,6 +301,8 @@ export interface ListDatesResponse {
  *  asked date comes first so the model can't misread the list. */
 export const formatListDates = (data: ListDatesResponse): string => {
   if (data.error === NEUTRAL_REFUSAL_CODE) return NEUTRAL_REFUSAL;
+  const refused = placeRefusalText(data as { error?: unknown; message?: unknown });
+  if (refused) return refused;
   if (data.error) return DIGIT_RUN.test(data.error) ? NEUTRAL_REFUSAL : `Erreur : ${data.error}`;
   const dates = data.dates ?? [];
   const place = data.label || (typeof data.location === 'string' ? data.location : '');
@@ -261,10 +324,13 @@ export const makeCalendarTools = (ctx: ToolContext) => {
   const post = makePost(ctx);
 
   const places = ctx.places;
+  const PLACES = placesSentence(places);
 
   const listAvailableDates = llm.tool({
     description:
-      "Renvoie les prochaines dates ouvertes — déterministe, source de vérité. À APPELER avant de proposer une date : ne devine JAMAIS quels jours sont ouverts. Quand la personne demande un jour précis (ex. 'demain'), passe `after` = CETTE date (YYYY-MM-DD) pour la vérifier : la réponse dit alors en clair « Le <date> est ouvert / n'est pas ouvert ». Ne conclus JAMAIS qu'un jour est fermé sans cette phrase « n'est pas ouvert » OU sans avoir appelé check_availability pour ce jour — une date absente de la liste ne veut PAS dire fermé.",
+      "Renvoie les prochaines dates ouvertes — déterministe, source de vérité. À APPELER avant de proposer une date : ne devine JAMAIS quels jours sont ouverts. Quand la personne demande un jour précis (ex. 'demain'), passe `after` = CETTE date (YYYY-MM-DD) pour la vérifier : la réponse dit alors en clair « Le <date> est ouvert / n'est pas ouvert ». Ne conclus JAMAIS qu'un jour est fermé sans cette phrase « n'est pas ouvert » OU sans avoir appelé check_availability pour ce jour — une date absente de la liste ne veut PAS dire fermé." +
+      PLACE_REFUSALS_HINT +
+      PLACES,
     parameters: z.object({
       location_id: z.string().nullish().describe(LOCATION_ID_DESCRIPTION),
       count: z.number().int().nullish().describe("Combien de prochaines dates retourner (défaut 3, max 10)."),
@@ -278,7 +344,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       // answers 400 "center invalide…": not allowlisted, so the model only
       // hears NEUTRAL_REFUSAL (makePost + formatListDates), never the text.
       const data = await post<ListDatesResponse>('/api/calendar/list-dates', {
-        location: place.location,
+        ...placeBody(place),
         count: count ?? 3,
         after: after ?? undefined,
       });
@@ -288,7 +354,9 @@ export const makeCalendarTools = (ctx: ToolContext) => {
 
   const checkAvailability = llm.tool({
     description:
-      "Vérifie les créneaux disponibles pour une date précise. PASSE la durée de la prestation choisie (celle de find_service) : un créneau n'est renvoyé que si la prestation ENTIÈRE y tient sans chevauchement. Si l'API renvoie suggested_dates, utilise-les directement. Si tu ne sais pas quelle date proposer, appelle d'abord list_available_dates.",
+      "Vérifie les créneaux disponibles pour une date précise. PASSE la durée de la prestation choisie (celle de find_service) : un créneau n'est renvoyé que si la prestation ENTIÈRE y tient sans chevauchement. Si l'API renvoie suggested_dates, utilise-les directement. Si tu ne sais pas quelle date proposer, appelle d'abord list_available_dates." +
+      PLACE_REFUSALS_HINT +
+      PLACES,
     parameters: z.object({
       date: z.string().describe("Date au format YYYY-MM-DD (ex: 2026-05-12)."),
       location_id: z.string().nullish().describe(LOCATION_ID_DESCRIPTION),
@@ -315,14 +383,14 @@ export const makeCalendarTools = (ctx: ToolContext) => {
         // The `location` key (string or null) puts the web on its new path:
         // lib/booking-place.ts isNewShape is `"location" in body`, on the
         // old web too, so no weekday rule applies. `center` is never sent.
-        location: place.location,
+        // A resolved place also carries its `location_id` (G1 web).
+        ...placeBody(place),
         duration: duration ?? 30,
       });
-      // Wrong day for requested center → server already gave us the next
-      // valid dates for that center. Surface them to the LLM verbatim.
-      if (data.error === 'wrong_day_for_center') {
-        return `${data.message} Propose une de ces dates à la personne.`;
-      }
+      // Place unknown / required, closed that day, outside the hours: the
+      // web's own sentence, verbatim.
+      const refused = placeRefusalText(data);
+      if (refused) return refused;
       // Any other refusal (invalid date, calendar not connected, ...).
       if (data.error) return formatRefusal(data);
       // No slots left on this date → server gave us the next valid dates
@@ -347,7 +415,9 @@ export const makeCalendarTools = (ctx: ToolContext) => {
 
   const bookAppointment = llm.tool({
     description:
-      "Réserve un rendez-vous dans Google Calendar. AVANT d'appeler : prénom, date, heure, prestation, et le lieu si l'entreprise en a plusieurs. Le téléphone est OPTIONNEL — par défaut on prend le numéro de l'appelant (caller ID Twilio). Ne demande JAMAIS le téléphone, sauf s'il faut le récupérer manuellement.",
+      "Réserve un rendez-vous dans Google Calendar. AVANT d'appeler : prénom, date, heure, prestation, et le lieu si l'entreprise en a plusieurs. Le téléphone est OPTIONNEL — par défaut on prend le numéro de l'appelant (caller ID Twilio). Ne demande JAMAIS le téléphone, sauf s'il faut le récupérer manuellement." +
+      PLACE_REFUSALS_HINT +
+      PLACES,
     parameters: z.object({
       name: z.string().describe("Nom complet du client."),
       phone: z
@@ -390,18 +460,16 @@ export const makeCalendarTools = (ctx: ToolContext) => {
         date,
         time,
         // Always the `location` key, never `center` (see check_availability).
-        location: place.location,
+        ...placeBody(place),
         description: description ?? undefined,
         email: email ?? undefined,
         duration: duration ?? 30,
       });
       if (!data.success) {
-        // Wrong center for the day → server gave us next valid dates for
-        // the requested center. Hand them back so the LLM can re-propose.
-        if (data.error === 'wrong_day_for_center') {
-          const next = formatSuggested(data.suggested_dates);
-          return `${data.message ?? data.error}${next ? ` Propose plutôt : ${next}.` : ''}`;
-        }
+        // Place unknown / required, closed that day, outside the hours:
+        // the web's own sentence (it names the next open date / the hours).
+        const refused = placeRefusalText(data);
+        if (refused) return refused;
         // Overlap with an existing booking — REFUSÉ côté serveur. Le message
         // contient déjà les créneaux libres : propose-les, ne réessaie jamais
         // la même heure.
@@ -513,7 +581,9 @@ export const makeCalendarTools = (ctx: ToolContext) => {
 
   const rescheduleAppointment = llm.tool({
     description:
-      "Déplace un rendez-vous existant à une nouvelle date/heure. Utilise l'eventId de find_appointment. Ne passe location_id que si la personne change aussi de lieu.",
+      "Déplace un rendez-vous existant à une nouvelle date/heure. Utilise l'eventId de find_appointment. Ne passe location_id que si la personne change aussi de lieu." +
+      PLACE_REFUSALS_HINT +
+      PLACES,
     parameters: z.object({
       event_id: z.string().describe("Identifiant Google Calendar de l'événement."),
       new_date: z.string().describe("Nouvelle date (YYYY-MM-DD)."),
@@ -537,14 +607,12 @@ export const makeCalendarTools = (ctx: ToolContext) => {
         newDate: new_date,
         newTime: new_time,
         // Always the `location` key, never `center`; null keeps the place.
-        location: place.location,
+        ...placeBody(place),
         duration: duration ?? undefined,
       });
-      // Mauvais centre pour le jour → l'API renvoie les prochaines dates valides.
-      if (data.error === 'wrong_day_for_center') {
-        const next = formatSuggested(data.suggested_dates);
-        return `${data.message ?? data.error}${next ? ` Propose plutôt : ${next}.` : ''}`;
-      }
+      // Place unknown / required, closed that day, outside the hours.
+      const refused = placeRefusalText(data);
+      if (refused) return refused;
       // Overlap refusé côté serveur : le message liste les créneaux libres.
       if (data.error === 'slot_conflict') {
         return (
