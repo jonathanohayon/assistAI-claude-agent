@@ -69,7 +69,7 @@ import { callerLanguageOf, createCallerTurnTracker } from './src/caller-turn.js'
 import { createStallGate } from './src/stall-gate.js';
 import { detectOrigin, sipFromOf, sipToOf } from './src/origin.js';
 import { startHeartbeat } from './src/heartbeat.js';
-import { buildPerCallContext, buildSessionInstructions } from './src/per-call-context.js';
+import { buildPerCallContext, buildSessionInstructions, withClosingLanguageRule } from './src/per-call-context.js';
 import { clientProfileLine } from './src/client-profile.js';
 import { findSipCallerIdentity, transferCall, transferEligible } from './src/transfer.js';
 import {
@@ -1820,9 +1820,12 @@ export default defineAgent<ProcessUserData>({
     // trip inside session.start() (~1 s before the greeting). The static part
     // stays an identical prefix for the prompt cache (src/per-call-context).
     const agent = new TenantAgent({
-      instructions: buildSessionInstructions(
-        [STATIC_INSTRUCTIONS, profileInstructions(profile, realtimeProvider, mapCtx)].filter(Boolean).join('\n\n'),
-        PER_CALL_CONTEXT,
+      // The closing sentence follows the caller's language (one added line).
+      instructions: withClosingLanguageRule(
+        buildSessionInstructions(
+          [STATIC_INSTRUCTIONS, profileInstructions(profile, realtimeProvider, mapCtx)].filter(Boolean).join('\n\n'),
+          PER_CALL_CONTEXT,
+        ),
       ),
       chatCtx: llm.ChatContext.empty(),
       tools: {
