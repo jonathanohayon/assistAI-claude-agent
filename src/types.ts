@@ -95,6 +95,12 @@ export interface FetchedConfig {
    */
   ordersEnabled?: boolean;
   /**
+   * The business owner receives the end-of-call recap (WhatsApp or email).
+   * Set only when the web served a literal true; absent = false: the agent
+   * then never offers to pass a message on (src/owner-channel.ts).
+   */
+  hasOwnerChannel?: boolean;
+  /**
    * Slider 1-10 piloté depuis `/dashboard`. Mappé vers `enhancementLevel`
    * 0.1-1.0 du QVF 2.1 L à la création de la session.
    */

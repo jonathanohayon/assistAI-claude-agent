@@ -1,0 +1,41 @@
+/**
+ * What the agent may say about a message the caller wants to leave, from the
+ * web's `hasOwnerChannel` (inbound payload): true when the business owner
+ * receives the end-of-call recap (WhatsApp or email).
+ *
+ *   - true  → nothing is added: the tenant's instructions (which may offer to
+ *             take a message) apply as before.
+ *   - false, or ABSENT (a web that does not serve the key yet, the neutral
+ *     fallback config) → one block appended to the per-call context: the
+ *     agent says the plain truth (the request is noted in the call log for
+ *     the team), never a promised transmission, call back or delay.
+ *
+ * Receptionist calls only (sip / web / unknown origin): outbound calls
+ * (campaign, outbound_test) and tamaravox agents (`voxAgentId`) get nothing.
+ */
+
+export const NO_OWNER_CHANNEL_BLOCK = `──────────────────────────────────────────
+**MESSAGES POUR LE RESPONSABLE — AUCUN CANAL**
+Le responsable ne reçoit pas de récapitulatif des appels. Cette règle prime sur toute autre instruction qui propose de prendre ou de transmettre un message :
+- Ne propose PAS de prendre un message pour le responsable.
+- Ne promets JAMAIS qu'un message sera transmis, qu'on rappellera la personne, ni aucun délai.
+- Si la personne veut laisser un message ou parler à quelqu'un, dis simplement la vérité : tu notes sa demande dans le journal d'appels pour l'équipe. Par exemple : fr « Je note votre demande pour l'équipe. », he « אני רושמת את הבקשה שלכם עבור הצוות. », en « I'm noting your request for the team. »
+──────────────────────────────────────────`;
+
+export type OwnerChannelOrigin = 'sip' | 'web' | 'campaign' | 'outbound_test' | 'unknown';
+
+/** `hasOwnerChannel` as served: only a literal true counts (absent / anything else → false). */
+export function ownerChannelOf(raw: unknown): boolean {
+  return raw === true;
+}
+
+/** The block for this call's per-call context, '' when nothing is added. */
+export function ownerChannelBlock(input: {
+  originKind: OwnerChannelOrigin;
+  hasOwnerChannel: unknown;
+  voxAgentId?: string | undefined;
+}): string {
+  if (input.originKind === 'campaign' || input.originKind === 'outbound_test') return '';
+  if (input.voxAgentId) return '';
+  return ownerChannelOf(input.hasOwnerChannel) ? '' : NO_OWNER_CHANNEL_BLOCK;
+}

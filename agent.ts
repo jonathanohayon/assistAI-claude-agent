@@ -56,6 +56,7 @@ import { reportUsage } from './src/usage-report.js';
 import { classifyRealtimeError, createFatalGate, geminiErrorCode } from './src/realtime-errors.js';
 import { reportTurn } from './src/vox-config.js';
 import { fetchConfig, isFallbackConfig } from './src/config-fetcher.js';
+import { ownerChannelBlock } from './src/owner-channel.js';
 import { ConfigRefusedError } from './src/config-refusal.js';
 import { deleteRoom } from './src/hangup.js';
 import {
@@ -1668,9 +1669,14 @@ export default defineAgent<ProcessUserData>({
       buildPerCallContext(localFromNumber, cfg.perCallContextTemplate, cfg.primaryLanguage);
     // Loyalty v1: one line on a known caller ('' otherwise → unchanged).
     const loyaltyLine = clientProfileLine(cfg.clientProfile ?? null);
-    const PER_CALL_CONTEXT = loyaltyLine
-      ? `${basePerCallContext}\n\n${loyaltyLine}`
-      : basePerCallContext;
+    // No owner recap channel (hasOwnerChannel false or absent) → the agent
+    // never offers to pass a message on; '' otherwise (src/owner-channel.ts).
+    const ownerBlock = ownerChannelBlock({
+      originKind: origin.kind,
+      hasOwnerChannel: cfg.hasOwnerChannel,
+      voxAgentId: cfg.voxAgentId,
+    });
+    const PER_CALL_CONTEXT = [basePerCallContext, loyaltyLine, ownerBlock].filter(Boolean).join('\n\n');
 
     // cfg.instructions vient déjà mergé depuis /api/agent/config — il inclut
     // les directives système (spoken_time, spoken_phone, hangup), la persona
