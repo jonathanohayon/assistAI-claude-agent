@@ -39,3 +39,20 @@ export function ownerChannelBlock(input: {
   if (input.voxAgentId) return '';
   return ownerChannelOf(input.hasOwnerChannel) ? '' : NO_OWNER_CHANNEL_BLOCK;
 }
+
+/** How `hasOwnerChannel` was served: a literal true / false, the key absent, or anything else. */
+export function ownerChannelServed(raw: unknown): 'true' | 'false' | 'absent' | 'invalid' {
+  if (raw === true) return 'true';
+  if (raw === false) return 'false';
+  if (raw === undefined) return 'absent';
+  return 'invalid';
+}
+
+/**
+ * One log line per call, no personal data: what the web served, the call's
+ * origin and whether the "no channel" block was added. Lets the team tell,
+ * from the logs alone, why the agent did or did not offer to take a message.
+ */
+export function ownerChannelLogLine(input: { originKind: OwnerChannelOrigin; hasOwnerChannel: unknown; block: string }): string {
+  return `[owner-channel] has=${ownerChannelServed(input.hasOwnerChannel)} origin=${input.originKind} block=${input.block ? 'added' : 'none'}`;
+}
