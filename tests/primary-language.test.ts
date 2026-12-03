@@ -179,6 +179,6 @@ assert.equal(count('buildPerCallContext(localFromNumber, cfg.perCallContextTempl
 for (const f of ['../src/greeting-player.ts']) {
   assert.doesNotMatch(readFileSync(new URL(f, import.meta.url), 'utf8'), /primaryLanguage/, `${f} does not read it`);
 }
-assert.match(agentSrc, /'🇮🇱 RÉPONDS EN HÉBREU\.'\s*:\s*'🇫🇷 RÉPONDS DANS LA LANGUE DE LA CLIENTE\.'/, 'lang_enforce is sniffed, not configured');
+assert.match(agentSrc, /'🇮🇱 RÉPONDS EN HÉBREU\.'\s*:\s*'🇫🇷 RÉPONDS DANS LA LANGUE DE LA PERSONNE QUI APPELLE\.'/, 'lang_enforce is sniffed, not configured');
 
 console.log('primary-language: all assertions passed');

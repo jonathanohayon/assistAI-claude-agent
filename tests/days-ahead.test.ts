@@ -127,11 +127,11 @@ for (const [, instant] of cases) {
 
 // ── 5. Auto-append and in-place substitution ──
 const CALLER = '0500000000';
-const MAIN_FALLBACK_SHA256 = 'ef7d43e863766947b65fe20ef6ae0bf97c0f18de97bc735e3b7881f2dc407a26';
+const MAIN_FALLBACK_SHA256 = '763b3f80d187a6652e3c174052c13f766997f82f6449f4149a0f1417eb2b950c';
 assert.equal(
   createHash('sha256').update(FALLBACK_PCC_TEMPLATE).digest('hex'),
   MAIN_FALLBACK_SHA256,
-  'the fallback template is byte-identical to main',
+  'the fallback template is pinned (changed on purpose: caller-neutral wording, fix/caller-neutral-wording)',
 );
 
 /** main's assembly (verbatim replace chain) with main's clock formats, for a fixed instant. */
@@ -194,3 +194,10 @@ const live = buildPerCallContext('', undefined);
 assert.ok(live.perCallContext.includes(daysAheadHeader('fr')));
 
 console.log('days-ahead: all assertions passed');
+
+// The per-call context never assumes the caller is a woman ("la cliente"):
+// the caller is "la personne qui appelle", with or without a caller number.
+for (const caller of [CALLER, '']) {
+  const { perCallContext, callerHintBlock } = buildPerCallContext(caller, undefined, 'fr', NOV30);
+  assert.doesNotMatch(`${perCallContext}\n${callerHintBlock}`, /la cliente/i, 'no "la cliente" in the per-call context');
+}

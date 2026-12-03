@@ -1590,7 +1590,7 @@ export default defineAgent<ProcessUserData>({
           const directive =
             userLang === 'he'
               ? '🇮🇱 RÉPONDS EN HÉBREU.'
-              : '🇫🇷 RÉPONDS DANS LA LANGUE DE LA CLIENTE.';
+              : '🇫🇷 RÉPONDS DANS LA LANGUE DE LA PERSONNE QUI APPELLE.';
           chatCtx.addMessage({ role: 'system', content: directive });
           console.log(`[lang_enforce] transition → ${userLang}`);
         }

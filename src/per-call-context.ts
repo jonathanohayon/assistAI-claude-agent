@@ -47,7 +47,7 @@ export const FALLBACK_PCC_TEMPLATE = `
 - Heure locale : {time}
 - Fuseau de référence : Asia/Jerusalem (toutes les dates et heures que tu manipules sont dans ce fuseau)
 
-Quand la cliente dit "demain", "lundi prochain", "dans 2 semaines", etc. → calcule la date YYYY-MM-DD à partir d'aujourd'hui ci-dessus AVANT d'appeler un tool. Ne demande JAMAIS la date complète à la cliente, ce serait étrange ("c'est quel jour aujourd'hui ?").
+Quand la personne qui appelle dit "demain", "lundi prochain", "dans 2 semaines", etc. → calcule la date YYYY-MM-DD à partir d'aujourd'hui ci-dessus AVANT d'appeler un tool. Ne demande JAMAIS la date complète à la personne qui appelle, ce serait étrange ("c'est quel jour aujourd'hui ?").
 ──────────────────────────────────────────
 
 ──────────────────────────────────────────
@@ -72,7 +72,7 @@ function buildCallerHintBlock(localFromNumber: string): string {
   return localFromNumber
     ? `⚠️ **NUMÉRO DU CLIENT — DÉJÀ CONNU, NE LE DEMANDE PAS :**
 
-Le numéro de la cliente qui appelle = \`${localFromNumber}\` (format local, ce que tu DOIS utiliser tel quel dans tous les tools — \`book_appointment\`, \`save_contact\`, etc.).
+Le numéro de la personne qui appelle = \`${localFromNumber}\` (format local, ce que tu DOIS utiliser tel quel dans tous les tools — \`book_appointment\`, \`save_contact\`, etc.).
 
 **RÈGLE STRICTE (override toute autre instruction du persona) :**
 - Tu NE demandes JAMAIS « quel est ton numéro de téléphone ? ».
@@ -85,7 +85,7 @@ Le numéro de la cliente qui appelle = \`${localFromNumber}\` (format local, ce 
 - Si elle ne précise rien → assume \`${localFromNumber}\` est bon.
 
 **Prononciation orale** : chiffre par chiffre par paires (voir directive Time/Phone), pas comme un grand nombre. Ex: \`05 85 00 10 07\` → « zéro cinq, huit cinq, zéro zéro, un zéro, zéro sept ».`
-    : '(Pas de numéro caller détecté — caller-ID withheld ou session web LiveTest sans caller phone. Demande à la cliente son numéro normalement.)';
+    : '(Pas de numéro caller détecté — caller-ID withheld ou session web LiveTest sans caller phone. Demande-lui son numéro normalement.)';
 }
 
 /** The languages the days-ahead list is rendered in; anything else → fr. */
