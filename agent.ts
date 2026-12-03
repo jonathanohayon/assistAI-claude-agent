@@ -1732,6 +1732,13 @@ export default defineAgent<ProcessUserData>({
             getCallId: () => currentCallId() ?? 'call',
             // T5c "lead" only: tamaravox tool calls are not tracked.
             ...(clientAgentLead ? { reach: clientAgentReach } : {}),
+            // #64's owner-channel rule for the "no answer" text: without a
+            // channel, never offer a message. vox.aitamara.com connectors run
+            // the client_agent path (clientAgentLead) and get it. voxToolMode
+            // is the LEGACY tamaravox project only (a config carrying
+            // voxAgentId, which the aitamara web never serves: src/brain-mode.ts
+            // selectBrainPlan): out of scope, today's text kept.
+            hasOwnerChannel: voxToolMode ? true : cfg.hasOwnerChannel,
             // The same language as "voice", never an "en" default.
             getLanguage: callerLanguage,
             getCallerSaid: async () => {

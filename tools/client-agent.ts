@@ -11,6 +11,7 @@ import {
 } from '../src/client-agent.js';
 import { createStallGate } from '../src/stall-gate.js';
 import type { ClientAgentReachTracker } from '../src/client-agent-reach.js';
+import { ownerChannelOf } from '../src/owner-channel.js';
 
 export interface ClientAgentToolDeps {
   webhook: { url: string; secret?: string };
@@ -36,6 +37,8 @@ export interface ClientAgentToolDeps {
   ask?: typeof askClientAgent;
   /** Connectors B3: one record per tool call (answered or not). */
   reach?: ClientAgentReachTracker;
+  /** The served hasOwnerChannel (only a literal true counts: src/owner-channel.ts). */
+  hasOwnerChannel?: unknown;
 }
 
 /**
@@ -111,7 +114,7 @@ export function makeClientAgentTools(deps: ClientAgentToolDeps) {
         } catch {
           /* monitoring never changes what the model is told */
         }
-        return toolResultText(result);
+        return toolResultText(result, { hasOwnerChannel: ownerChannelOf(deps.hasOwnerChannel) });
       } catch (e) {
         clearTimeout(stallTimer);
         stallGate.endTurn(stalled);
@@ -126,7 +129,7 @@ export function makeClientAgentTools(deps: ClientAgentToolDeps) {
           /* tracking never changes what the model is told */
         }
         console.log(`[client_agent] turn ${id} → error (${(e as Error)?.name ?? 'Error'})`);
-        return toolResultText({ answer: null, elapsedMs: 0, failure: 'network' });
+        return toolResultText({ answer: null, elapsedMs: 0, failure: 'network' }, { hasOwnerChannel: ownerChannelOf(deps.hasOwnerChannel) });
       }
     },
   });
