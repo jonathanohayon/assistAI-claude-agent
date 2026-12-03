@@ -325,6 +325,9 @@ export async function fetchConfig(
       features: data.features ?? DEFAULT_FEATURES,
       // Prise de commandes : opt-in, false si absent (ancien deploy web).
       ordersEnabled: data.ordersEnabled === true,
+      // The owner gets the call recap: only a literal true is kept; absent /
+      // anything else → no key (= false, src/owner-channel.ts).
+      ...(data.hasOwnerChannel === true ? { hasOwnerChannel: true } : {}),
       // BYO-agent : uniquement si le web renvoie une URL exploitable. Une
       // valeur douteuse doit laisser le tenant en mode persona plutôt que
       // de router les tours vers le vide.
