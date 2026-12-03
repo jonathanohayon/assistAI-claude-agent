@@ -56,7 +56,7 @@ import { reportUsage } from './src/usage-report.js';
 import { classifyRealtimeError, createFatalGate, geminiErrorCode } from './src/realtime-errors.js';
 import { reportTurn } from './src/vox-config.js';
 import { fetchConfig, isFallbackConfig } from './src/config-fetcher.js';
-import { ownerChannelBlock } from './src/owner-channel.js';
+import { ownerChannelBlock, ownerChannelLogLine, ownerChannelServed } from './src/owner-channel.js';
 import { ConfigRefusedError } from './src/config-refusal.js';
 import { deleteRoom } from './src/hangup.js';
 import {
@@ -1677,6 +1677,15 @@ export default defineAgent<ProcessUserData>({
       voxAgentId: cfg.voxAgentId,
     });
     const PER_CALL_CONTEXT = [basePerCallContext, loyaltyLine, ownerBlock].filter(Boolean).join('\n\n');
+    {
+      const line = ownerChannelLogLine({ originKind: origin.kind, hasOwnerChannel: cfg.hasOwnerChannel, block: ownerBlock });
+      console.log(line);
+      void remoteLog('agent', 'owner_channel', line, 'info', {
+        has: ownerChannelServed(cfg.hasOwnerChannel),
+        origin: origin.kind,
+        block: ownerBlock ? 'added' : 'none',
+      });
+    }
 
     // cfg.instructions vient déjà mergé depuis /api/agent/config — il inclut
     // les directives système (spoken_time, spoken_phone, hangup), la persona

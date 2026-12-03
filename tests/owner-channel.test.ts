@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 process.env['INTERNAL_SECRET'] = 'mock';
 process.env['APP_URL'] = 'http://web.test';
 const { fetchConfig } = await import('../src/config-fetcher.js');
-const { NO_OWNER_CHANNEL_BLOCK, ownerChannelBlock, ownerChannelOf } = await import('../src/owner-channel.js');
+const { NO_OWNER_CHANNEL_BLOCK, ownerChannelBlock, ownerChannelOf, ownerChannelLogLine, ownerChannelServed } = await import('../src/owner-channel.js');
 const { FALLBACK_INSTRUCTIONS } = await import('../src/fallback-persona.js');
 
 // ── 1. The block: plain truth, vous, fr / he / en, no promise ───────────
@@ -78,5 +78,29 @@ assert.ok(!('hasOwnerChannel' in (await fetchConfig(SIP))), 'only a literal true
 // ── 4. The neutral fallback promises no call back either ────────────────
 assert.doesNotMatch(FALLBACK_INSTRUCTIONS, /rappellera/);
 assert.match(FALLBACK_INSTRUCTIONS, /tu notes sa demande pour l'équipe/);
+
+// ── The per-call log line: what was served, the origin, the block; no personal data ──
+assert.equal(ownerChannelServed(true), 'true');
+assert.equal(ownerChannelServed(false), 'false');
+assert.equal(ownerChannelServed(undefined), 'absent');
+assert.equal(ownerChannelServed('true'), 'invalid');
+for (const [raw, origin, expected] of [
+  [true, 'sip', '[owner-channel] has=true origin=sip block=none'],
+  [false, 'sip', '[owner-channel] has=false origin=sip block=added'],
+  [undefined, 'web', '[owner-channel] has=absent origin=web block=added'],
+  [undefined, 'campaign', '[owner-channel] has=absent origin=campaign block=none'],
+] as const) {
+  const block = ownerChannelBlock({ originKind: origin, hasOwnerChannel: raw });
+  const line = ownerChannelLogLine({ originKind: origin, hasOwnerChannel: raw, block });
+  assert.equal(line, expected);
+  assert.doesNotMatch(line, /\+?\d{6,}|@/, 'no phone number or e-mail in the line');
+}
+// agent.ts logs it once per call, right after the per-call context is assembled.
+{
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../agent.ts', import.meta.url), 'utf8');
+  const at = src.indexOf("const PER_CALL_CONTEXT = [basePerCallContext, loyaltyLine, ownerBlock]");
+  assert.ok(at > 0 && src.indexOf('ownerChannelLogLine({', at) > at, 'agent.ts logs the owner-channel line after building the per-call context');
+}
 
 console.log('ALL OWNER-CHANNEL TESTS PASSED');
