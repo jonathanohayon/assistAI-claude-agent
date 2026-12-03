@@ -202,6 +202,34 @@ for (const name of ['book_appointment', 'check_availability', 'list_available_da
   assert.ok(parsed.success, `${name}: free text accepted`);
 }
 
+// The ask-which-place hint only when the account has two or more places.
+// With exactly one place location_required cannot happen, so no description
+// or schema may tell the model to ask which place (it asked "which centre?"
+// on one-place accounts); the place is still listed and the opening-hours
+// hint kept. With no place: the hint as before, nothing else changes.
+const ASK_WHICH = /lequel de nos lieux|DEMANDE à la personne|location_required|ask which|which place/i;
+const HOURS_HINT = " Si elle dit que le lieu est fermé ce jour-là ou que l'heure est hors des horaires, répète-le simplement et propose ce qu'elle indique.";
+const onePlace = toolsWith([PLACE_A]);
+const noPlace = toolsWith([]);
+for (const [name, t] of Object.entries(onePlace)) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const tool = t as any;
+  assert.doesNotMatch(tool.description, ASK_WHICH, `${name} one place: description asks which place`);
+  assert.doesNotMatch(schemaOf(tool), ASK_WHICH, `${name} one place: schema asks which place`);
+}
+for (const name of ['book_appointment', 'check_availability', 'list_available_dates', 'reschedule_appointment'] as const) {
+  const one = onePlace[name].description;
+  assert.ok(one.includes(HOURS_HINT), `${name} one place: hours hint kept`);
+  assert.ok(one.endsWith(' Nos lieux : "Mock Place A".'), `${name} one place: place still listed`);
+  // Same text as two places, minus the ask-which-place sentence and the list.
+  const two = tools[name].description.replace(' Nos lieux : "Mock Place A", "Mock Place B".', '');
+  const ask = two.match(/ Si la réponse demande de choisir un lieu \(location_required\)[^.]*\./)![0];
+  assert.equal(one, two.replace(ask, '') + ' Nos lieux : "Mock Place A".', `${name} one place: only the ask sentence dropped`);
+  // No place: the full hint, and the two-place text minus the list.
+  assert.match(noPlace[name].description, /location_required\), DEMANDE à la personne lequel de nos lieux/, `${name} no place`);
+  assert.equal(noPlace[name].description, two, `${name} no place: unchanged`);
+}
+
 // ---- 3b. with places served, no place id ever reaches the model ----
 // Covered for two accounts: two valid places, and a null-hours place (the
 // web's marker for invalid hours) next to a valid one, as parsed from the

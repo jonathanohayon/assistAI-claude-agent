@@ -129,9 +129,20 @@ const placeParam = (places: readonly BookingPlace[] | undefined) => {
     : z.string().nullish().describe(PLACE_DESCRIPTION);
 };
 
+/** Tool-description sentence for the location_required refusal: ask which place. */
+const ASK_WHICH_PLACE_HINT =
+  " Si la réponse demande de choisir un lieu (location_required), DEMANDE à la personne lequel de nos lieux elle souhaite, puis rappelle avec son nom dans place : ne choisis JAMAIS le lieu à sa place.";
+/** Tool-description sentence for the opening-hours refusals. */
+const HOURS_REFUSALS_HINT =
+  " Si elle dit que le lieu est fermé ce jour-là ou que l'heure est hors des horaires, répète-le simplement et propose ce qu'elle indique.";
 /** Tool-description sentence for the place / opening-hours refusals. */
-const PLACE_REFUSALS_HINT =
-  " Si la réponse demande de choisir un lieu (location_required), DEMANDE à la personne lequel de nos lieux elle souhaite, puis rappelle avec son nom dans place : ne choisis JAMAIS le lieu à sa place. Si elle dit que le lieu est fermé ce jour-là ou que l'heure est hors des horaires, répète-le simplement et propose ce qu'elle indique.";
+const PLACE_REFUSALS_HINT = ASK_WHICH_PLACE_HINT + HOURS_REFUSALS_HINT;
+
+/** The refusals hint for this account. Exactly one place: location_required
+ *  cannot happen, so no ask-which-place wording (it made the model ask
+ *  "which centre?" on one-place accounts). No place or several: unchanged. */
+export const placeRefusalsHint = (places: readonly BookingPlace[] | undefined): string =>
+  usablePlaces(places).length === 1 ? HOURS_REFUSALS_HINT : PLACE_REFUSALS_HINT;
 const DURATION_DESCRIPTION =
   'Duration in minutes: pass the duration of the chosen service, from find_service.';
 
@@ -358,11 +369,12 @@ export const makeCalendarTools = (ctx: ToolContext) => {
   const places = ctx.places;
   const PLACES = placesSentence(places);
   const PLACE = placeParam(places);
+  const REFUSALS_HINT = placeRefusalsHint(places);
 
   const listAvailableDates = llm.tool({
     description:
       "Renvoie les prochaines dates ouvertes — déterministe, source de vérité. À APPELER avant de proposer une date : ne devine JAMAIS quels jours sont ouverts. Quand la personne demande un jour précis (ex. 'demain'), passe `after` = CETTE date (YYYY-MM-DD) pour la vérifier : la réponse dit alors en clair « Le <date> est ouvert / n'est pas ouvert ». Ne conclus JAMAIS qu'un jour est fermé sans cette phrase « n'est pas ouvert » OU sans avoir appelé check_availability pour ce jour — une date absente de la liste ne veut PAS dire fermé." +
-      PLACE_REFUSALS_HINT +
+      REFUSALS_HINT +
       PLACES,
     parameters: z.object({
       place: PLACE,
@@ -388,7 +400,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
   const checkAvailability = llm.tool({
     description:
       "Vérifie les créneaux disponibles pour une date précise. PASSE la durée de la prestation choisie (celle de find_service) : un créneau n'est renvoyé que si la prestation ENTIÈRE y tient sans chevauchement. Si l'API renvoie suggested_dates, utilise-les directement. Si tu ne sais pas quelle date proposer, appelle d'abord list_available_dates." +
-      PLACE_REFUSALS_HINT +
+      REFUSALS_HINT +
       PLACES,
     parameters: z.object({
       date: z.string().describe("Date au format YYYY-MM-DD (ex: 2026-05-12)."),
@@ -449,7 +461,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
   const bookAppointment = llm.tool({
     description:
       "Réserve un rendez-vous dans Google Calendar. AVANT d'appeler : prénom, date, heure, prestation, et le lieu si l'entreprise en a plusieurs. Le téléphone est OPTIONNEL — par défaut on prend le numéro de l'appelant (caller ID Twilio). Ne demande JAMAIS le téléphone, sauf s'il faut le récupérer manuellement." +
-      PLACE_REFUSALS_HINT +
+      REFUSALS_HINT +
       PLACES,
     parameters: z.object({
       name: z.string().describe("Nom complet du client."),
@@ -615,7 +627,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
   const rescheduleAppointment = llm.tool({
     description:
       "Déplace un rendez-vous existant à une nouvelle date/heure. Utilise l'eventId de find_appointment. Ne passe place que si la personne change aussi de lieu." +
-      PLACE_REFUSALS_HINT +
+      REFUSALS_HINT +
       PLACES,
     parameters: z.object({
       event_id: z.string().describe("Identifiant Google Calendar de l'événement."),
