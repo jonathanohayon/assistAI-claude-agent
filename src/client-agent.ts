@@ -162,7 +162,7 @@ function refused(reason: UnsafeReason, startedAt: number): ClientAgentResult {
 }
 
 /** What the model gets back from the tool (it decides the spoken words). */
-export function toolResultText(result: ClientAgentResult): string {
+export function toolResultText(result: ClientAgentResult, opts: { hasOwnerChannel?: boolean } = {}): string {
   if (result.answer) {
     return [
       `The business's assistant answered: «${result.answer}»`,
@@ -170,5 +170,10 @@ export function toolResultText(result: ClientAgentResult): string {
       'If the answer does not make sense for the question, say you will check again or ask the caller to clarify; never fill the gap yourself.',
     ].join('\n');
   }
-  return "The business's system did not answer. Tell the caller, in one short sentence in their language, that you can't check this right now, and offer to take a message (name, number, what it's about). Do not guess the answer.";
+  // The owner channel (src/owner-channel.ts, #64): only an owner who receives
+  // the end-of-call recap gets a message, so only then is one offered.
+  if (opts.hasOwnerChannel === true) {
+    return "The business's system did not answer. Tell the caller, in one short sentence in their language, that you can't check this right now, and offer to take a message (name, number, what it's about). Do not guess the answer.";
+  }
+  return "The business's system did not answer. Tell the caller, in one short sentence in their language, that you can't check this right now, and that you note their request for the team. Do NOT offer to take or pass on a message, do NOT promise a call back or any delay. Do not guess the answer.";
 }

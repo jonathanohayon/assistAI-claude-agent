@@ -210,7 +210,16 @@ assert.equal((await answerWith(200, '{"answer":""}')).failure, 'shape');
 const text = toolResultText({ answer: 'Prête, retrait dès 14 h, 12,50 €.', elapsedMs: 1 });
 assert.ok(text.includes('Prête, retrait dès 14 h, 12,50 €.'), 'answer passed unchanged');
 assert.match(text, /EXACTLY.*prices, dates, times, numbers, names, quantities and any yes\/no/);
-assert.match(toolResultText({ answer: null, elapsedMs: 1, failure: 'timeout' }), /take a message/);
+// With an owner channel (#64): offer to take a message, as before.
+assert.match(toolResultText({ answer: null, elapsedMs: 1, failure: 'timeout' }, { hasOwnerChannel: true }), /offer to take a message/);
+// Without one (false, absent): never offer a message, no promise; note the request for the team.
+for (const opts of [{ hasOwnerChannel: false }, {}]) {
+  const t = toolResultText({ answer: null, elapsedMs: 1, failure: 'timeout' }, opts);
+  assert.match(t, /you note their request for the team/);
+  assert.match(t, /Do NOT offer to take or pass on a message/);
+  assert.doesNotMatch(t, /offer to take a message \(/);
+  assert.match(t, /can't check this right now/);
+}
 
 // ── 5. the tool: stall after 1.5 s only when slow, cancelled on answer, one report per call
 {
@@ -243,6 +252,32 @@ assert.match(toolResultText({ answer: null, elapsedMs: 1, failure: 'timeout' }),
   console.log = log;
   assert.deepEqual(events, ['stall', 'cancel']);
   assert.equal(reports.length, 2, 'one /api/v1/turns report per tool call');
+}
+
+// ── 5b. the tool's "no answer" text follows the served hasOwnerChannel (#64)
+{
+  const run = async (hasOwnerChannel: unknown) =>
+    (makeClientAgentTools({
+      webhook: hook,
+      getCallId: () => 'f39f8112641da664',
+      getLanguage: () => 'fr',
+      getCallerSaid: () => 'raw caller words',
+      getHistory: () => [],
+      hasOwnerChannel,
+      ask: async () => ({ answer: null, elapsedMs: 2500, failure: 'timeout' as const }),
+    }).ask_client_agent as unknown as { execute: (a: unknown, o: unknown) => Promise<string> }).execute({ question: 'q' }, {});
+  const log = console.log;
+  console.log = () => {};
+  const withChannel = await run(true);
+  const noChannel = await run(false);
+  const absent = await run(undefined);
+  const notLiteral = await run('true');
+  console.log = log;
+  assert.match(withChannel, /offer to take a message/, 'a channel: offer a message, as before');
+  for (const t of [noChannel, absent, notLiteral]) {
+    assert.match(t, /you note their request for the team/, 'no channel: note the request');
+    assert.doesNotMatch(t, /offer to take a message \(/, 'no channel: never offer a message');
+  }
 }
 
 // ── 6. instructions: Tamara is the brain, business facts only via the tool

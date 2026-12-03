@@ -1732,6 +1732,10 @@ export default defineAgent<ProcessUserData>({
             getCallId: () => currentCallId() ?? 'call',
             // T5c "lead" only: tamaravox tool calls are not tracked.
             ...(clientAgentLead ? { reach: clientAgentReach } : {}),
+            // #64's owner-channel rule for the "no answer" text: without a
+            // channel, never offer a message. tamaravox tool calls keep
+            // today's text (#64 adds no block for them either).
+            hasOwnerChannel: voxToolMode ? true : cfg.hasOwnerChannel,
             // The same language as "voice", never an "en" default.
             getLanguage: callerLanguage,
             getCallerSaid: async () => {
