@@ -94,6 +94,7 @@ import { createCampaignProgressReporter } from './src/campaign-progress.js';
 import { computeCallCostUsd } from './src/pricing.js';
 import { probeRegionsAtStartup } from './src/region-probe.js';
 import { enterSession, remoteLog } from './src/remote-log.js';
+import { createProviderRefusalReporter } from './src/provider-refusal.js';
 import { logToolCall } from './src/tool-log.js';
 import { callIdFromRoomName, currentCallId } from './src/session-context.js';
 import { extractText } from './src/transcript.js';
@@ -684,6 +685,14 @@ export default defineAgent<ProcessUserData>({
       // Interruption settings from the voice profile; SDK defaults otherwise.
       ...(sessionMapped.interruption ? { turnHandling: { interruption: sessionMapped.interruption } } : {}),
     });
+
+    // A realtime provider refusing the key (no credits, team blocked, bad key,
+    // rate limit) gets ONE named line + a `realtime_provider_refused` event on
+    // the account's call log. Log only: the call ends exactly as before.
+    session.on(
+      voice.AgentSessionEventTypes.Error,
+      createProviderRefusalReporter({ provider: realtimeProvider, remoteLog }),
+    );
 
     // ── Transcript capture ──────────────────────────────────────────────
     const transcript: TranscriptEntry[] = [];
