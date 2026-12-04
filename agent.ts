@@ -100,6 +100,7 @@ import { playPcmInRoom } from './src/refusal-playout.js';
 import {
   FALLBACK_DEFAULT_VOICE,
   createProviderFailover,
+  fallbackAgentOptions,
   installCloseGate,
   type ProviderFailover,
 } from './src/provider-fallback.js';
@@ -758,6 +759,14 @@ export default defineAgent<ProcessUserData>({
       hasAgentAudio: () => agentProducedAudio,
       buildModel: (provider, voiceName) => buildRealtimeModel(provider, voiceName) as unknown,
       swapModel: (model, provider) => {
+        // Nothing has played yet: cancel the failed provider's pending
+        // greeting so the old activity drains at once, then hand over.
+        try {
+          const pending = session.interrupt({ force: true }) as unknown as { await?: Promise<unknown> };
+          void pending?.await?.catch(() => {});
+        } catch {
+          // nothing to interrupt
+        }
         session.updateAgent(fallbackAgent(model as typeof rtModel));
         engine.provider = provider;
         engine.model = engineModelFor(provider);
@@ -1962,7 +1971,7 @@ export default defineAgent<ProcessUserData>({
     // B: the same agent (instructions with the per-call context, tools,
     // language) on the fallback provider's realtime model.
     const fallbackAgent = (model: typeof rtModel): TenantAgent =>
-      new TenantAgent({ ...agentOptions, chatCtx: llm.ChatContext.empty(), llm: model });
+      new TenantAgent({ ...fallbackAgentOptions(agentOptions, model), chatCtx: llm.ChatContext.empty() });
 
     // Wait until the session actually emits Close (caller hung up OR we
     // closed it ourselves via end_call/silence). session.start() resolves

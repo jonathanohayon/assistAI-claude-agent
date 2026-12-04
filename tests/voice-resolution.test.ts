@@ -109,7 +109,9 @@ assert.deepEqual(seen, ['[voice] provider=openai voice=marin source=column']);
 // Source guard: agent.ts speaks the resolved voice on all three engines and logs it after the provider log.
 const here = dirname(fileURLToPath(import.meta.url));
 const agent = readFileSync(resolve(here, '../agent.ts'), 'utf8');
-assert.equal(agent.match(/voice: sessionVoice\.voice,/g)?.length, 3);
+// B: one builder for the three engines; the first session gets the resolved voice.
+assert.equal(agent.match(/voice: voiceName,/g)?.length, 3);
+assert.equal(agent.match(/buildRealtimeModel\(realtimeProvider, sessionVoice\.voice\)/g)?.length, 1);
 assert.ok(!/profile\.voiceOverrides\.(openai|gemini|xai)/.test(agent), 'no inline voice override left in agent.ts');
 const providerLog = agent.indexOf("'realtime_provider',");
 const voiceLog = agent.indexOf('logSessionVoice(sessionVoice.logLine);');

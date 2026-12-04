@@ -200,9 +200,13 @@ test('agent.ts listens on the AgentSession error event with the reporter', () =>
   const src = readFileSync(join(import.meta.dirname, '..', 'agent.ts'), 'utf8');
   // A2a wraps the reporter to also trigger the refusal message; the reporter
   // still runs on every AgentSession error event.
-  assert.match(src, /const reportProviderRefusal = createProviderRefusalReporter\(\{ provider: realtimeProvider, remoteLog \}\);/);
+  // B: the failover (src/provider-fallback.ts) owns one reporter per provider
+  // and runs it first on every error event (tests/provider-fallback.test.ts).
+  assert.match(src, /makeRefusalReporter: \(provider\) => createProviderRefusalReporter\(\{ provider, remoteLog \}\),/);
   assert.match(
     src,
-    /session\.on\(voice\.AgentSessionEventTypes\.Error, \(ev\) => \{[^}]*?reportProviderRefusal\(ev\);/,
+    /session\.on\(voice\.AgentSessionEventTypes\.Error, \(ev\) => \{[^}]*?activeFailover\.onSessionError\(ev\);/,
   );
+  const fb = readFileSync(join(import.meta.dirname, '..', 'src', 'provider-fallback.ts'), 'utf8');
+  assert.match(fb, /\/\/ #67's log \(also a recoverable 429\), then A2b's credits memory\.\s*\n\s*reporter\(ev\);/);
 });

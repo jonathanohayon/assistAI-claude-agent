@@ -243,6 +243,15 @@ export function createProviderFailover<M>(deps: ProviderFailoverDeps<M>): Provid
 }
 
 /**
+ * The fallback agent's options: the first agent's options unchanged (same
+ * instructions with the per-call context, same tools, same language) plus
+ * the fallback realtime model.
+ */
+export function fallbackAgentOptions<O extends object, M>(options: O, model: M): O & { llm: M } {
+  return { ...options, llm: model };
+}
+
+/**
  * Wraps the session's `_onError` (AgentSession internal, called right after
  * the `error` event) on THIS instance: errors the failover marked are dropped,
  * everything else reaches the SDK unchanged. False (and nothing changed) when
