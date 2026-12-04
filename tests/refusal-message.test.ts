@@ -204,12 +204,17 @@ test('texts.json holds the three texts', () => {
 
 test('agent.ts: refusal wired on the Error event, speaking tracked, hangup waits for the playout', () => {
   const src = readFileSync(join(import.meta.dirname, '..', 'agent.ts'), 'utf8');
-  assert.match(src, /reportProviderRefusal\(ev\);\s*\n(\s*\/\/.*\n)*\s*refusalMessage\.observe\(ev\);\s*\n(\s*\/\/.*\n)*\s*if \(isSessionClosingProviderError\(ev\)\) void refusalMessage\.onRefusal\(\);/);
+  // B: the order lives in the failover (src/provider-fallback.ts), which the
+  // Error listener calls; the message runs when no fallback is possible.
+  assert.match(src, /session\.on\(voice\.AgentSessionEventTypes\.Error, \(ev\) => \{[^}]*?activeFailover\.onSessionError\(ev\);/);
+  const fb = readFileSync(join(import.meta.dirname, '..', 'src', 'provider-fallback.ts'), 'utf8');
+  assert.match(fb, /reporter\(ev\);\s*\n\s*message\.observe\(ev\);\s*\n\s*if \(!isSessionClosingProviderError\(ev\)\) return;/);
+  assert.match(fb, /void message\.onRefusal\(\);/);
   assert.match(src, /newState === 'speaking'\) agentProducedAudio = true;/);
   assert.match(src, /hangup: \(\) => closeSession\('provider_refused_message'\)/);
   // In closeSession, the wait is between session.close() and deleteRoom.
   const body = src.slice(src.indexOf('const closeSession = async'), src.indexOf('// ── Latency instrumentation'));
-  const iWait = body.indexOf('await refusalMessage.playout();');
+  const iWait = body.indexOf('await activeFailover.playout();');
   assert.ok(iWait > body.indexOf('await session.close();') && iWait < body.indexOf('await deleteRoom('));
 });
 

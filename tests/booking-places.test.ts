@@ -48,8 +48,12 @@ const agentSrc = readFileSync(new URL('agent.ts', root), 'utf8');
 const agentToolCalls = agentSrc.match(/llm\.tool\(\{\s*\n?\s*([^\n]*)/g) ?? [];
 assert.equal(agentToolCalls.length, 2, 'agent.ts defines exactly end_call and transfer_call');
 for (const c of agentToolCalls) assert.match(c, /\.\.\.(END_CALL_SPEC|TRANSFER_CALL_SPEC),/, `agent.ts tool not from a spec: ${c}`);
-// The tool map agent.ts registers is made of exactly these sources.
-const registration = agentSrc.slice(agentSrc.indexOf('const agent = new TenantAgent({'));
+// The tool map agent.ts registers is made of exactly these sources (in the
+// agent options, shared with B's fallback agent: src/provider-fallback.ts).
+const registrationAt = agentSrc.indexOf('const agentOptions = {');
+assert.ok(registrationAt >= 0, 'agent.ts builds its agent from agentOptions');
+assert.match(agentSrc, /const agent = new TenantAgent\(agentOptions\);/);
+const registration = agentSrc.slice(registrationAt);
 assert.match(
   registration,
   /tools: \{\s*\.\.\.calendarTools,\s*\.\.\.ordersTools,\s*\.\.\.businessTools,\s*end_call: endCallTool,\s*\.\.\.\(isPstnCall \? \{ transfer_call: transferCallTool \} : \{\}\),\s*\.\.\.clientAgentTools,\s*\}/,
