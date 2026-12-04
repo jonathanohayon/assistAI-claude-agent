@@ -203,6 +203,6 @@ test('agent.ts listens on the AgentSession error event with the reporter', () =>
   assert.match(src, /const reportProviderRefusal = createProviderRefusalReporter\(\{ provider: realtimeProvider, remoteLog \}\);/);
   assert.match(
     src,
-    /session\.on\(voice\.AgentSessionEventTypes\.Error, \(ev\) => \{\s*if \(reportProviderRefusal\(ev\)\) void refusalMessage\.onRefusal\(\);\s*\}\);/,
+    /session\.on\(voice\.AgentSessionEventTypes\.Error, \(ev\) => \{[^}]*?reportProviderRefusal\(ev\);/,
   );
 });

@@ -95,7 +95,7 @@ import { computeCallCostUsd } from './src/pricing.js';
 import { probeRegionsAtStartup } from './src/region-probe.js';
 import { enterSession, remoteLog } from './src/remote-log.js';
 import { createProviderRefusalReporter } from './src/provider-refusal.js';
-import { createRefusalMessage } from './src/refusal-message.js';
+import { createRefusalMessage, isSessionClosingProviderError } from './src/refusal-message.js';
 import { playPcmInRoom } from './src/refusal-playout.js';
 import { logToolCall } from './src/tool-log.js';
 import { callIdFromRoomName, currentCallId } from './src/session-context.js';
@@ -692,7 +692,8 @@ export default defineAgent<ProcessUserData>({
     // rate limit) gets ONE named line + a `realtime_provider_refused` event on
     // the account's call log. Log only: the call ends exactly as before.
     //
-    // A2a: when that refusal comes BEFORE the agent produced any audio, the
+    // A2a: when the provider error is UNRECOVERABLE (the session closes) and
+    // comes BEFORE the agent produced any audio, the
     // caller hears a short pre-recorded "temporarily unavailable" message
     // (assets/refusal/), then the line closes. Never mid-conversation, at
     // most once, fail-open (src/refusal-message.ts).
@@ -710,7 +711,11 @@ export default defineAgent<ProcessUserData>({
     });
     const reportProviderRefusal = createProviderRefusalReporter({ provider: realtimeProvider, remoteLog });
     session.on(voice.AgentSessionEventTypes.Error, (ev) => {
-      if (reportProviderRefusal(ev)) void refusalMessage.onRefusal();
+      // #67's log: unchanged (may report a recoverable 429 too).
+      reportProviderRefusal(ev);
+      // The message + hangup ONLY when the session is closing (unrecoverable):
+      // a recoverable refusal may still recover, never drop that call.
+      if (isSessionClosingProviderError(ev)) void refusalMessage.onRefusal();
     });
 
     // ── Transcript capture ──────────────────────────────────────────────

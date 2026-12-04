@@ -45,6 +45,22 @@ export function loadRefusalAudio(language: RefusalLanguage, dir = REFUSAL_AUDIO_
   return { pcm: wav.pcm, durationSec: wav.durationSec };
 }
 
+/**
+ * True only for an UNRECOVERABLE realtime model error: the AgentSession error
+ * event that makes the SDK close the session ("AgentSession is closing due to
+ * an unrecoverable error"). A recoverable one (e.g. a 429 the plugin retries)
+ * is false: the call may still recover, so no message and no hangup.
+ * Independent of #67's reporter, which logs once and may already have fired
+ * on an earlier recoverable refusal.
+ */
+export function isSessionClosingProviderError(ev: unknown): boolean {
+  if (!ev || typeof ev !== 'object') return false;
+  const inner = (ev as { error?: unknown }).error;
+  if (!inner || typeof inner !== 'object') return false;
+  const e = inner as { type?: unknown; recoverable?: unknown };
+  return e.type === 'realtime_model_error' && e.recoverable === false;
+}
+
 type RemoteLog = (
   source: string,
   event: string,

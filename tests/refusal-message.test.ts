@@ -6,8 +6,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { APIError, APIStatusError } from '@livekit/agents';
+
+import { createProviderRefusalReporter } from '../src/provider-refusal.js';
 import {
   REFUSAL_AUDIO_DIR,
+  isSessionClosingProviderError,
   REFUSAL_LANGUAGES,
   createRefusalMessage,
   loadRefusalAudio,
@@ -200,11 +204,77 @@ test('texts.json holds the three texts', () => {
 
 test('agent.ts: refusal wired on the Error event, speaking tracked, hangup waits for the playout', () => {
   const src = readFileSync(join(import.meta.dirname, '..', 'agent.ts'), 'utf8');
-  assert.match(src, /if \(reportProviderRefusal\(ev\)\) void refusalMessage\.onRefusal\(\);/);
+  assert.match(src, /reportProviderRefusal\(ev\);\s*\n(\s*\/\/.*\n)*\s*if \(isSessionClosingProviderError\(ev\)\) void refusalMessage\.onRefusal\(\);/);
   assert.match(src, /newState === 'speaking'\) agentProducedAudio = true;/);
   assert.match(src, /hangup: \(\) => closeSession\('provider_refused_message'\)/);
   // In closeSession, the wait is between session.close() and deleteRoom.
   const body = src.slice(src.indexOf('const closeSession = async'), src.indexOf('// ── Latency instrumentation'));
   const iWait = body.indexOf('await refusalMessage.playout();');
   assert.ok(iWait > body.indexOf('await session.close();') && iWait < body.indexOf('await deleteRoom('));
+});
+
+// ── Trigger: only an UNRECOVERABLE error (the session is closing) ──────────
+/** The AgentSession `error` event as the SDK builds it for a realtime model error. */
+const sessionError = (error: unknown, recoverable: boolean) => ({
+  type: 'error',
+  source: {},
+  createdAt: Date.now(),
+  error: { type: 'realtime_model_error', timestamp: Date.now(), label: 'xai', error, recoverable },
+});
+const status = (code: number) => new APIStatusError({ message: `refused the connection: ${code}`, options: { statusCode: code } });
+
+/** Mirrors agent.ts's Error listener: #67's log on every event, the message only when closing. */
+function wiredCall(primaryLanguage = 'fr') {
+  const h = harness({ primaryLanguage });
+  const logged: string[] = [];
+  const report = createProviderRefusalReporter({
+    provider: 'xai',
+    log: (l) => logged.push(l),
+    remoteLog: (_s, event) => {
+      logged.push(event);
+    },
+  });
+  const pending: Array<Promise<unknown>> = [];
+  const onError = (ev: unknown) => {
+    report(ev);
+    if (isSessionClosingProviderError(ev)) pending.push(h.msg.onRefusal());
+  };
+  return { h, logged, onError, settle: () => Promise.all(pending) };
+}
+
+test('a RECOVERABLE 429: logged by #67, but no message and no hangup (the call goes on)', async () => {
+  const c = wiredCall();
+  c.onError(sessionError(status(429), true));
+  await c.settle();
+  assert.ok(c.logged.includes('realtime_provider_refused'), '#67 still reports it');
+  assert.deepEqual(c.h.steps, [], 'nothing played, no hangup');
+  assert.deepEqual(c.h.calls, []);
+});
+
+test('an UNRECOVERABLE 429 / 403: the message, then the hangup', async () => {
+  for (const code of [429, 403]) {
+    const c = wiredCall('en');
+    c.onError(sessionError(status(code), false));
+    await c.settle();
+    assert.deepEqual(c.h.steps, ['load:en', 'play:480', 'hangup'], String(code));
+    assert.equal(c.h.calls[0]?.event, 'provider_refusal_message_played');
+  }
+});
+
+test('a recoverable 429 first, then the unrecoverable close: the message still plays once', async () => {
+  const c = wiredCall();
+  c.onError(sessionError(status(429), true)); // #67 fires (once) here
+  c.onError(sessionError(new APIError('team blocked', { body: { code: 'team_blocked' }, retryable: false }), false));
+  c.onError(sessionError(status(403), false));
+  await c.settle();
+  assert.deepEqual(c.h.steps, ['load:fr', 'play:480', 'hangup']);
+});
+
+test('isSessionClosingProviderError: only an unrecoverable realtime model error', () => {
+  assert.equal(isSessionClosingProviderError(sessionError(status(403), false)), true);
+  assert.equal(isSessionClosingProviderError(sessionError(status(429), true)), false);
+  assert.equal(isSessionClosingProviderError({ error: { type: 'tts_error', recoverable: false } }), false);
+  assert.equal(isSessionClosingProviderError({ error: { type: 'realtime_model_error' } }), false);
+  assert.equal(isSessionClosingProviderError(null), false);
+  assert.equal(isSessionClosingProviderError('x'), false);
 });
