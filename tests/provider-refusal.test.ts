@@ -198,8 +198,11 @@ test('a reporting bug never throws into the session', () => {
 
 test('agent.ts listens on the AgentSession error event with the reporter', () => {
   const src = readFileSync(join(import.meta.dirname, '..', 'agent.ts'), 'utf8');
+  // A2a wraps the reporter to also trigger the refusal message; the reporter
+  // still runs on every AgentSession error event.
+  assert.match(src, /const reportProviderRefusal = createProviderRefusalReporter\(\{ provider: realtimeProvider, remoteLog \}\);/);
   assert.match(
     src,
-    /session\.on\(\s*voice\.AgentSessionEventTypes\.Error,\s*createProviderRefusalReporter\(\{ provider: realtimeProvider, remoteLog \}\),?\s*\)/,
+    /session\.on\(voice\.AgentSessionEventTypes\.Error, \(ev\) => \{\s*if \(reportProviderRefusal\(ev\)\) void refusalMessage\.onRefusal\(\);\s*\}\);/,
   );
 });

@@ -8,7 +8,9 @@
     "dev": "tsx agent.ts dev",
     "start": "tsx agent.ts start",
     "typecheck": "tsc --noEmit",
-    "test": "for f in tests/*.test.ts; do tsx \"$f\" || exit 1; done"
+    "test": "for f in tests/*.test.ts; do tsx \"$f\" || exit 1; done",
+    "generate:refusal-audio": "tsx scripts/generate-refusal-audio.ts",
+    "check:refusal-audio": "REFUSAL_AUDIO_FINAL=1 tsx tests/refusal-audio-final.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.32.0",
