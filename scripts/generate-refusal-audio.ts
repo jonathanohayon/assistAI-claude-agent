@@ -1,0 +1,165 @@
+/**
+ * Generates the provider-refusal recordings (assets/refusal/neutral.*.wav)
+ * from assets/refusal/texts.json, through the worker's own OpenAI TTS
+ * (src/tts/openai.ts) with the agent's default voice, at 24 kHz mono PCM16.
+ *
+ * Run by a human, once, never at call time:
+ *
+ *   npx tsx scripts/generate-refusal-audio.ts --key-file ~/path/openai.key --out ./refusal-audio-out
+ *
+ * Key handling: the key is read ONLY from --key-file, which must be a regular
+ * file with mode 600 exactly. A key passed inline (--key, OPENAI_API_KEY in
+ * the environment) is refused. The key is never printed: stdout carries only
+ * each file name and its duration; errors are scrubbed of the key.
+ */
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import type { AudioFrame } from '@livekit/rtc-node';
+
+import { scrubSecrets } from '../src/provider-refusal.js';
+import { REFUSAL_LANGUAGES, refusalAudioFile, type RefusalLanguage } from '../src/refusal-message.js';
+import { PCM_SAMPLE_RATE } from '../src/tts/types.js';
+import { encodeWav } from '../src/wav.js';
+
+export const TEXTS_FILE = fileURLToPath(new URL('../assets/refusal/texts.json', import.meta.url));
+export const DEFAULT_OUT = './refusal-audio-out';
+
+/** Synthesises `text`; the key is handed over explicitly, never through the caller's env. */
+export type Synthesize = (text: string, language: RefusalLanguage, key: string) => Promise<ReadableStream<AudioFrame>>;
+
+export interface RunDeps {
+  argv: string[];
+  env: Record<string, string | undefined>;
+  out: (line: string) => void;
+  err: (line: string) => void;
+  synthesize?: Synthesize;
+  textsFile?: string;
+}
+
+const USAGE = 'usage: npx tsx scripts/generate-refusal-audio.ts --key-file <path, mode 600> [--out <folder>]';
+
+/** The worker's own TTS module, with the agent's default voice (config.ts). */
+const defaultSynthesize: Synthesize = async (text, language, key) => {
+  const [{ openAiTts }, { REALTIME_CONFIG }] = await Promise.all([
+    import('../src/tts/openai.js'),
+    import('../config.js'),
+  ]);
+  // src/tts/openai.ts reads the key from the environment: set it in this
+  // process only, after every guard passed.
+  process.env['OPENAI_API_KEY'] = key;
+  return openAiTts.create().speak(text, { voice: REALTIME_CONFIG.voice, language });
+};
+
+function parseArgs(argv: string[]): { keyFile?: string | undefined; out?: string | undefined; inlineKey: boolean; unknown?: string } {
+  const r: { keyFile?: string | undefined; out?: string | undefined; inlineKey: boolean; unknown?: string } = { inlineKey: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    const [flag, eq] = a.includes('=') ? [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)] : [a, undefined];
+    const value = (): string | undefined => eq ?? argv[++i];
+    if (flag === '--key-file') r.keyFile = value();
+    else if (flag === '--out') r.out = value();
+    else if (/^--(api-?)?key$/i.test(flag) || /^--openai-?key$/i.test(flag)) {
+      r.inlineKey = true;
+      if (eq === undefined) i++; // never look at the value
+    } else r.unknown ??= flag;
+  }
+  return r;
+}
+
+/** Returns the exit code. Never throws. */
+export async function run(deps: RunDeps): Promise<number> {
+  let key = '';
+  const safe = (text: string): string => {
+    let s = text;
+    if (key) s = s.split(key).join('[redacted]');
+    return scrubSecrets(s);
+  };
+  try {
+    const args = parseArgs(deps.argv);
+    if (args.inlineKey) {
+      deps.err('refused: a key on the command line ends up in shell history. Put it in a file (chmod 600) and pass --key-file <path>.');
+      return 2;
+    }
+    if (deps.env['OPENAI_API_KEY'] !== undefined) {
+      deps.err('refused: OPENAI_API_KEY is set in the environment. Unset it and pass the key with --key-file <path> (chmod 600).');
+      return 2;
+    }
+    if (args.unknown) {
+      deps.err(`unknown argument ${args.unknown}\n${USAGE}`);
+      return 2;
+    }
+    if (!args.keyFile) {
+      deps.err(`refused: --key-file is required.\n${USAGE}`);
+      return 2;
+    }
+    let mode: number;
+    try {
+      const st = statSync(args.keyFile);
+      if (!st.isFile()) {
+        deps.err('refused: --key-file is not a regular file.');
+        return 2;
+      }
+      mode = st.mode & 0o777;
+    } catch {
+      deps.err('refused: --key-file does not exist.');
+      return 2;
+    }
+    if (mode !== 0o600) {
+      deps.err(`refused: --key-file must be mode 600 exactly (it is ${mode.toString(8)}). Run: chmod 600 <path>`);
+      return 2;
+    }
+    key = readFileSync(args.keyFile, 'utf8').trim();
+    if (!key) {
+      deps.err('refused: --key-file is empty.');
+      return 2;
+    }
+
+    const parsed = JSON.parse(readFileSync(deps.textsFile ?? TEXTS_FILE, 'utf8')) as { texts?: Record<string, unknown> };
+    const outDir = resolve(args.out ?? DEFAULT_OUT);
+    mkdirSync(outDir, { recursive: true });
+    const synthesize = deps.synthesize ?? defaultSynthesize;
+
+    for (const language of REFUSAL_LANGUAGES) {
+      const text = parsed.texts?.[language];
+      if (typeof text !== 'string' || !text.trim()) {
+        deps.err(`texts.json has no ${language} text`);
+        return 1;
+      }
+      const chunks: Buffer[] = [];
+      const reader = (await synthesize(text, language, key)).getReader();
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value.sampleRate !== PCM_SAMPLE_RATE || value.channels !== 1) {
+          deps.err(`${language}: TTS returned ${value.sampleRate} Hz / ${value.channels} ch, expected ${PCM_SAMPLE_RATE} Hz mono`);
+          return 1;
+        }
+        chunks.push(Buffer.from(value.data.buffer, value.data.byteOffset, value.data.byteLength));
+      }
+      const pcm = Buffer.concat(chunks);
+      if (pcm.length === 0) {
+        deps.err(`${language}: TTS returned no audio`);
+        return 1;
+      }
+      const name = refusalAudioFile(language);
+      writeFileSync(join(outDir, name), encodeWav(pcm));
+      deps.out(`${name} ${(pcm.length / 2 / PCM_SAMPLE_RATE).toFixed(2)}s`);
+    }
+    return 0;
+  } catch (e) {
+    deps.err(`failed: ${safe((e as Error)?.message ?? String(e))}`);
+    return 1;
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const code = await run({
+    argv: process.argv.slice(2),
+    env: process.env,
+    out: (l) => console.log(l),
+    err: (l) => console.error(l),
+  });
+  process.exit(code);
+}

@@ -171,7 +171,10 @@ const count = (s: string) => agentSrc.split(s).length - 1;
 assert.equal(count("cfg.primaryLanguage ?? 'fr'"), 7, "agent.ts: seven 'fr' fallbacks");
 assert.equal(count("cfg.primaryLanguage ?? 'en'"), 0, "agent.ts: no 'en' fallback");
 assert.equal(count('callerLanguageOf('), 1, 'agent.ts: one callerLanguage source (voice + lead)');
-assert.equal(count('cfg.primaryLanguage'), 13, 'agent.ts: no reader outside this table');
+assert.equal(count('cfg.primaryLanguage'), 14, 'agent.ts: no reader outside this table');
+// The 14th: the provider-refusal message picks its recording with its own
+// 'fr' fallback (src/refusal-message.ts refusalLanguage, tests/refusal-message.test.ts).
+assert.equal(count('createRefusalMessage({\n      provider: realtimeProvider,\n      primaryLanguage: cfg.primaryLanguage,'), 1, 'agent.ts: refusal message language');
 // The per-call context reads it for the days-ahead list only (its own 'fr' fallback,
 // tests/days-ahead.test.ts); the rest of that context stays language-blind.
 assert.equal(count('buildPerCallContext(localFromNumber, cfg.perCallContextTemplate, cfg.primaryLanguage)'), 1, 'agent.ts: days-ahead language');

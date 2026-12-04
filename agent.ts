@@ -95,6 +95,8 @@ import { computeCallCostUsd } from './src/pricing.js';
 import { probeRegionsAtStartup } from './src/region-probe.js';
 import { enterSession, remoteLog } from './src/remote-log.js';
 import { createProviderRefusalReporter } from './src/provider-refusal.js';
+import { createRefusalMessage, isSessionClosingProviderError } from './src/refusal-message.js';
+import { playPcmInRoom } from './src/refusal-playout.js';
 import { logToolCall } from './src/tool-log.js';
 import { callIdFromRoomName, currentCallId } from './src/session-context.js';
 import { extractText } from './src/transcript.js';
@@ -689,10 +691,32 @@ export default defineAgent<ProcessUserData>({
     // A realtime provider refusing the key (no credits, team blocked, bad key,
     // rate limit) gets ONE named line + a `realtime_provider_refused` event on
     // the account's call log. Log only: the call ends exactly as before.
-    session.on(
-      voice.AgentSessionEventTypes.Error,
-      createProviderRefusalReporter({ provider: realtimeProvider, remoteLog }),
-    );
+    //
+    // A2a: when the provider error is UNRECOVERABLE (the session closes) and
+    // comes BEFORE the agent produced any audio, the
+    // caller hears a short pre-recorded "temporarily unavailable" message
+    // (assets/refusal/), then the line closes. Never mid-conversation, at
+    // most once, fail-open (src/refusal-message.ts).
+    let agentProducedAudio = false;
+    session.on(voice.AgentSessionEventTypes.AgentStateChanged, (ev) => {
+      if ((ev as { newState?: string }).newState === 'speaking') agentProducedAudio = true;
+    });
+    const refusalMessage = createRefusalMessage({
+      provider: realtimeProvider,
+      primaryLanguage: cfg.primaryLanguage,
+      hasAgentAudio: () => agentProducedAudio,
+      play: (pcm) => playPcmInRoom(ctx.room, pcm),
+      hangup: () => closeSession('provider_refused_message'),
+      remoteLog,
+    });
+    const reportProviderRefusal = createProviderRefusalReporter({ provider: realtimeProvider, remoteLog });
+    session.on(voice.AgentSessionEventTypes.Error, (ev) => {
+      // #67's log: unchanged (may report a recoverable 429 too).
+      reportProviderRefusal(ev);
+      // The message + hangup ONLY when the session is closing (unrecoverable):
+      // a recoverable refusal may still recover, never drop that call.
+      if (isSessionClosingProviderError(ev)) void refusalMessage.onRefusal();
+    });
 
     // ── Transcript capture ──────────────────────────────────────────────
     const transcript: TranscriptEntry[] = [];
@@ -1086,6 +1110,10 @@ export default defineAgent<ProcessUserData>({
       } catch (e) {
         console.warn('[hangup] session.close threw:', (e as Error).message);
       }
+      // A refusal message in flight (src/refusal-message.ts) is not cut by
+      // another path's hangup (fatal-error gate): wait for its end. Bounded
+      // inside refusal-message (recording length + margin); never rejects.
+      await refusalMessage.playout();
       // session.close() only stops the agent's audio pipeline. To actually
       // hang up the SIP call (= make Twilio drop the line + stop billing),
       // we must delete the LiveKit room — this disconnects ALL participants
