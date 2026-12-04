@@ -328,6 +328,10 @@ export async function fetchConfig(
       // The owner gets the call recap: only a literal true is kept; absent /
       // anything else → no key (= false, src/owner-channel.ts).
       ...(data.hasOwnerChannel === true ? { hasOwnerChannel: true } : {}),
+      // A2b: the caller is the account's owner / an admin. Only a literal
+      // true is kept; absent / anything else → no key (= false: the neutral
+      // refusal message, src/refusal-message.ts).
+      ...((data as Record<string, unknown>)['callerIsAccountStaff'] === true ? { callerIsAccountStaff: true } : {}),
       // BYO-agent : uniquement si le web renvoie une URL exploitable. Une
       // valeur douteuse doit laisser le tenant en mode persona plutôt que
       // de router les tours vers le vide.

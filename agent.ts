@@ -696,7 +696,8 @@ export default defineAgent<ProcessUserData>({
     // comes BEFORE the agent produced any audio, the
     // caller hears a short pre-recorded "temporarily unavailable" message
     // (assets/refusal/), then the line closes. Never mid-conversation, at
-    // most once, fail-open (src/refusal-message.ts).
+    // most once, fail-open (src/refusal-message.ts). A2b: the account's owner
+    // or an admin (web's callerIsAccountStaff) hears why instead.
     let agentProducedAudio = false;
     session.on(voice.AgentSessionEventTypes.AgentStateChanged, (ev) => {
       if ((ev as { newState?: string }).newState === 'speaking') agentProducedAudio = true;
@@ -704,6 +705,8 @@ export default defineAgent<ProcessUserData>({
     const refusalMessage = createRefusalMessage({
       provider: realtimeProvider,
       primaryLanguage: cfg.primaryLanguage,
+      // A2b: the account's owner / an admin hears WHY (owner variant).
+      callerIsAccountStaff: cfg.callerIsAccountStaff,
       hasAgentAudio: () => agentProducedAudio,
       play: (pcm) => playPcmInRoom(ctx.room, pcm),
       hangup: () => closeSession('provider_refused_message'),
@@ -713,6 +716,8 @@ export default defineAgent<ProcessUserData>({
     session.on(voice.AgentSessionEventTypes.Error, (ev) => {
       // #67's log: unchanged (may report a recoverable 429 too).
       reportProviderRefusal(ev);
+      // A2b: remembers a credits refusal on this call (owner_credits).
+      refusalMessage.observe(ev);
       // The message + hangup ONLY when the session is closing (unrecoverable):
       // a recoverable refusal may still recover, never drop that call.
       if (isSessionClosingProviderError(ev)) void refusalMessage.onRefusal();

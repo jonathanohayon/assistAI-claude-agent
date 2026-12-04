@@ -97,7 +97,7 @@ test('a fake TTS: correct WAV headers, names, durations; stdout is only name + d
   const s = setup();
   const seen: string[] = [];
   try {
-    const r = await exec(['--key-file', s.keyFile, '--out', s.outDir], {}, fakeTts({ fr: 3.2, en: 2.5, he: 2.84 }, seen));
+    const r = await exec(['--key-file', s.keyFile, '--out', s.outDir, '--only', 'neutral'], {}, fakeTts({ fr: 3.2, en: 2.5, he: 2.84 }, seen));
     assert.equal(r.code, 0, r.err);
     assert.equal(r.err, '');
     assert.equal(r.out, 'neutral.fr.wav 3.20s\nneutral.en.wav 2.50s\nneutral.he.wav 2.84s');
@@ -143,6 +143,78 @@ test('a TTS in the wrong format is rejected', async () => {
     const r = await exec(['--key-file', s.keyFile, '--out', s.outDir], {}, wrong);
     assert.equal(r.code, 1);
     assert.match(r.err, /expected 24000 Hz mono/);
+  } finally {
+    rmSync(s.dir, { recursive: true, force: true });
+  }
+});
+
+// ── A2b: the 18 owner recordings ─────────────────────────────────────────
+const OWNER_FILES = ['generic', 'credits'].flatMap((k) =>
+  ['openai', 'xai', 'gemini'].flatMap((p) => ['fr', 'en', 'he'].map((l) => `owner.${k}.${p}.${l}.wav`)),
+);
+
+test('--only owner: the 18 owner files, each from its own texts.json entry', async () => {
+  const s = setup();
+  const texts: string[] = [];
+  try {
+    const tts: Synthesize = async (text, language, key) => {
+      texts.push(`${language}|${text}`);
+      return fakeTts({ fr: 2, en: 2, he: 2 })(text, language, key);
+    };
+    const r = await exec(['--key-file', s.keyFile, '--out', s.outDir, '--only', 'owner'], {}, tts);
+    assert.equal(r.code, 0, r.err);
+    assert.deepEqual(readdirSync(s.outDir).sort(), [...OWNER_FILES].sort());
+    assert.deepEqual(r.out.split('\n').map((l) => l.split(' ')[0]), OWNER_FILES);
+    const json = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'assets', 'refusal', 'texts.json'), 'utf8'));
+    const expected = OWNER_FILES.map((f) => {
+      const [, k, p, l] = f.split('.');
+      return `${l}|${json.owner[k!][p!][l!]}`;
+    });
+    assert.deepEqual(texts, expected);
+  } finally {
+    rmSync(s.dir, { recursive: true, force: true });
+  }
+});
+
+test('no --only: all 21 (3 neutral then 18 owner)', async () => {
+  const s = setup();
+  try {
+    const r = await exec(['--key-file', s.keyFile, '--out', s.outDir], {}, fakeTts({ fr: 2, en: 2, he: 2 }));
+    assert.equal(r.code, 0, r.err);
+    const names = r.out.split('\n').map((l) => l.split(' ')[0]);
+    assert.deepEqual(names, ['neutral.fr.wav', 'neutral.en.wav', 'neutral.he.wav', ...OWNER_FILES]);
+  } finally {
+    rmSync(s.dir, { recursive: true, force: true });
+  }
+});
+
+test('a bad --only is refused before any TTS call', async () => {
+  const s = setup();
+  try {
+    const r = await exec(['--key-file', s.keyFile, '--out', s.outDir, '--only', 'everything'], {}, neverCalled);
+    assert.equal(r.code, 2);
+    assert.match(r.err, /--only must be neutral or owner/);
+  } finally {
+    rmSync(s.dir, { recursive: true, force: true });
+  }
+});
+
+test('a missing owner text stops BEFORE the first TTS call (nothing paid for)', async () => {
+  const s = setup();
+  try {
+    const textsFile = join(s.dir, 'texts.json');
+    const json = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'assets', 'refusal', 'texts.json'), 'utf8'));
+    delete json.owner.credits.gemini.he;
+    writeFileSync(textsFile, JSON.stringify(json));
+    const code = await run({
+      argv: ['--key-file', s.keyFile, '--out', s.outDir],
+      env: {},
+      out: () => {},
+      err: (l) => assert.match(l, /owner\.credits\.gemini\.he/),
+      synthesize: neverCalled,
+      textsFile,
+    });
+    assert.equal(code, 1);
   } finally {
     rmSync(s.dir, { recursive: true, force: true });
   }

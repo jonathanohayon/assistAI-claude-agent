@@ -101,6 +101,12 @@ export interface FetchedConfig {
    */
   hasOwnerChannel?: boolean;
   /**
+   * A2b: the caller is the account's owner or a platform admin (web, inbound
+   * payload). Set only when the web served a literal true; absent = false:
+   * a provider refusal then plays the neutral message (src/refusal-message.ts).
+   */
+  callerIsAccountStaff?: boolean;
+  /**
    * Slider 1-10 piloté depuis `/dashboard`. Mappé vers `enhancementLevel`
    * 0.1-1.0 du QVF 2.1 L à la création de la session.
    */
