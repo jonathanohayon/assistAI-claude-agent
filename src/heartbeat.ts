@@ -37,10 +37,7 @@ const CHECKS: Record<Provider, { env: string; url: string; headers: (k: string) 
     url: 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1',
     headers: (k) => ({ 'x-goog-api-key': k }),
   },
-  // Key info: answers 403 for a blocked team, or 200 with team_blocked /
-  // api_key_blocked / api_key_disabled flags. Its body holds a REDACTED key
-  // preview: only those flags are read, nothing of the body is kept.
-  xai: { env: 'XAI_API_KEY', url: 'https://api.x.ai/v1/api-key', headers: (k) => ({ Authorization: `Bearer ${k}` }) },
+  xai: { env: 'XAI_API_KEY', url: 'https://api.x.ai/v1/models', headers: (k) => ({ Authorization: `Bearer ${k}` }) },
 };
 
 /** One read-only probe per provider holding a key, in parallel. Never throws. */

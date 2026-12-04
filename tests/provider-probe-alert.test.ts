@@ -61,15 +61,12 @@ assert.equal(
   classifyProbeResponse('gemini', 429, '{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"quota"}}').kind,
   'transient',
 );
-// xAI key info: 200 with the blocking flags.
-assert.equal(classifyProbeResponse('xai', 200, '{"team_blocked":false,"api_key_blocked":false}').kind, 'ok');
-assert.deepEqual(classifyProbeResponse('xai', 200, '{"team_blocked":true}'), {
-  kind: 'refused',
-  status: 200,
-  code: 'team_blocked',
-  reason: 'team_blocked',
-});
-assert.equal(classifyProbeResponse('xai', 200, '{"api_key_disabled":true}').kind, 'refused');
+// A 200 is ok whatever the body (/v1/models carries no blocking flag).
+assert.equal(classifyProbeResponse('xai', 200, '{"data":[]}').kind, 'ok');
+// 401 / 403 = refused whatever the body.
+assert.equal(classifyProbeResponse('xai', 403, 'Forbidden').kind, 'refused');
+assert.equal(classifyProbeResponse('xai', 403, '{"error":"no permission"}').kind, 'refused');
+assert.equal(classifyProbeResponse('xai', 401, '<html>nope</html>').kind, 'refused');
 // Transients.
 assert.deepEqual(classifyProbeResponse('openai', 503, 'down'), { kind: 'transient', status: 503, reason: 'server' });
 assert.deepEqual(classifyProbeResponse('openai', 429, '{"error":{"code":"rate_limit_exceeded"}}'), {
@@ -197,7 +194,7 @@ async function main() {
     if (u.includes('x.ai'))
       // the provider echoes a key preview and its message: neither may travel on
       return new Response(
-        JSON.stringify({ code: 'team_blocked', error: `team blocked for key ${FAKE_KEY}`, redacted_api_key: 'xai-FAKE...6789' }),
+        JSON.stringify({ code: 'team_blocked', error: `team blocked for key ${FAKE_KEY}`, key_preview: 'xai-FAKE...6789' }),
         { status: 403 },
       );
     if (u.includes('openai'))
@@ -220,7 +217,7 @@ async function main() {
     FAKE_KEY,
     'FAKEfake',
     'xai-FAKE',
-    'redacted_api_key',
+    'key_preview',
     'team blocked for key',
     'API key not valid',
   ];

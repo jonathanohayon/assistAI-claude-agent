@@ -7,8 +7,8 @@
  * but only hourly and only reported a state; nothing alerted on it at once.
  *
  * What happens per probe outcome (one tracker per provider, in memory):
- * - refused (401 / 402 / 403, Gemini's 400 bad key, or an out-of-credits /
- *   team_blocked body): the SAME `realtime_provider_refused` event a refused
+ * - refused (401 / 402 / 403 with any body, Gemini's 400 bad key, or an
+ *   out-of-credits / team_blocked body): the SAME `realtime_provider_refused` event a refused
  *   call sends (src/provider-refusal.ts), so the web raises the same CRITICAL
  *   admin alert (lib/provider-refused-alert.ts). At most one per provider per
  *   hour here; the web also dedupes per provider per UTC hour, so a restart
@@ -65,15 +65,7 @@ function parseBody(text: string): Obj | null {
  */
 export function classifyProbeResponse(provider: RealtimeProvider, status: number, bodyText: string): ProbeOutcome {
   const body = parseBody(bodyText);
-  if (status >= 200 && status < 300) {
-    // xAI's key-info endpoint answers 200 with the account's blocking flags.
-    if (provider === 'xai' && body) {
-      if (body['team_blocked'] === true) return { kind: 'refused', status, code: 'team_blocked', reason: 'team_blocked' };
-      if (body['api_key_blocked'] === true) return { kind: 'refused', status, code: 'api_key_blocked', reason: 'forbidden' };
-      if (body['api_key_disabled'] === true) return { kind: 'refused', status, code: 'api_key_disabled', reason: 'auth' };
-    }
-    return { kind: 'ok' };
-  }
+  if (status >= 200 && status < 300) return { kind: 'ok' };
   const r = describeProviderRefusal(provider, { statusCode: status, ...(body ? { body } : {}) });
   const byStatus: RefusalReason | null =
     status === 401 ? 'auth'
