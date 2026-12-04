@@ -95,8 +95,14 @@ import { computeCallCostUsd } from './src/pricing.js';
 import { probeRegionsAtStartup } from './src/region-probe.js';
 import { enterSession, remoteLog } from './src/remote-log.js';
 import { createProviderRefusalReporter } from './src/provider-refusal.js';
-import { createRefusalMessage, isSessionClosingProviderError } from './src/refusal-message.js';
+import { createRefusalMessage } from './src/refusal-message.js';
 import { playPcmInRoom } from './src/refusal-playout.js';
+import {
+  FALLBACK_DEFAULT_VOICE,
+  createProviderFailover,
+  installCloseGate,
+  type ProviderFailover,
+} from './src/provider-fallback.js';
 import { logToolCall } from './src/tool-log.js';
 import { callIdFromRoomName, currentCallId } from './src/session-context.js';
 import { extractText } from './src/transcript.js';
@@ -392,6 +398,26 @@ export default defineAgent<ProcessUserData>({
     });
     // Fires once per call on a non-retryable OpenAI error (src/realtime-errors).
     const fatalGate = createFatalGate();
+    // B (src/provider-fallback.ts): set once the session exists. A fatal error
+    // from a provider that no longer serves the call (replaced by the
+    // fallback) closes nothing; while a fallback is still possible, the close
+    // waits a short grace so the AgentSession error path can start it.
+    let failover: ProviderFailover | null = null;
+    const FATAL_CLOSE_GRACE_MS = 1_000;
+    const fatalClose = (provider: RealtimeProvider, reason: string): void => {
+      const f = failover;
+      if (f && f.provider() !== provider) {
+        console.warn(`[realtime] fatal from the replaced provider ${provider} ignored (${reason})`);
+        return;
+      }
+      if (f && f.eligible()) {
+        setTimeout(() => {
+          if (!f.fallbackStarted()) void closeSession(reason);
+        }, FATAL_CLOSE_GRACE_MS);
+        return;
+      }
+      void closeSession(reason);
+    };
 
     const LoggingRealtimeModel = withSessionHook(openai.realtime.RealtimeModel, (sess) => {
       capturedRtSession = sess;
@@ -460,7 +486,7 @@ export default defineAgent<ProcessUserData>({
                   'error',
                   { code: errCode, rawEvent: event },
                 );
-                void closeSession(`openai_fatal:${errCode}`);
+                fatalClose('openai', `openai_fatal:${errCode}`);
               }
               break;
             }
@@ -543,7 +569,7 @@ export default defineAgent<ProcessUserData>({
             'error',
             { code: errCode, provider: 'xai' },
           );
-          void closeSession(`xai_fatal:${errCode}`);
+          fatalClose('xai', `xai_fatal:${errCode}`);
         }
       });
     });
@@ -567,7 +593,7 @@ export default defineAgent<ProcessUserData>({
             'error',
             { code: errCode, provider: 'gemini' },
           );
-          void closeSession(`gemini_fatal:${errCode}`);
+          fatalClose('gemini', `gemini_fatal:${errCode}`);
         }
       });
     });
@@ -587,19 +613,20 @@ export default defineAgent<ProcessUserData>({
     const reasoning = oaMapped.reasoning;
     // The engine that actually takes this call, with its real model id: on
     // every per-call event (Monitoring card, Finance, calls row).
-    const engine = {
+    const engineModelFor = (p: RealtimeProvider): string =>
+      p === 'gemini' ? geminiLiveOptions(cfg).model : p === 'xai' ? grokOptions(cfg).model : cfg.model;
+    // Mutable: B's fallback (src/provider-fallback.ts) points it at the
+    // provider that really served the call (cost, usage, call_ended).
+    const engine: { provider: RealtimeProvider; model: string } = {
       provider: realtimeProvider,
-      model:
-        realtimeProvider === 'gemini'
-          ? geminiLiveOptions(cfg).model
-          : realtimeProvider === 'xai'
-            ? grokOptions(cfg).model
-            : cfg.model,
+      model: engineModelFor(realtimeProvider),
     };
     // The voice the session really speaks, with its source, logged as one
     // `[voice]` line after the provider log. Fail-open: today's voice on error.
     const sessionVoice = chooseSessionVoice(realtimeProvider, cfg, profile);
-    const rtModel = realtimeProvider === 'gemini'
+    // One builder for the first model and B's fallback model (same options,
+    // the voice given by the caller).
+    const buildRealtimeModel = (rtProvider: RealtimeProvider, voiceName: string) => rtProvider === 'gemini'
       ? new LoggingGeminiModel({
           ...geminiLiveOptions(cfg),
           language: geminiMapped.language,
@@ -607,20 +634,20 @@ export default defineAgent<ProcessUserData>({
             automaticActivityDetection: geminiMapped.automaticActivityDetection,
             ...(geminiMapped.activityHandling ? { activityHandling: geminiMapped.activityHandling } : {}),
           },
-          voice: sessionVoice.voice,
+          voice: voiceName,
         })
-      : realtimeProvider === 'xai'
+      : rtProvider === 'xai'
         ? new LoggingGrokModel({
             ...grokOptions(cfg),
             ...(grokMapped.turnDetection ? { turnDetection: grokMapped.turnDetection as never } : {}),
-            voice: sessionVoice.voice,
+            voice: voiceName,
           })
         : new LoggingRealtimeModel({
       apiKey,
       baseURL: REALTIME_CONFIG.apiBase,
       model: cfg.model,
       modalities: [...REALTIME_CONFIG.modalities],
-      voice: sessionVoice.voice,
+      voice: voiceName,
       // No temperature: OpenAI Realtime GA rejects it (constructor and
       // session.update alike: `Unknown parameter: 'session.temperature'`).
       speed: oaMapped.speed,
@@ -656,6 +683,7 @@ export default defineAgent<ProcessUserData>({
       // Turn detection from the voice profile (default = server_vad 0.75 / 150 / 350 ms).
       turnDetection: oaMapped.turnDetection as never,
     });
+    const rtModel = buildRealtimeModel(realtimeProvider, sessionVoice.voice);
 
     void remoteLog(
       'agent',
@@ -702,25 +730,49 @@ export default defineAgent<ProcessUserData>({
     session.on(voice.AgentSessionEventTypes.AgentStateChanged, (ev) => {
       if ((ev as { newState?: string }).newState === 'speaking') agentProducedAudio = true;
     });
-    const refusalMessage = createRefusalMessage({
-      provider: realtimeProvider,
-      primaryLanguage: cfg.primaryLanguage,
-      // A2b: the account's owner / an admin hears WHY (owner variant).
-      callerIsAccountStaff: cfg.callerIsAccountStaff,
+    const makeRefusalMessage = (provider: RealtimeProvider) =>
+      createRefusalMessage({
+        provider,
+        primaryLanguage: cfg.primaryLanguage,
+        // A2b: the account's owner / an admin hears WHY (owner variant).
+        callerIsAccountStaff: cfg.callerIsAccountStaff,
+        hasAgentAudio: () => agentProducedAudio,
+        play: (pcm) => playPcmInRoom(ctx.room, pcm),
+        hangup: () => closeSession('provider_refused_message'),
+        remoteLog,
+      });
+    // B: an unrecoverable refusal before the agent spoke retries ONCE on the
+    // other configured provider (src/provider-fallback.ts) on this same
+    // AgentSession; the close gate keeps the SDK from closing the session on
+    // that one error. #67's report and #68 / #69's message are run by the
+    // failover: the message names the provider that refused last.
+    const closeGateInstalled = installCloseGate(session, (e) => failover?.shouldDropError(e) ?? false);
+    if (!closeGateInstalled) {
+      console.warn('[realtime] close gate unavailable (SDK internals changed): no provider fallback on this call');
+    }
+    failover = createProviderFailover({
+      initialProvider: realtimeProvider,
+      initialModel: rtModel as unknown,
+      webhookMode,
+      gateInstalled: closeGateInstalled,
       hasAgentAudio: () => agentProducedAudio,
-      play: (pcm) => playPcmInRoom(ctx.room, pcm),
-      hangup: () => closeSession('provider_refused_message'),
+      buildModel: (provider, voiceName) => buildRealtimeModel(provider, voiceName) as unknown,
+      swapModel: (model, provider) => {
+        session.updateAgent(fallbackAgent(model as typeof rtModel));
+        engine.provider = provider;
+        engine.model = engineModelFor(provider);
+        logSessionVoice(`[voice] provider=${provider} voice=${FALLBACK_DEFAULT_VOICE[provider]} source=fallback_default`);
+      },
+      makeRefusalMessage,
+      makeRefusalReporter: (provider) => createProviderRefusalReporter({ provider, remoteLog }),
       remoteLog,
     });
-    const reportProviderRefusal = createProviderRefusalReporter({ provider: realtimeProvider, remoteLog });
+    const activeFailover = failover;
     session.on(voice.AgentSessionEventTypes.Error, (ev) => {
-      // #67's log: unchanged (may report a recoverable 429 too).
-      reportProviderRefusal(ev);
-      // A2b: remembers a credits refusal on this call (owner_credits).
-      refusalMessage.observe(ev);
-      // The message + hangup ONLY when the session is closing (unrecoverable):
-      // a recoverable refusal may still recover, never drop that call.
-      if (isSessionClosingProviderError(ev)) void refusalMessage.onRefusal();
+      // #67's log (may report a recoverable 429 too), A2b's credits memory,
+      // then B's fallback or #68's message + hangup, ONLY when the session is
+      // closing (unrecoverable): a recoverable refusal may still recover.
+      activeFailover.onSessionError(ev);
     });
 
     // ── Transcript capture ──────────────────────────────────────────────
@@ -1118,7 +1170,7 @@ export default defineAgent<ProcessUserData>({
       // A refusal message in flight (src/refusal-message.ts) is not cut by
       // another path's hangup (fatal-error gate): wait for its end. Bounded
       // inside refusal-message (recording length + margin); never rejects.
-      await refusalMessage.playout();
+      await activeFailover.playout();
       // session.close() only stops the agent's audio pipeline. To actually
       // hang up the SIP call (= make Twilio drop the line + stop billing),
       // we must delete the LiveKit room — this disconnects ALL participants
@@ -1236,6 +1288,8 @@ export default defineAgent<ProcessUserData>({
           clearTimeout(silentTimer);
           silentTimer = null;
         }
+        // B: after a fallback to OpenAI this watchdog no longer applies.
+        if (activeFailover.provider() !== 'gemini') return;
         if (next !== 'thinking' || silentRetries >= MAX_SILENT_RETRIES) return;
         silentTimer = setTimeout(() => {
           silentTimer = null;
@@ -1512,6 +1566,15 @@ export default defineAgent<ProcessUserData>({
     class TenantAgent extends voice.Agent {
       private lastUserLang: 'he' | 'lat' | null = null;
 
+      /** B: true once the fallback replaced this agent on the session. Never throws. */
+      private superseded(): boolean {
+        try {
+          return this.session.currentAgent !== this;
+        } catch {
+          return false;
+        }
+      }
+
       override async onEnter(): Promise<void> {
         // ── Accueil INSTANTANÉ pré-généré ──────────────────────────────────
         // Si un opener audio est dispo (voix exacte, généré côté web), on le
@@ -1525,7 +1588,11 @@ export default defineAgent<ProcessUserData>({
         // Let Gemini speak the greeting itself.
         // T5c "voice": the opening line belongs to the customer's agent, so
         // the tenant's pre-rendered opener is not played.
-        const opener = realtimeProvider === 'gemini' || clientAgentVoice ? null : await openerPromise;
+        // B: the provider serving the call NOW (a fallback may have replaced it).
+        const opener = activeFailover.provider() === 'gemini' || clientAgentVoice ? null : await openerPromise;
+        // B: an agent replaced by the fallback while it waited greets nobody
+        // (the fallback agent's own onEnter runs the opener).
+        if (this.superseded()) return;
         if (opener) {
           try {
             this.session.input.setAudioEnabled(false);
@@ -1599,6 +1666,7 @@ export default defineAgent<ProcessUserData>({
         // made the plugin drop the greeting audio ("received server content
         // but no active generation"). An interrupted greeting is instead
         // recovered by the silent-generation watchdog below.
+        if (this.superseded()) return;
         if (greetInstructions.length > 0) {
           await this.session.generateReply({
             instructions: greetInstructions,
@@ -1872,7 +1940,7 @@ export default defineAgent<ProcessUserData>({
     // chat context: on 1.9.5 each chat-context item costs a provider round
     // trip inside session.start() (~1 s before the greeting). The static part
     // stays an identical prefix for the prompt cache (src/per-call-context).
-    const agent = new TenantAgent({
+    const agentOptions = {
       // The closing sentence follows the caller's language (one added line).
       instructions: withClosingLanguageRule(
         buildSessionInstructions(
@@ -1889,7 +1957,12 @@ export default defineAgent<ProcessUserData>({
         ...(isPstnCall ? { transfer_call: transferCallTool } : {}),
         ...clientAgentTools,
       },
-    });
+    };
+    const agent = new TenantAgent(agentOptions);
+    // B: the same agent (instructions with the per-call context, tools,
+    // language) on the fallback provider's realtime model.
+    const fallbackAgent = (model: typeof rtModel): TenantAgent =>
+      new TenantAgent({ ...agentOptions, chatCtx: llm.ChatContext.empty(), llm: model });
 
     // Wait until the session actually emits Close (caller hung up OR we
     // closed it ourselves via end_call/silence). session.start() resolves

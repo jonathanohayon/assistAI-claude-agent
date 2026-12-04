@@ -1,0 +1,271 @@
+/**
+ * B: ONE automatic fallback to the other realtime provider when the first
+ * refuses before the agent has spoken.
+ *
+ * Why: on 04/12/2026 xAI refused the worker's key (403 team_blocked) and every
+ * xAI call was silent until the VP forced REALTIME_PROVIDER=openai for every
+ * call by hand. This module makes that manual switch unnecessary.
+ *
+ * Trigger: the SAME condition as #68's spoken message: an UNRECOVERABLE
+ * realtime model error (isSessionClosingProviderError) BEFORE the agent
+ * produced any audio on this call. Never mid-conversation, never on a
+ * recoverable error (a 429 the plugin retries).
+ *
+ * Action: ONE retry on the other configured provider (xai ↔ openai,
+ * gemini → openai; openai → xai only when XAI_API_KEY is set), with that
+ * provider's DEFAULT voice and the same agent (instructions, tools, per-call
+ * context, language). The AgentSession is kept: the failed realtime model is
+ * replaced by `session.updateAgent()` with an agent built on the new model,
+ * which closes the failed realtime session, opens the new one on the same
+ * room and runs the agent's onEnter (the normal opener) again. Every session
+ * listener (transcript, metrics, hangup, tools) stays wired.
+ *
+ * The SDK closes the AgentSession on an unrecoverable error right after the
+ * `error` event (AgentActivity.onError: emit, then session._onError). The
+ * close gate (installCloseGate) wraps `_onError` on this session instance and
+ * drops exactly the error objects this module marked: the one that started
+ * the fallback, and late errors from the replaced model. Any other error goes
+ * to the SDK untouched. If `_onError` is missing (SDK change), no gate, no
+ * fallback: today's behaviour.
+ *
+ * Never a loop: at most one fallback per call. The fallback provider refusing
+ * before speaking → #68 / #69's spoken message naming the provider that
+ * refused LAST, then the hangup, exactly as today.
+ *
+ * Fail-open: a throw while building the fallback model or swapping the agent
+ * → the error is NOT dropped (the SDK closes the session as today) and #68's
+ * message plays. This module never throws.
+ *
+ * Events: `[realtime] fallback from=<p1> to=<p2> reason=<r>` (+ one line when
+ * the REALTIME_PROVIDER env override was in force) and the agent event
+ * `realtime_provider_fallback` { from, to, reason } on the call log. No key,
+ * no provider text. #67's `realtime_provider_refused` still fires for the
+ * first provider (and for the fallback provider if it refuses too).
+ */
+import { refusalReasonOf, isSessionClosingProviderError, type RefusalMessage } from './refusal-message.js';
+import type { RealtimeProvider } from './realtime-provider.js';
+
+type Env = Record<string, string | undefined>;
+
+/** The env variable holding each provider's key (its presence = "configured"; never printed). */
+export const PROVIDER_KEY_ENV: Record<RealtimeProvider, string> = {
+  openai: 'OPENAI_API_KEY',
+  gemini: 'GOOGLE_API_KEY',
+  xai: 'XAI_API_KEY',
+};
+
+/**
+ * Each provider's DEFAULT voice for a fallback session. Not the account's
+ * voice: it may not exist on the other engine. marin is the dashboard's
+ * default OpenAI voice; eve is xAI's documented default; Kore the Gemini one.
+ */
+export const FALLBACK_DEFAULT_VOICE: Record<RealtimeProvider, string> = {
+  openai: 'marin',
+  xai: 'eve',
+  gemini: 'Kore',
+};
+
+export function providerConfigured(p: RealtimeProvider, env: Env = process.env): boolean {
+  return Boolean(env[PROVIDER_KEY_ENV[p]]?.trim());
+}
+
+/**
+ * The provider a call falls back to when `failed` refuses, or null:
+ * xai → openai, gemini → openai, openai → xai (only when xAI is configured).
+ * BYO external-brain mode (webhookMode) relies on OpenAI's create_response:
+ * no fallback there.
+ */
+export function fallbackProviderFor(
+  failed: RealtimeProvider,
+  opts: { env?: Env; webhookMode?: boolean } = {},
+): RealtimeProvider | null {
+  if (opts.webhookMode) return null;
+  const env = opts.env ?? process.env;
+  const to: RealtimeProvider = failed === 'openai' ? 'xai' : 'openai';
+  return providerConfigured(to, env) ? to : null;
+}
+
+type RemoteLog = (
+  source: string,
+  event: string,
+  message: string,
+  level: 'info' | 'warn' | 'error',
+  metadata: Record<string, unknown>,
+) => unknown;
+
+export interface ProviderFailoverDeps<M> {
+  /** The provider the call started on (after the env override / key fallback). */
+  initialProvider: RealtimeProvider;
+  /** The model of the first session: errors are matched to their model by the event's `source`. */
+  initialModel: M;
+  env?: Env;
+  webhookMode?: boolean;
+  /** False when the close gate could not be installed: no fallback (today's behaviour). */
+  gateInstalled: boolean;
+  /** True once any agent audio played on this call (greeting included). */
+  hasAgentAudio: () => boolean;
+  /** Builds the fallback realtime model (injected: no provider call in tests). */
+  buildModel: (provider: RealtimeProvider, voice: string) => M;
+  /** Puts the new model in charge on the same AgentSession (updateAgent); runs the opener. */
+  swapModel: (model: M, provider: RealtimeProvider) => void;
+  /** #68 / #69's message for a provider (the one that refused last). */
+  makeRefusalMessage: (provider: RealtimeProvider) => RefusalMessage;
+  /** #67's reporter for a provider. */
+  makeRefusalReporter: (provider: RealtimeProvider) => (ev: unknown) => boolean;
+  remoteLog: RemoteLog;
+  log?: (line: string) => void;
+}
+
+export interface ProviderFailover {
+  /** The AgentSession `error` listener. Never throws. */
+  onSessionError: (ev: unknown) => void;
+  /** The close gate's question: is this SDK error one to drop (do not close the session)? */
+  shouldDropError: (error: unknown) => boolean;
+  /** The provider currently serving the call. */
+  provider: () => RealtimeProvider;
+  /** True once the one fallback of this call has started. */
+  fallbackStarted: () => boolean;
+  /** True while a refusal right now would start a fallback (the fatal-close grace uses it). */
+  eligible: () => boolean;
+  /** The refusal message playout in flight (resolved when none). Never rejects. */
+  playout: () => Promise<void>;
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object';
+
+export function createProviderFailover<M>(deps: ProviderFailoverDeps<M>): ProviderFailover {
+  const log = deps.log ?? ((line: string) => console.warn(line));
+  const env = deps.env ?? process.env;
+  let activeProvider = deps.initialProvider;
+  let activeModel: M = deps.initialModel;
+  let started = false;
+  const dropped = new WeakSet<object>();
+  let reporter = deps.makeRefusalReporter(activeProvider);
+  let message = deps.makeRefusalMessage(activeProvider);
+
+  const target = (): RealtimeProvider | null =>
+    fallbackProviderFor(activeProvider, { env, webhookMode: deps.webhookMode === true });
+
+  const eligible = (): boolean => {
+    try {
+      return deps.gateInstalled && !started && !deps.hasAgentAudio() && target() !== null;
+    } catch {
+      return false;
+    }
+  };
+
+  const drop = (inner: unknown) => {
+    if (isObj(inner)) dropped.add(inner);
+  };
+
+  /** Builds and swaps; true on success. On failure nothing is dropped and the message path runs. */
+  const startFallback = (to: RealtimeProvider, ev: Record<string, unknown>): boolean => {
+    const from = activeProvider;
+    const reason = refusalReasonOf(from, ev) ?? 'unknown';
+    started = true;
+    const override = env['REALTIME_PROVIDER']?.trim();
+    try {
+      log(`[realtime] fallback from=${from} to=${to} reason=${reason}`);
+      if (override) log(`[realtime] fallback with the REALTIME_PROVIDER=${override} env override in force`);
+      void Promise.resolve(
+        deps.remoteLog(
+          'agent',
+          'realtime_provider_fallback',
+          `Realtime provider ${from} refused before the agent spoke (${reason}): the call retries once on ${to}` +
+            (override ? ` (REALTIME_PROVIDER=${override} override in force)` : ''),
+          'warn',
+          { from, to, reason, ...(override ? { envOverride: override } : {}) },
+        ),
+      ).catch(() => {});
+    } catch {
+      // logging never blocks the fallback
+    }
+    try {
+      const model = deps.buildModel(to, FALLBACK_DEFAULT_VOICE[to]);
+      const nextReporter = deps.makeRefusalReporter(to);
+      const nextMessage = deps.makeRefusalMessage(to);
+      deps.swapModel(model, to);
+      activeProvider = to;
+      activeModel = model;
+      reporter = nextReporter;
+      message = nextMessage;
+      return true;
+    } catch (e) {
+      log(`[realtime] fallback to=${to} failed (${(e as Error)?.message ?? 'error'}), playing the refusal message`);
+      void Promise.resolve(
+        deps.remoteLog(
+          'agent',
+          'realtime_provider_fallback_failed',
+          `The fallback from ${from} to ${to} could not be built: the caller hears the refusal message`,
+          'error',
+          { from, to, reason },
+        ),
+      ).catch(() => {});
+      return false;
+    }
+  };
+
+  return {
+    onSessionError: (ev: unknown) => {
+      try {
+        if (!isObj(ev)) return;
+        const inner = ev['error'];
+        const isRealtime = isObj(inner) && inner['type'] === 'realtime_model_error';
+        // A late error from the replaced model (its session is being closed):
+        // never a message, never a hangup, never a session close.
+        if (started && isRealtime && 'source' in ev && ev['source'] !== undefined && ev['source'] !== activeModel) {
+          drop(inner);
+          log('[realtime] error from the replaced provider ignored after the fallback');
+          return;
+        }
+        // #67's log (also a recoverable 429), then A2b's credits memory.
+        reporter(ev);
+        message.observe(ev);
+        if (!isSessionClosingProviderError(ev)) return;
+        if (eligible()) {
+          const to = target();
+          if (to && startFallback(to, ev)) {
+            drop(inner);
+            return;
+          }
+        }
+        void message.onRefusal();
+      } catch (e) {
+        log(`[realtime] failover listener threw (${(e as Error)?.message ?? 'error'})`);
+      }
+    },
+    shouldDropError: (error: unknown) => isObj(error) && dropped.has(error),
+    provider: () => activeProvider,
+    fallbackStarted: () => started,
+    eligible,
+    playout: () => message.playout(),
+  };
+}
+
+/**
+ * Wraps the session's `_onError` (AgentSession internal, called right after
+ * the `error` event) on THIS instance: errors the failover marked are dropped,
+ * everything else reaches the SDK unchanged. False (and nothing changed) when
+ * the method is missing. Never throws.
+ */
+export function installCloseGate(session: unknown, shouldDrop: (error: unknown) => boolean): boolean {
+  try {
+    if (!isObj(session)) return false;
+    const original = session['_onError'];
+    if (typeof original !== 'function') return false;
+    const bound = (original as (e: unknown) => unknown).bind(session);
+    session['_onError'] = (error: unknown) => {
+      let drop = false;
+      try {
+        drop = shouldDrop(error);
+      } catch {
+        drop = false;
+      }
+      if (drop) return undefined;
+      return bound(error);
+    };
+    return true;
+  } catch {
+    return false;
+  }
+}
