@@ -1,11 +1,14 @@
 /**
- * Generates the provider-refusal recordings (assets/refusal/neutral.*.wav)
- * from assets/refusal/texts.json, through the worker's own OpenAI TTS
- * (src/tts/openai.ts) with the agent's default voice, at 24 kHz mono PCM16.
+ * Generates the provider-refusal recordings from assets/refusal/texts.json,
+ * through the worker's own OpenAI TTS (src/tts/openai.ts) with the agent's
+ * default voice, at 24 kHz mono PCM16:
+ *   - the 3 neutral ones (neutral.{fr,en,he}.wav, `texts`),
+ *   - the 18 owner ones (A2b, owner.{generic|credits}.{openai|xai|gemini}.{fr,en,he}.wav,
+ *     `owner.<kind>.<provider>.<language>`).
  *
  * Run by a human, once, never at call time:
  *
- *   npx tsx scripts/generate-refusal-audio.ts --key-file ~/path/openai.key --out ./refusal-audio-out
+ *   npx tsx scripts/generate-refusal-audio.ts --key-file ~/path/openai.key --out ./refusal-audio-out [--only neutral|owner]
  *
  * Key handling: the key is read ONLY from --key-file, which must be a regular
  * file with mode 600 exactly. A key passed inline (--key, OPENAI_API_KEY in
@@ -19,7 +22,14 @@ import { fileURLToPath } from 'node:url';
 import type { AudioFrame } from '@livekit/rtc-node';
 
 import { scrubSecrets } from '../src/provider-refusal.js';
-import { REFUSAL_LANGUAGES, refusalAudioFile, type RefusalLanguage } from '../src/refusal-message.js';
+import {
+  OWNER_KINDS,
+  REFUSAL_LANGUAGES,
+  REFUSAL_PROVIDERS,
+  ownerRefusalAudioFile,
+  refusalAudioFile,
+  type RefusalLanguage,
+} from '../src/refusal-message.js';
 import { PCM_SAMPLE_RATE } from '../src/tts/types.js';
 import { encodeWav } from '../src/wav.js';
 
@@ -38,7 +48,43 @@ export interface RunDeps {
   textsFile?: string;
 }
 
-const USAGE = 'usage: npx tsx scripts/generate-refusal-audio.ts --key-file <path, mode 600> [--out <folder>]';
+const USAGE = 'usage: npx tsx scripts/generate-refusal-audio.ts --key-file <path, mode 600> [--out <folder>] [--only neutral|owner]';
+
+type Only = 'neutral' | 'owner';
+
+/** One file to generate: its name, the texts.json key it reads, its language. */
+export interface RefusalJob {
+  file: string;
+  key: string;
+  language: RefusalLanguage;
+  text: unknown;
+}
+
+/** The files to generate, in order: the 3 neutral, then the 18 owner ones. */
+export function refusalJobs(parsed: unknown, only?: Only): RefusalJob[] {
+  const t = (parsed ?? {}) as { texts?: Record<string, unknown>; owner?: Record<string, Record<string, Record<string, unknown>>> };
+  const jobs: RefusalJob[] = [];
+  if (only !== 'owner') {
+    for (const language of REFUSAL_LANGUAGES) {
+      jobs.push({ file: refusalAudioFile(language), key: `texts.${language}`, language, text: t.texts?.[language] });
+    }
+  }
+  if (only !== 'neutral') {
+    for (const kind of OWNER_KINDS) {
+      for (const provider of REFUSAL_PROVIDERS) {
+        for (const language of REFUSAL_LANGUAGES) {
+          jobs.push({
+            file: ownerRefusalAudioFile(kind, provider, language),
+            key: `owner.${kind}.${provider}.${language}`,
+            language,
+            text: t.owner?.[kind]?.[provider]?.[language],
+          });
+        }
+      }
+    }
+  }
+  return jobs;
+}
 
 /** The worker's own TTS module, with the agent's default voice (config.ts). */
 const defaultSynthesize: Synthesize = async (text, language, key) => {
@@ -52,14 +98,17 @@ const defaultSynthesize: Synthesize = async (text, language, key) => {
   return openAiTts.create().speak(text, { voice: REALTIME_CONFIG.voice, language });
 };
 
-function parseArgs(argv: string[]): { keyFile?: string | undefined; out?: string | undefined; inlineKey: boolean; unknown?: string } {
-  const r: { keyFile?: string | undefined; out?: string | undefined; inlineKey: boolean; unknown?: string } = { inlineKey: false };
+type Args = { keyFile?: string | undefined; out?: string | undefined; only?: string | undefined; inlineKey: boolean; unknown?: string };
+
+function parseArgs(argv: string[]): Args {
+  const r: Args = { inlineKey: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
     const [flag, eq] = a.includes('=') ? [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)] : [a, undefined];
     const value = (): string | undefined => eq ?? argv[++i];
     if (flag === '--key-file') r.keyFile = value();
     else if (flag === '--out') r.out = value();
+    else if (flag === '--only') r.only = value();
     else if (/^--(api-?)?key$/i.test(flag) || /^--openai-?key$/i.test(flag)) {
       r.inlineKey = true;
       if (eq === undefined) i++; // never look at the value
@@ -90,6 +139,10 @@ export async function run(deps: RunDeps): Promise<number> {
       deps.err(`unknown argument ${args.unknown}\n${USAGE}`);
       return 2;
     }
+    if (args.only !== undefined && args.only !== 'neutral' && args.only !== 'owner') {
+      deps.err(`--only must be neutral or owner\n${USAGE}`);
+      return 2;
+    }
     if (!args.keyFile) {
       deps.err(`refused: --key-file is required.\n${USAGE}`);
       return 2;
@@ -116,34 +169,37 @@ export async function run(deps: RunDeps): Promise<number> {
       return 2;
     }
 
-    const parsed = JSON.parse(readFileSync(deps.textsFile ?? TEXTS_FILE, 'utf8')) as { texts?: Record<string, unknown> };
+    const parsed: unknown = JSON.parse(readFileSync(deps.textsFile ?? TEXTS_FILE, 'utf8'));
+    const jobs = refusalJobs(parsed, args.only as Only | undefined);
+    // Every text checked BEFORE the first (paid) TTS call.
+    for (const job of jobs) {
+      if (typeof job.text !== 'string' || !job.text.trim()) {
+        deps.err(`texts.json has no ${job.key} text`);
+        return 1;
+      }
+    }
     const outDir = resolve(args.out ?? DEFAULT_OUT);
     mkdirSync(outDir, { recursive: true });
     const synthesize = deps.synthesize ?? defaultSynthesize;
 
-    for (const language of REFUSAL_LANGUAGES) {
-      const text = parsed.texts?.[language];
-      if (typeof text !== 'string' || !text.trim()) {
-        deps.err(`texts.json has no ${language} text`);
-        return 1;
-      }
+    for (const { file: name, language, text: raw } of jobs) {
+      const text = raw as string;
       const chunks: Buffer[] = [];
       const reader = (await synthesize(text, language, key)).getReader();
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
         if (value.sampleRate !== PCM_SAMPLE_RATE || value.channels !== 1) {
-          deps.err(`${language}: TTS returned ${value.sampleRate} Hz / ${value.channels} ch, expected ${PCM_SAMPLE_RATE} Hz mono`);
+          deps.err(`${name}: TTS returned ${value.sampleRate} Hz / ${value.channels} ch, expected ${PCM_SAMPLE_RATE} Hz mono`);
           return 1;
         }
         chunks.push(Buffer.from(value.data.buffer, value.data.byteOffset, value.data.byteLength));
       }
       const pcm = Buffer.concat(chunks);
       if (pcm.length === 0) {
-        deps.err(`${language}: TTS returned no audio`);
+        deps.err(`${name}: TTS returned no audio`);
         return 1;
       }
-      const name = refusalAudioFile(language);
       writeFileSync(join(outDir, name), encodeWav(pcm));
       deps.out(`${name} ${(pcm.length / 2 / PCM_SAMPLE_RATE).toFixed(2)}s`);
     }

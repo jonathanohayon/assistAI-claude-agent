@@ -4,5 +4,41 @@
     "fr": "Bonjour. Notre assistant vocal est momentanément indisponible. Merci de rappeler un peu plus tard.",
     "en": "Hello. Our voice assistant is temporarily unavailable. Please call back a little later.",
     "he": "שלום. העוזר הקולי שלנו אינו זמין כרגע. נא להתקשר שוב מאוחר יותר."
+  },
+  "owner": {
+    "generic": {
+      "openai": {
+        "fr": "Tamara ne peut pas répondre : le fournisseur de voix OpenAI refuse la connexion. Vérifiez les crédits et la clé du fournisseur.",
+        "en": "Tamara can't answer: the voice provider OpenAI is refusing the connection. Check the provider's credits and key.",
+        "he": "Tamara לא יכולה לענות: ספק הקול OpenAI דוחה את החיבור. נא לבדוק את הקרדיט ואת המפתח אצל הספק."
+      },
+      "xai": {
+        "fr": "Tamara ne peut pas répondre : le fournisseur de voix xAI refuse la connexion. Vérifiez les crédits et la clé du fournisseur.",
+        "en": "Tamara can't answer: the voice provider xAI is refusing the connection. Check the provider's credits and key.",
+        "he": "Tamara לא יכולה לענות: ספק הקול xAI דוחה את החיבור. נא לבדוק את הקרדיט ואת המפתח אצל הספק."
+      },
+      "gemini": {
+        "fr": "Tamara ne peut pas répondre : le fournisseur de voix Gemini refuse la connexion. Vérifiez les crédits et la clé du fournisseur.",
+        "en": "Tamara can't answer: the voice provider Gemini is refusing the connection. Check the provider's credits and key.",
+        "he": "Tamara לא יכולה לענות: ספק הקול Gemini דוחה את החיבור. נא לבדוק את הקרדיט ואת המפתח אצל הספק."
+      }
+    },
+    "credits": {
+      "openai": {
+        "fr": "Tamara ne peut pas répondre : il n'y a plus de crédit chez OpenAI. Rechargez le compte.",
+        "en": "Tamara can't answer: there is no credit left at OpenAI. Top up the account.",
+        "he": "Tamara לא יכולה לענות: נגמר הקרדיט אצל OpenAI. נא לטעון קרדיט לחשבון."
+      },
+      "xai": {
+        "fr": "Tamara ne peut pas répondre : il n'y a plus de crédit chez xAI. Rechargez le compte.",
+        "en": "Tamara can't answer: there is no credit left at xAI. Top up the account.",
+        "he": "Tamara לא יכולה לענות: נגמר הקרדיט אצל xAI. נא לטעון קרדיט לחשבון."
+      },
+      "gemini": {
+        "fr": "Tamara ne peut pas répondre : il n'y a plus de crédit chez Gemini. Rechargez le compte.",
+        "en": "Tamara can't answer: there is no credit left at Gemini. Top up the account.",
+        "he": "Tamara לא יכולה לענות: נגמר הקרדיט אצל Gemini. נא לטעון קרדיט לחשבון."
+      }
+    }
   }
 }

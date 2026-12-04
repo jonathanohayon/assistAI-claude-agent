@@ -15,8 +15,8 @@ import {
   REFUSAL_LANGUAGES,
   createRefusalMessage,
   loadRefusalAudio,
+  loadRefusalAudioFile,
   refusalLanguage,
-  type RefusalLanguage,
 } from '../src/refusal-message.js';
 import { encodeWav, parseWorkerWav } from '../src/wav.js';
 
@@ -26,7 +26,7 @@ type Call = { event: string; level: string; metadata: Record<string, unknown> };
 function harness(opts: {
   primaryLanguage?: unknown;
   agentSpoke?: boolean;
-  load?: (l: RefusalLanguage) => { pcm: Buffer; durationSec: number };
+  load?: (file: string) => { pcm: Buffer; durationSec: number };
   play?: (pcm: Buffer) => Promise<void>;
 }) {
   const steps: string[] = [];
@@ -38,8 +38,8 @@ function harness(opts: {
     hasAgentAudio: () => opts.agentSpoke === true,
     load:
       opts.load ??
-      ((l) => {
-        steps.push(`load:${l}`);
+      ((file) => {
+        steps.push(`load:${file}`);
         return { pcm: Buffer.alloc(480), durationSec: 0.01 };
       }),
     play:
@@ -61,7 +61,7 @@ function harness(opts: {
 test('a refusal before any agent audio plays the language file, then deleteRoom (hangup)', async () => {
   const h = harness({ primaryLanguage: 'he' });
   assert.equal(await h.msg.onRefusal(), 'played');
-  assert.deepEqual(h.steps, ['load:he', 'play:480', 'hangup']);
+  assert.deepEqual(h.steps, ['load:neutral.he.wav', 'play:480', 'hangup']);
 });
 
 test('the event is emitted with provider, language and variant only', async () => {
@@ -94,7 +94,7 @@ test('language: supported codes kept, unknown / missing / unsupported fall back 
   assert.equal(refusalLanguage(42), 'fr');
   const h = harness({ primaryLanguage: 'ru' });
   await h.msg.onRefusal();
-  assert.deepEqual(h.steps, ['load:fr', 'play:480', 'hangup']);
+  assert.deepEqual(h.steps, ['load:neutral.fr.wav', 'play:480', 'hangup']);
 });
 
 test('played at most once per call', async () => {
@@ -110,7 +110,7 @@ test('played at most once per call', async () => {
 test('a missing WAV: today ending (no play, no new hangup), one log line, no throw', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'refmsg-'));
   try {
-    const h = harness({ primaryLanguage: 'fr', load: (l) => loadRefusalAudio(l, dir) });
+    const h = harness({ primaryLanguage: 'fr', load: (f) => loadRefusalAudioFile(f, dir) });
     assert.equal(await h.msg.onRefusal(), 'failed');
     assert.deepEqual(h.steps, []);
     assert.deepEqual(h.calls, []);
@@ -134,7 +134,7 @@ test('a corrupt or wrong-format WAV: today ending, logged, no throw', async () =
     ];
     for (const [label, buf] of bad) {
       writeFileSync(join(dir, 'neutral.fr.wav'), buf);
-      const h = harness({ primaryLanguage: 'fr', load: (l) => loadRefusalAudio(l, dir) });
+      const h = harness({ primaryLanguage: 'fr', load: (f) => loadRefusalAudioFile(f, dir) });
       assert.equal(await h.msg.onRefusal(), 'failed', label);
       assert.deepEqual(h.steps, [], label);
       assert.equal(h.lines.length, 1, label);
@@ -204,7 +204,7 @@ test('texts.json holds the three texts', () => {
 
 test('agent.ts: refusal wired on the Error event, speaking tracked, hangup waits for the playout', () => {
   const src = readFileSync(join(import.meta.dirname, '..', 'agent.ts'), 'utf8');
-  assert.match(src, /reportProviderRefusal\(ev\);\s*\n(\s*\/\/.*\n)*\s*if \(isSessionClosingProviderError\(ev\)\) void refusalMessage\.onRefusal\(\);/);
+  assert.match(src, /reportProviderRefusal\(ev\);\s*\n(\s*\/\/.*\n)*\s*refusalMessage\.observe\(ev\);\s*\n(\s*\/\/.*\n)*\s*if \(isSessionClosingProviderError\(ev\)\) void refusalMessage\.onRefusal\(\);/);
   assert.match(src, /newState === 'speaking'\) agentProducedAudio = true;/);
   assert.match(src, /hangup: \(\) => closeSession\('provider_refused_message'\)/);
   // In closeSession, the wait is between session.close() and deleteRoom.
@@ -256,7 +256,7 @@ test('an UNRECOVERABLE 429 / 403: the message, then the hangup', async () => {
     const c = wiredCall('en');
     c.onError(sessionError(status(code), false));
     await c.settle();
-    assert.deepEqual(c.h.steps, ['load:en', 'play:480', 'hangup'], String(code));
+    assert.deepEqual(c.h.steps, ['load:neutral.en.wav', 'play:480', 'hangup'], String(code));
     assert.equal(c.h.calls[0]?.event, 'provider_refusal_message_played');
   }
 });
@@ -267,7 +267,7 @@ test('a recoverable 429 first, then the unrecoverable close: the message still p
   c.onError(sessionError(new APIError('team blocked', { body: { code: 'team_blocked' }, retryable: false }), false));
   c.onError(sessionError(status(403), false));
   await c.settle();
-  assert.deepEqual(c.h.steps, ['load:fr', 'play:480', 'hangup']);
+  assert.deepEqual(c.h.steps, ['load:neutral.fr.wav', 'play:480', 'hangup']);
 });
 
 test('isSessionClosingProviderError: only an unrecoverable realtime model error', () => {
