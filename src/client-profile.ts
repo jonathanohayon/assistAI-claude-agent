@@ -5,6 +5,8 @@
  * so the call behaves exactly as before.
  */
 
+import { callTimeZone } from './per-call-context.js';
+
 export interface ClientProfile {
   visits: number;
   lastVisitAt: string | null;
@@ -30,9 +32,9 @@ export function parseClientProfile(raw: unknown): ClientProfile | null {
   };
 }
 
-function dayLabel(iso: string): string {
+function dayLabelIn(iso: string, timeZone: string): string {
   return new Intl.DateTimeFormat('fr-FR', {
-    timeZone: 'Asia/Jerusalem',
+    timeZone,
     day: 'numeric',
     month: 'long',
   }).format(new Date(iso));
@@ -42,9 +44,13 @@ function dayLabel(iso: string): string {
  * The single context line ('' = nothing to say). Gender-neutral on purpose:
  * clinics and barbers have male clients too, so the line never presumes a
  * gender and tells the model to adapt only when it is certain.
+ * `timeZone` is the call's zone, untrusted (`cfg.timeZone`): the visit days
+ * are read in it; absent / invalid → DEFAULT_TIME_ZONE (unchanged output).
  */
-export function clientProfileLine(p: ClientProfile | null): string {
+export function clientProfileLine(p: ClientProfile | null, timeZone?: unknown): string {
   if (!p) return '';
+  const zone = callTimeZone(timeZone);
+  const dayLabel = (iso: string) => dayLabelIn(iso, zone);
   const name = p.name ? ` (prénom sur ses rendez-vous : ${p.name}, à confirmer avant de l'utiliser)` : '';
   const next = p.nextVisitAt ? ` Un rendez-vous est déjà prévu le ${dayLabel(p.nextVisitAt)}.` : '';
   const gender =

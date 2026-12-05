@@ -38,6 +38,7 @@ import { voxToolModeEnabled } from './client-agent.js';
 import { voxBrainInstructions } from './vox-brain.js';
 import { webGet } from './web-api.js';
 import { parseClientProfile } from './client-profile.js';
+import { DEFAULT_TIME_ZONE, validTimeZone } from './per-call-context.js';
 import { clientAgentField } from './brain-mode.js';
 import { connectorRouteField } from './client-agent-reach.js';
 
@@ -111,6 +112,22 @@ export function primaryLanguageField(raw: unknown): { primaryLanguage?: PrimaryL
   return (SUPPORTED_PRIMARY_LANGUAGES as readonly unknown[]).includes(raw)
     ? { primaryLanguage: raw as PrimaryLanguage }
     : {};
+}
+
+/**
+ * `{ timeZone }` when the web served a zone Intl accepts (its canonical
+ * name), `{}` otherwise: absent → no key at all, i.e. exactly today's config
+ * (Asia/Jerusalem). An invalid value logs one line (the value is an admin
+ * setting, not a secret) and falls back the same way. Never throws.
+ */
+export function timeZoneField(raw: unknown): { timeZone?: string } {
+  if (raw === undefined || raw === null) return {};
+  const zone = validTimeZone(raw);
+  if (!zone) {
+    console.warn(`[config] timeZone ignored (not an IANA zone): ${JSON.stringify(String(raw).slice(0, 64))} → ${DEFAULT_TIME_ZONE}`);
+    return {};
+  }
+  return { timeZone: zone };
 }
 
 const isOutbound = (o: SessionOrigin) => o.kind === 'campaign' || o.kind === 'outbound_test';
@@ -358,6 +375,9 @@ export async function fetchConfig(
       // Only a supported code is kept; absent or anything else → no key at
       // all, i.e. exactly today's config.
       ...primaryLanguageField(data.primaryLanguage),
+      // The account's time zone (users.time_zone), served only when set.
+      // Absent / invalid → no key at all: Asia/Jerusalem, today's behaviour.
+      ...timeZoneField((data as Record<string, unknown>)['timeZone']),
       // exactOptionalPropertyTypes refuse 'undefined' explicite ; on
       // omet la clé si vide pour ne pas planter le typing.
       ...(data.perCallContextTemplate !== undefined

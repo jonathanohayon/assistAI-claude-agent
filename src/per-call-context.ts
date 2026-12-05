@@ -1,6 +1,6 @@
 /**
  * Assemblage du contexte per-call injecté en chatCtx au début de chaque
- * appel : date/heure Jérusalem + hint du numéro de l'appelant, substitués
+ * appel : date/heure dans le fuseau de l'appel (Asia/Jerusalem par défaut) + hint du numéro de l'appelant, substitués
  * dans le template per-plan édité depuis `/admin`
  * (`cfg.perCallContextTemplate`) ou dans le fallback hardcodé ci-dessous.
  *
@@ -9,31 +9,62 @@
  */
 
 /**
- * Date/heure courantes à Jérusalem — injectées pour que le LLM résolve
- * correctement les dates relatives ("demain", "lundi prochain"). Sans ça,
- * le modèle realtime n'a aucune notion d'horloge et hallucine ou demande.
- * La date est en français long pour une lecture naturelle.
+ * The zone every date of a call is in when the account has none: every
+ * account today (the web sends `timeZone` only when an admin set one).
  */
-function nowJerusalem(d: Date): { dateFr: string; time: string; isoDate: string } {
+export const DEFAULT_TIME_ZONE = 'Asia/Jerusalem';
+
+/**
+ * The call's time zone from the untrusted session-config value: an IANA name
+ * Intl accepts, as Intl canonicalises it. Absent, empty, not a string or
+ * rejected by Intl → DEFAULT_TIME_ZONE. Never throws (call path).
+ */
+export function callTimeZone(raw: unknown): string {
+  return validTimeZone(raw) ?? DEFAULT_TIME_ZONE;
+}
+
+/** The canonical name of an IANA zone Intl accepts, null for anything else. Never throws. */
+export function validTimeZone(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  try {
+    const resolved = new Intl.DateTimeFormat('en-US', { timeZone: raw.trim() }).resolvedOptions().timeZone;
+    return typeof resolved === 'string' && resolved ? resolved : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `YYYY-MM-DD` of `d` in `timeZone`. */
+function isoDateIn(d: Date, timeZone: string): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d);
+}
+
+/**
+ * Current date / time in the call's zone, injected so the LLM resolves
+ * relative dates ("demain", "lundi prochain"). Without it the realtime model
+ * has no clock and hallucinates or asks. The date is long French for a
+ * natural reading.
+ */
+function nowInZone(d: Date, timeZone: string): { dateFr: string; time: string; isoDate: string } {
   const dateFr = new Intl.DateTimeFormat('fr-FR', {
-    timeZone: 'Asia/Jerusalem',
+    timeZone,
     weekday: 'long',
     year: 'numeric',
     month: 'long',
     day: 'numeric',
   }).format(d);
   const time = new Intl.DateTimeFormat('fr-FR', {
-    timeZone: 'Asia/Jerusalem',
+    timeZone,
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
   }).format(d);
-  const isoDate = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Jerusalem',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(d); // YYYY-MM-DD
+  const isoDate = isoDateIn(d, timeZone);
   return { dateFr, time, isoDate };
 }
 
@@ -93,27 +124,27 @@ export type DaysAheadLanguage = 'fr' | 'he' | 'en';
 
 const DAYS_AHEAD_WORDS: Record<
   DaysAheadLanguage,
-  { locale: string; today: string; tomorrow: string; header: string; rule: string }
+  { locale: string; today: string; tomorrow: string; header: (timeZone: string) => string; rule: string }
 > = {
   fr: {
     locale: 'fr-FR',
     today: "Aujourd'hui : ",
     tomorrow: 'Demain : ',
-    header: '**PROCHAINS JOURS (Asia/Jerusalem)**',
+    header: (tz) => `**PROCHAINS JOURS (${tz})**`,
     rule: 'Pour dire une date à voix haute, recopie-la de cette liste ; ne la recalcule jamais.',
   },
   en: {
     locale: 'en-US',
     today: 'Today: ',
     tomorrow: 'Tomorrow: ',
-    header: '**NEXT DAYS (Asia/Jerusalem)**',
+    header: (tz) => `**NEXT DAYS (${tz})**`,
     rule: 'To say a date aloud, copy it from this list; never compute it.',
   },
   he: {
     locale: 'he-IL',
     today: 'היום: ',
     tomorrow: 'מחר: ',
-    header: '**הימים הקרובים (Asia/Jerusalem)**',
+    header: (tz) => `**הימים הקרובים (${tz})**`,
     rule: 'כדי לומר תאריך בקול, יש להעתיק אותו מהרשימה הזאת; אסור לחשב אותו.',
   },
 };
@@ -123,22 +154,17 @@ export function daysAheadLanguage(raw: unknown): DaysAheadLanguage {
   return raw === 'he' || raw === 'en' ? raw : 'fr';
 }
 
-const ISO_JERUSALEM = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'Asia/Jerusalem',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-});
-
 /**
  * The spoken label of one calendar day in the account language
  * ("mardi 1er décembre 2026", "Tuesday, December 1, 2026",
- * "יום שלישי, 1 בדצמבר 2026"). `instant` is noon UTC of that day, i.e.
- * 14:00 or 15:00 in Jerusalem: always the same calendar day, DST or not.
+ * "יום שלישי, 1 בדצמבר 2026"). `instant` is noon UTC of that day and is read
+ * in UTC: a pure calendar day, whatever the call's zone (noon UTC is not the
+ * same day everywhere, e.g. UTC+14). For Jerusalem it is the same day as
+ * before (14:00 or 15:00 there), so the output is unchanged.
  */
 function spokenDay(instant: Date, lang: DaysAheadLanguage): string {
   const parts = new Intl.DateTimeFormat(DAYS_AHEAD_WORDS[lang].locale, {
-    timeZone: 'Asia/Jerusalem',
+    timeZone: 'UTC',
     weekday: 'long',
     year: 'numeric',
     month: 'long',
@@ -153,18 +179,19 @@ function spokenDay(instant: Date, lang: DaysAheadLanguage): string {
 /**
  * The `{days_ahead}` block: today, then the next 7 days starting tomorrow,
  * one line each with the ISO date the tools take, then one rule line, all in
- * the account language. Today's Jerusalem date is the anchor; the following
- * days are calendar steps on that date (noon UTC), so a DST change or a call
- * just before/after Jerusalem midnight cannot shift or repeat a day.
+ * the account language. Today's date in the call's zone is the anchor; the
+ * following days are calendar steps on that date (noon UTC, read in UTC), so
+ * a DST change or a call just before/after local midnight cannot shift or
+ * repeat a day.
  */
-export function renderDaysAhead(now: Date, language: unknown): string {
+export function renderDaysAhead(now: Date, language: unknown, timeZone: string = DEFAULT_TIME_ZONE): string {
   const lang = daysAheadLanguage(language);
   const words = DAYS_AHEAD_WORDS[lang];
-  const [y, m, d] = ISO_JERUSALEM.format(now).split('-').map(Number) as [number, number, number];
+  const [y, m, d] = isoDateIn(now, timeZone).split('-').map(Number) as [number, number, number];
   const lines: string[] = [];
   for (let i = 0; i <= 7; i++) {
     const instant = new Date(Date.UTC(y, m - 1, d + i, 12));
-    const iso = ISO_JERUSALEM.format(instant);
+    const iso = isoDateIn(instant, 'UTC');
     const label = i === 0 ? words.today : i === 1 ? words.tomorrow : '';
     lines.push(`- ${label}${spokenDay(instant, lang)} (\`${iso}\`)`);
   }
@@ -173,8 +200,8 @@ export function renderDaysAhead(now: Date, language: unknown): string {
 }
 
 /** The header line put above the block when it is auto-appended. */
-export function daysAheadHeader(language: unknown): string {
-  return DAYS_AHEAD_WORDS[daysAheadLanguage(language)].header;
+export function daysAheadHeader(language: unknown, timeZone: string = DEFAULT_TIME_ZONE): string {
+  return DAYS_AHEAD_WORDS[daysAheadLanguage(language)].header(timeZone);
 }
 
 /**
@@ -214,6 +241,13 @@ function timeBlockEnd(template: string): number {
  * @param language         The account's primary language (fr / he / en;
  *                         anything else → fr), for the days-ahead block only.
  * @param now              The clock (tests pass a fixed one).
+ * @param timeZone         The call's zone, untrusted (`cfg.timeZone`); see
+ *                         callTimeZone: absent / invalid → DEFAULT_TIME_ZONE.
+ *                         Every date, the time and the days-ahead block are
+ *                         in it; when it is not the default, the default's
+ *                         name written in the template (the "CONTEXTE
+ *                         TEMPOREL (Asia/Jerusalem)" / "Fuseau de référence"
+ *                         lines) becomes its name. Default → byte-identical.
  * @returns `perCallContext` (system message complet) + `callerHintBlock`
  *          (exposé séparément pour le snapshot chatctx de debug).
  */
@@ -222,14 +256,19 @@ export function buildPerCallContext(
   templateOverride: string | undefined,
   language?: unknown,
   now: Date = new Date(),
+  timeZone?: unknown,
 ): { perCallContext: string; callerHintBlock: string } {
-  const clock = nowJerusalem(now);
+  const zone = callTimeZone(timeZone);
+  const clock = nowInZone(now, zone);
   const callerHintBlock = buildCallerHintBlock(localFromNumber);
-  const pccTemplate = templateOverride?.trim() || FALLBACK_PCC_TEMPLATE;
-  const daysAhead = renderDaysAhead(now, language);
+  const rawTemplate = templateOverride?.trim() || FALLBACK_PCC_TEMPLATE;
+  // The zone name the template states: only the template's own text (the
+  // caller block is substituted later and never rewritten).
+  const pccTemplate = zone === DEFAULT_TIME_ZONE ? rawTemplate : rawTemplate.replaceAll(DEFAULT_TIME_ZONE, zone);
+  const daysAhead = renderDaysAhead(now, language, zone);
   let template = pccTemplate;
   if (!pccTemplate.includes('{days_ahead}')) {
-    const insert = `\n\n${daysAheadHeader(language)}\n{days_ahead}`;
+    const insert = `\n\n${daysAheadHeader(language, zone)}\n{days_ahead}`;
     const at = timeBlockEnd(pccTemplate);
     template = at < 0 ? `${pccTemplate}${insert}` : `${pccTemplate.slice(0, at)}${insert}${pccTemplate.slice(at)}`;
   }

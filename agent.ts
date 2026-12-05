@@ -71,7 +71,7 @@ import { callerLanguageOf, createCallerTurnTracker } from './src/caller-turn.js'
 import { createStallGate } from './src/stall-gate.js';
 import { detectOrigin, sipFromOf, sipToOf } from './src/origin.js';
 import { startHeartbeat } from './src/heartbeat.js';
-import { buildPerCallContext, buildSessionInstructions, withClosingLanguageRule } from './src/per-call-context.js';
+import { buildPerCallContext, buildSessionInstructions, callTimeZone, withClosingLanguageRule } from './src/per-call-context.js';
 import { clientProfileLine } from './src/client-profile.js';
 import { findSipCallerIdentity, transferCall, transferEligible } from './src/transfer.js';
 import {
@@ -1781,13 +1781,16 @@ export default defineAgent<ProcessUserData>({
     // clientes dictent/écoutent en local, les tools stockent en local.
     const localFromNumber = toIsraeliLocal(fromNumber);
 
-    // Contexte per-call (date/heure Jérusalem + caller-hint substitués dans
+    // Contexte per-call (date/heure dans le fuseau de l'appel + caller-hint substitués dans
     // le template per-plan ou le fallback) — assemblé par
     // src/per-call-context.ts, extrait verbatim de l'inline historique.
     const { perCallContext: basePerCallContext, callerHintBlock } =
-      buildPerCallContext(localFromNumber, cfg.perCallContextTemplate, cfg.primaryLanguage);
+      buildPerCallContext(localFromNumber, cfg.perCallContextTemplate, cfg.primaryLanguage, new Date(), cfg.timeZone);
+    // The call's zone, logged only when the account has one (absent = the
+    // default, no line: today's logs unchanged).
+    if (cfg.timeZone) console.log(`[call] time zone: ${callTimeZone(cfg.timeZone)}`);
     // Loyalty v1: one line on a known caller ('' otherwise → unchanged).
-    const loyaltyLine = clientProfileLine(cfg.clientProfile ?? null);
+    const loyaltyLine = clientProfileLine(cfg.clientProfile ?? null, cfg.timeZone);
     // No owner recap channel (hasOwnerChannel false or absent) → the agent
     // never offers to pass a message on; '' otherwise (src/owner-channel.ts).
     const ownerBlock = ownerChannelBlock({
