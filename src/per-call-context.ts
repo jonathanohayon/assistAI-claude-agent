@@ -15,6 +15,15 @@
 export const DEFAULT_TIME_ZONE = 'Asia/Jerusalem';
 
 /**
+ * Placeholder for the call's zone name in the per-call context template (the
+ * web's default writes it in the "CONTEXTE TEMPOREL" and "Fuseau de
+ * référence" lines). Replaced everywhere by the call's zone, default
+ * included. The literal `Asia/Jerusalem` of older stored templates is still
+ * rewritten for a non-default zone.
+ */
+export const TIME_ZONE_PLACEHOLDER = '{timeZone}';
+
+/**
  * The call's time zone from the untrusted session-config value: an IANA name
  * Intl accepts, as Intl canonicalises it. Absent, empty, not a string or
  * rejected by Intl → DEFAULT_TIME_ZONE. Never throws (call path).
@@ -247,7 +256,9 @@ function timeBlockEnd(template: string): number {
  *                         in it; when it is not the default, the default's
  *                         name written in the template (the "CONTEXTE
  *                         TEMPOREL (Asia/Jerusalem)" / "Fuseau de référence"
- *                         lines) becomes its name. Default → byte-identical.
+ *                         lines) becomes its name. `{timeZone}` in the
+ *                         template always becomes the zone's name (default
+ *                         included). Default + literal → byte-identical.
  * @returns `perCallContext` (system message complet) + `callerHintBlock`
  *          (exposé séparément pour le snapshot chatctx de debug).
  */
@@ -263,8 +274,11 @@ export function buildPerCallContext(
   const callerHintBlock = buildCallerHintBlock(localFromNumber);
   const rawTemplate = templateOverride?.trim() || FALLBACK_PCC_TEMPLATE;
   // The zone name the template states: only the template's own text (the
-  // caller block is substituted later and never rewritten).
-  const pccTemplate = zone === DEFAULT_TIME_ZONE ? rawTemplate : rawTemplate.replaceAll(DEFAULT_TIME_ZONE, zone);
+  // caller block is substituted later and never rewritten). The placeholder
+  // first (templates written after it existed), then the old literal (stored
+  // templates keep arriving with it).
+  const withZone = rawTemplate.replaceAll(TIME_ZONE_PLACEHOLDER, zone);
+  const pccTemplate = zone === DEFAULT_TIME_ZONE ? withZone : withZone.replaceAll(DEFAULT_TIME_ZONE, zone);
   const daysAhead = renderDaysAhead(now, language, zone);
   let template = pccTemplate;
   if (!pccTemplate.includes('{days_ahead}')) {
