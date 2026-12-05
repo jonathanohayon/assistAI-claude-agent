@@ -121,6 +121,12 @@ export interface FetchedConfig {
    */
   perCallContextTemplate?: string;
   /**
+   * The account's IANA time zone (users.time_zone), served only when an admin
+   * set one: absent → Asia/Jerusalem (src/per-call-context.ts
+   * DEFAULT_TIME_ZONE). Kept only when Intl accepts it (timeZoneField).
+   */
+  timeZone?: string;
+  /**
    * Données business structurées du tenant : identité + centres (avec
    * horaires hebdo) + soins/tarifs. Exposé via 5 tools fixes côté worker
    * (list_centres, get_centre_info, get_opening_hours, list_services,

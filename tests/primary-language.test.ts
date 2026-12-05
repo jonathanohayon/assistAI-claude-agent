@@ -178,7 +178,8 @@ assert.equal(count('cfg.primaryLanguage'), 14, 'agent.ts: no reader outside this
 assert.equal(count('createRefusalMessage({\n        provider,\n        primaryLanguage: cfg.primaryLanguage,'), 1, 'agent.ts: refusal message language');
 // The per-call context reads it for the days-ahead list only (its own 'fr' fallback,
 // tests/days-ahead.test.ts); the rest of that context stays language-blind.
-assert.equal(count('buildPerCallContext(localFromNumber, cfg.perCallContextTemplate, cfg.primaryLanguage)'), 1, 'agent.ts: days-ahead language');
+// The call's zone follows it (tests/call-time-zone.test.ts).
+assert.equal(count('buildPerCallContext(localFromNumber, cfg.perCallContextTemplate, cfg.primaryLanguage, new Date(), cfg.timeZone)'), 1, 'agent.ts: days-ahead language');
 // The pre-rendered opener and the lang_enforce directive do not read it.
 for (const f of ['../src/greeting-player.ts']) {
   assert.doesNotMatch(readFileSync(new URL(f, import.meta.url), 'utf8'), /primaryLanguage/, `${f} does not read it`);
