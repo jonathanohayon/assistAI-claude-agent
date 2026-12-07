@@ -37,10 +37,16 @@ console.error = () => {};
 const ok = (name: string) => say(`  ok - ${name}`);
 
 // Records the path + query of every config request (exact string).
+// `webAnswer` switches the fake web's answer to a config request (section 4).
 const requested: string[] = [];
+let webAnswer: number | 'throw-with-url' = 200;
 globalThis.fetch = (async (url: string) => {
   const u = new URL(url);
-  if (u.pathname.startsWith('/api/agent/')) requested.push(u.pathname + u.search);
+  if (u.pathname.startsWith('/api/agent/')) {
+    requested.push(u.pathname + u.search);
+    if (webAnswer === 'throw-with-url') throw new TypeError(`Failed to parse URL from ${url}`);
+    return new Response('{}', { status: webAnswer, headers: { 'content-type': 'application/json' } });
+  }
   return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
 }) as typeof fetch;
 
@@ -169,6 +175,56 @@ const WEB_PATH = `/api/agent/config?userId=${USER}`;
   assert.equal(voiceTest, null);
   assert.equal(await pathFor(origin, { caller: '', voiceTest }), WEB_PATH);
   ok('web / sip / campaign / outbound_test / unknown requests byte-identical');
+}
+
+// ── 4. Logs: the config path is logged WITHOUT its query string, for every origin.
+// A query-shaped '?': right after a route, or before `key=` (the 401 line's
+// prose ends a question with '?', which is not a query string).
+const hasQuery = (l: string) => /\/api\/agent\/[\w-]+\?|\?[\w-]+=/.test(l);
+assert.ok(hasQuery('[config] /api/agent/config?userId=x → 502'));
+assert.ok(hasQuery('[config] fetch failed (http://w/a?voiceTest=abc)'));
+assert.ok(!hasQuery('[config_auth_failed] /api/agent/config → 401: mismatch between worker and web? Calls'));
+{
+  const lines: string[] = [];
+  const capture = (...a: unknown[]) => void lines.push(a.map(String).join(' '));
+  console.warn = capture;
+  console.error = capture;
+  const vtMeta = { source: 'voice_test', userId: USER, connectorId: CONNECTOR, profile: PROFILE };
+  const SIP_NUMBER = '15550000002';
+  const CALLER = '15550000009';
+  const sip = { kind: 'sip', calledNumber: `+${SIP_NUMBER}`, channel: 'pstn' } as const;
+  for (const answer of [502, 401, 500, 'throw-with-url'] as const) {
+    webAnswer = answer;
+    // A voice_test whose web answer is an error: the request itself is unchanged.
+    lines.length = 0;
+    const path = await pathFromMetadata(vtMeta);
+    assert.match(path, /^\/api\/agent\/config\?userId=[^&]+&voiceTest=[A-Za-z0-9_-]+$/, `${answer}: request unchanged`);
+    const vtLog = lines.filter((l) => l.startsWith('[config'));
+    assert.ok(vtLog.length >= 1, `${answer}: a config log line`);
+    for (const l of vtLog) {
+      assert.ok(!l.includes('voiceTest'), `${answer}: no voiceTest in ${l}`);
+      assert.ok(!l.includes('userId='), `${answer}: no userId= in ${l}`);
+      assert.ok(!l.includes(USER), `${answer}: no user id in ${l}`);
+      assert.ok(!hasQuery(l), `${answer}: no query string in ${l}`);
+    }
+    // A SIP call's log line: no dialed number, no caller number.
+    lines.length = 0;
+    assert.equal(
+      await pathFor(sip, { caller: `+${CALLER}` }),
+      `/api/agent/config?phone=%2B${SIP_NUMBER}&caller=%2B${CALLER}`,
+      `${answer}: SIP request unchanged`,
+    );
+    const sipLog = lines.filter((l) => l.startsWith('[config'));
+    assert.ok(sipLog.length >= 1, `${answer}: a SIP config log line`);
+    for (const l of sipLog) {
+      assert.ok(!l.includes(SIP_NUMBER) && !l.includes(CALLER), `${answer}: no phone number in ${l}`);
+      assert.ok(!hasQuery(l), `${answer}: no query string in ${l}`);
+    }
+  }
+  webAnswer = 200;
+  console.warn = () => {};
+  console.error = () => {};
+  ok('error logs (HTTP 401/500/502, fetch throwing with the URL): route only, no query, no numbers');
 }
 
 Object.assign(console, quiet);

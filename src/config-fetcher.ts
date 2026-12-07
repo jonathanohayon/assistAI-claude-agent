@@ -220,6 +220,13 @@ export function calendarPlacesField(v: unknown): { calendarPlaces?: CalendarPlac
   return places.length > 0 ? { calendarPlaces: places } : {};
 }
 
+/** `message` with the request path's query string removed wherever it appears. */
+function withoutQuery(message: string, path: string): string {
+  const q = path.indexOf('?');
+  if (q < 0) return message;
+  return message.split(path.slice(q)).join('');
+}
+
 /**
  * A test microphone session only (src/voice-test.ts): `&voiceTest=<base64url>`
  * for the web's session-config, which re-validates and applies it. Empty for
@@ -284,11 +291,14 @@ export async function fetchConfig(
     return fallback(origin, 'app_url_unset', 'APP_URL not set');
   }
 
+  // Set once the request path is built: error messages that quote the URL
+  // (e.g. "Failed to parse URL from …") are logged with the route only.
+  let path = '';
   try {
     // Endpoint par origine. campaign/outbound_test ont un endpoint dédié
     // (instructions bâties depuis l'objectif/persona + variables du contact).
     // Le header x-internal-secret est posé par webGet pour tous.
-    const path =
+    path =
       origin.kind === 'sip'
         ? `/api/agent/config?phone=${encodeURIComponent(origin.calledNumber)}${
             opts.caller ? `&caller=${encodeURIComponent(opts.caller)}` : ''
@@ -397,9 +407,9 @@ export async function fetchConfig(
     };
   } catch (e) {
     if (e instanceof ConfigRefusedError) throw e;
-    console.warn(
-      `[config] fetch failed (${(e as Error).message}), using the neutral fallback`,
-    );
-    return fallback(origin, 'fetch_failed', `fetch failed: ${(e as Error).message.slice(0, 120)}`);
+    // Never the query string (phone / caller numbers, userId, voiceTest).
+    const message = withoutQuery(String((e as Error)?.message ?? e), path);
+    console.warn(`[config] fetch failed (${message}), using the neutral fallback`);
+    return fallback(origin, 'fetch_failed', `fetch failed: ${message.slice(0, 120)}`);
   }
 }
