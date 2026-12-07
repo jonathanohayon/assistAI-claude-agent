@@ -18,6 +18,7 @@
 import { POST_CALL_TIMEOUT_MS } from './constants.js';
 import type { CallChannel, TranscriptEntry } from './types.js';
 import { currentCallId } from './session-context.js';
+import { buildVoiceTestEndPayload, type VoiceTestSession } from './voice-test.js';
 import { webPost } from './web-api.js';
 
 /** Délais avant chaque tentative : immédiat, +1s, +4s. */
@@ -151,6 +152,9 @@ export function buildCallEndPayload(p: {
   };
 }
 
+/** The /api/calls/end body every call starts from. */
+export type CallEndPayloadBase = ReturnType<typeof buildCallEndPayload>;
+
 /** The payload as it may be logged: the opaque connector token is masked. */
 export function redactForLog<T extends { connectorRoute?: string }>(payload: T): T {
   return payload.connectorRoute ? { ...payload, connectorRoute: '[redacted]' } : payload;
@@ -218,4 +222,47 @@ export async function postCallEnd(
   // e-mail in clear, so it is never logged.
   await res.body?.cancel().catch(() => {});
   console.log(`[recap] /api/calls/end → ${res.status} call=${payload.callId ?? 'none'}`);
+}
+
+/**
+ * The test microphone's end (src/voice-test.ts): ONE minimal POST to
+ * `/api/calls/end` with `isTest: true`, an EMPTY transcript, the duration and
+ * the engine (+ connectorId). No transcript ever leaves the worker for a test,
+ * and the web skips the recap / summary. Sent even though the transcript is
+ * empty (the minutes count). Best-effort: never throws, never logs the body.
+ */
+export async function postVoiceTestEnd(
+  voiceTest: VoiceTestSession,
+  durationSeconds: number,
+  engine: { provider: string; model: string },
+): Promise<void> {
+  const appUrl = process.env['APP_URL'];
+  const secret = process.env['INTERNAL_SECRET'];
+  if (!appUrl || !secret) {
+    console.warn('[voice_test] APP_URL or INTERNAL_SECRET missing — skipping test end');
+    return;
+  }
+  try {
+    const payload = buildVoiceTestEndPayload(
+      buildCallEndPayload({
+        callId: currentCallId(),
+        transcript: [],
+        fromNumber: '',
+        toNumber: '',
+        userId: voiceTest.userId,
+        durationSeconds,
+        engine,
+      }),
+      voiceTest,
+    );
+    const res = await fetchWithRetry('[voice_test]', '/api/calls/end', payload);
+    if (!res) {
+      console.error(`[voice_test] test end not delivered call=${payload.callId ?? 'none'} durationSeconds=${payload.durationSeconds ?? '?'}`);
+      return;
+    }
+    await res.body?.cancel().catch(() => {});
+    console.log(`[voice_test] /api/calls/end → ${res.status} call=${payload.callId ?? 'none'}`);
+  } catch (e) {
+    console.warn('[voice_test] test end failed:', (e as Error).message);
+  }
 }

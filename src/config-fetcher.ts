@@ -42,6 +42,7 @@ import { parseClientProfile } from './client-profile.js';
 import { DEFAULT_TIME_ZONE, validTimeZone } from './per-call-context.js';
 import { clientAgentField } from './brain-mode.js';
 import { connectorRouteField } from './client-agent-reach.js';
+import { voiceTestConfigParam, type VoiceTestSession } from './voice-test.js';
 
 /**
  * Permissif par défaut — si le fetch échoue ou si l'admin n'a pas encore
@@ -216,6 +217,23 @@ export function calendarPlacesField(v: unknown): { calendarPlaces?: CalendarPlac
   return places.length > 0 ? { calendarPlaces: places } : {};
 }
 
+/** `message` with the request path's query string removed wherever it appears. */
+function withoutQuery(message: string, path: string): string {
+  const q = path.indexOf('?');
+  if (q < 0) return message;
+  return message.split(path.slice(q)).join('');
+}
+
+/**
+ * A test microphone session only (src/voice-test.ts): `&voiceTest=<base64url>`
+ * for the web's session-config, which re-validates and applies it. Empty for
+ * any other call, so their requests stay byte-identical.
+ */
+function webVoiceTestSuffix(voiceTest: VoiceTestSession | null | undefined): string {
+  const param = voiceTestConfigParam(voiceTest);
+  return param ? `&voiceTest=${param}` : '';
+}
+
 /**
  * Fetch la config tenant en routing selon l'origine de la session.
  *
@@ -225,7 +243,7 @@ export function calendarPlacesField(v: unknown): { calendarPlaces?: CalendarPlac
  */
 export async function fetchConfig(
   origin: SessionOrigin,
-  opts: { caller?: string } = {},
+  opts: { caller?: string; voiceTest?: VoiceTestSession | null } = {},
 ): Promise<FetchedConfig> {
   // ── Tamara d'abord, pour les numéros qui lui appartiennent ───────────
   // La voix se règle désormais côté Tamara : un agent est un cerveau texte et
@@ -270,17 +288,20 @@ export async function fetchConfig(
     return fallback(origin, 'app_url_unset', 'APP_URL not set');
   }
 
+  // Set once the request path is built: error messages that quote the URL
+  // (e.g. "Failed to parse URL from …") are logged with the route only.
+  let path = '';
   try {
     // Endpoint par origine. campaign/outbound_test ont un endpoint dédié
     // (instructions bâties depuis l'objectif/persona + variables du contact).
     // Le header x-internal-secret est posé par webGet pour tous.
-    const path =
+    path =
       origin.kind === 'sip'
         ? `/api/agent/config?phone=${encodeURIComponent(origin.calledNumber)}${
             opts.caller ? `&caller=${encodeURIComponent(opts.caller)}` : ''
           }`
         : origin.kind === 'web'
-          ? `/api/agent/config?userId=${encodeURIComponent(origin.userId)}`
+          ? `/api/agent/config?userId=${encodeURIComponent(origin.userId)}${webVoiceTestSuffix(opts.voiceTest)}`
           : origin.kind === 'campaign'
             ? `/api/agent/campaign-config?campaignId=${encodeURIComponent(origin.campaignId)}&contactId=${encodeURIComponent(origin.contactId)}`
             : origin.kind === 'outbound_test'
@@ -385,9 +406,9 @@ export async function fetchConfig(
     };
   } catch (e) {
     if (e instanceof ConfigRefusedError) throw e;
-    console.warn(
-      `[config] fetch failed (${(e as Error).message}), using the neutral fallback`,
-    );
-    return fallback(origin, 'fetch_failed', `fetch failed: ${(e as Error).message.slice(0, 120)}`);
+    // Never the query string (phone / caller numbers, userId, voiceTest).
+    const message = withoutQuery(String((e as Error)?.message ?? e), path);
+    console.warn(`[config] fetch failed (${message}), using the neutral fallback`);
+    return fallback(origin, 'fetch_failed', `fetch failed: ${message.slice(0, 120)}`);
   }
 }

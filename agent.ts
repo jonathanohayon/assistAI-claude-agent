@@ -86,7 +86,13 @@ import {
   resolveVoiceProfile,
 } from './src/voice-profile.js';
 import { toIsraeliLocal } from './src/phone.js';
-import { postCallEnd, postCampaignResult } from './src/post-call.js';
+import { postCallEnd, postCampaignResult, postVoiceTestEnd } from './src/post-call.js';
+import {
+  maxDurationReached,
+  sendInboundCallEnd,
+  sessionMaxDurationMs,
+  splitVoiceTest,
+} from './src/voice-test.js';
 import {
   callEndExtras,
   clientAgentReachLogLine,
@@ -207,7 +213,13 @@ export default defineAgent<ProcessUserData>({
     // wait briefly. Réduit à 1.5s : sur les tests prod les attrs SIP
     // arrivent en <500ms. Au-delà de 1.5s on tombe sur 'unknown' →
     // fetchConfig fallback default-tenant.
-    const origin = await detectOrigin(ctx, 1_500);
+    // A voice_test (test microphone, src/voice-test.ts) runs as the tenant's
+    // web call: `origin` is never 'voice_test'; `voiceTest` marks the session
+    // (marked test end, 2-minute cap). Any other origin passes unchanged.
+    const { origin, voiceTest } = splitVoiceTest(await detectOrigin(ctx, 1_500));
+    if (voiceTest) {
+      console.log(`[voice_test] test microphone session${voiceTest.connectorId ? ' (connector)' : ''}`);
+    }
     tSipResolved = Date.now();
     // Propage origin à tous les remoteLog suivants via AsyncLocalStorage —
     // permet à lib/logger.ts côté web de résoudre user_id même sur les
@@ -262,7 +274,7 @@ export default defineAgent<ProcessUserData>({
       // detectOrigin resolved; withheld number → no profile.
       let caller = '';
       for (const [, p] of ctx.room.remoteParticipants) caller ||= sipFromOf(p);
-      cfg = await fetchConfig(origin, { caller });
+      cfg = await fetchConfig(origin, { caller, voiceTest });
     } catch (e) {
       if (!(e instanceof ConfigRefusedError)) throw e;
       // The web refused this call (unknown number, trial over), or an
@@ -1130,15 +1142,21 @@ export default defineAgent<ProcessUserData>({
       const reached = clientAgentReach.reached;
       const reachLine = clientAgentReachLogLine(reached, cfg.connectorRoute);
       if (reachLine) console.log(reachLine);
-      await postCallEnd(
-        transcript,
-        fromNumber,
-        toNumber,
-        origin.kind === 'web' ? origin.userId : undefined,
-        origin.kind === 'sip' ? origin.channel : undefined,
-        (Date.now() - sessionStartedAt) / 1000,
-        engine,
-        callEndExtras(reached, cfg.connectorRoute),
+      // A voice_test sends one marked test end (no transcript, no recap);
+      // every other call sends exactly the postCallEnd it sent before.
+      await sendInboundCallEnd(
+        voiceTest,
+        {
+          transcript,
+          fromNumber,
+          toNumber,
+          userId: origin.kind === 'web' ? origin.userId : undefined,
+          channel: origin.kind === 'sip' ? origin.channel : undefined,
+          durationSeconds: (Date.now() - sessionStartedAt) / 1000,
+          engine,
+          extras: callEndExtras(reached, cfg.connectorRoute),
+        },
+        { postCallEnd, postVoiceTestEnd },
       );
     };
 
@@ -1374,13 +1392,16 @@ export default defineAgent<ProcessUserData>({
     // Tool execution counts as activity — calendar lookups can take seconds.
     session.on(voice.AgentSessionEventTypes.FunctionToolsExecuted, resetActivity);
 
+    // A voice_test ends by itself at 2 minutes (no closing line: the browser
+    // shows the end); every other call keeps the profile's cap.
+    const maxDurationMs = sessionMaxDurationMs(sessionMapped.maxDurationMs, voiceTest);
     const silenceWatcher = setInterval(() => {
       if (closing) return;
       // Hard-cap durée d'appel : au-delà de MAX_CALL_DURATION_MS, c'est
       // presque toujours une ligne zombie (SIP pas raccroché, boucle LLM)
       // qui facture Twilio + OpenAI pour rien. Même chemin de fermeture
       // que le silence, quel que soit l'état de l'agent.
-      if (Date.now() - sessionStartedAt > sessionMapped.maxDurationMs) {
+      if (maxDurationReached(Date.now() - sessionStartedAt, maxDurationMs)) {
         clearInterval(silenceWatcher);
         void closeSession('max_duration');
         return;
