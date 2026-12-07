@@ -41,6 +41,7 @@ import { parseClientProfile } from './client-profile.js';
 import { DEFAULT_TIME_ZONE, validTimeZone } from './per-call-context.js';
 import { clientAgentField } from './brain-mode.js';
 import { connectorRouteField } from './client-agent-reach.js';
+import { voiceTestConfigParam, type VoiceTestSession } from './voice-test.js';
 
 /**
  * Permissif par défaut — si le fetch échoue ou si l'admin n'a pas encore
@@ -220,6 +221,16 @@ export function calendarPlacesField(v: unknown): { calendarPlaces?: CalendarPlac
 }
 
 /**
+ * A test microphone session only (src/voice-test.ts): `&voiceTest=<base64url>`
+ * for the web's session-config, which re-validates and applies it. Empty for
+ * any other call, so their requests stay byte-identical.
+ */
+function webVoiceTestSuffix(voiceTest: VoiceTestSession | null | undefined): string {
+  const param = voiceTestConfigParam(voiceTest);
+  return param ? `&voiceTest=${param}` : '';
+}
+
+/**
  * Fetch la config tenant en routing selon l'origine de la session.
  *
  * Timeout strict (5s par défaut). En cas d'échec à n'importe quel niveau
@@ -228,7 +239,7 @@ export function calendarPlacesField(v: unknown): { calendarPlaces?: CalendarPlac
  */
 export async function fetchConfig(
   origin: SessionOrigin,
-  opts: { caller?: string } = {},
+  opts: { caller?: string; voiceTest?: VoiceTestSession | null } = {},
 ): Promise<FetchedConfig> {
   // ── Tamara d'abord, pour les numéros qui lui appartiennent ───────────
   // La voix se règle désormais côté Tamara : un agent est un cerveau texte et
@@ -283,7 +294,7 @@ export async function fetchConfig(
             opts.caller ? `&caller=${encodeURIComponent(opts.caller)}` : ''
           }`
         : origin.kind === 'web'
-          ? `/api/agent/config?userId=${encodeURIComponent(origin.userId)}`
+          ? `/api/agent/config?userId=${encodeURIComponent(origin.userId)}${webVoiceTestSuffix(opts.voiceTest)}`
           : origin.kind === 'campaign'
             ? `/api/agent/campaign-config?campaignId=${encodeURIComponent(origin.campaignId)}&contactId=${encodeURIComponent(origin.contactId)}`
             : origin.kind === 'outbound_test'

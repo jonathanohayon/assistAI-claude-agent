@@ -120,30 +120,52 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 /**
  * The voice module's test microphone (src/voice-test.ts), from the participant
  * metadata the web signs into the LiveKit token:
- *   `{ "source": "voice_test", "userId": "<uuid>", "connectorId"?: "<uuid>" }`
+ *   `{ "source": "voice_test", "userId": "<uuid>", "connectorId"?: "<uuid>", "profile"?: {…} }`
  * Anything else (no metadata, not JSON, another source, a missing or
  * non-uuid userId, a connectorId present but not a uuid) → null, and the
  * detection continues exactly as before. Never throws.
+ * `profile` is opaque to the worker: kept verbatim only when it is a plain
+ * JSON object (anything else is dropped, the session stays a test); the
+ * worker forwards it to the web's session-config and never interprets it.
  */
 export function voiceTestOf(
   p: { metadata?: string },
-): { userId: string; connectorId?: string } | null {
+): { userId: string; connectorId?: string; profile?: Record<string, unknown> } | null {
   if (!p.metadata) return null;
   try {
     const parsed = JSON.parse(p.metadata) as {
       source?: unknown;
       userId?: unknown;
       connectorId?: unknown;
+      profile?: unknown;
     } | null;
     if (!parsed || typeof parsed !== 'object' || parsed.source !== 'voice_test') return null;
     if (typeof parsed.userId !== 'string' || !UUID_RE.test(parsed.userId)) return null;
-    if (parsed.connectorId === undefined) return { userId: parsed.userId };
-    if (typeof parsed.connectorId !== 'string' || !UUID_RE.test(parsed.connectorId)) return null;
-    return { userId: parsed.userId, connectorId: parsed.connectorId };
+    if (
+      parsed.connectorId !== undefined &&
+      (typeof parsed.connectorId !== 'string' || !UUID_RE.test(parsed.connectorId))
+    ) {
+      return null;
+    }
+    return {
+      userId: parsed.userId,
+      ...(parsed.connectorId !== undefined ? { connectorId: parsed.connectorId } : {}),
+      ...(isPlainObject(parsed.profile) ? { profile: parsed.profile } : {}),
+    };
   } catch {
     // not JSON → not a test session
   }
   return null;
+}
+
+/** A plain JSON object (not null, not an array, Object prototype). */
+export function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return (
+    typeof v === 'object' &&
+    v !== null &&
+    !Array.isArray(v) &&
+    Object.getPrototypeOf(v) === Object.prototype
+  );
 }
 
 /**

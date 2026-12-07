@@ -273,7 +273,7 @@ export default defineAgent<ProcessUserData>({
       // detectOrigin resolved; withheld number → no profile.
       let caller = '';
       for (const [, p] of ctx.room.remoteParticipants) caller ||= sipFromOf(p);
-      cfg = await fetchConfig(origin, { caller });
+      cfg = await fetchConfig(origin, { caller, voiceTest });
     } catch (e) {
       if (!(e instanceof ConfigRefusedError)) throw e;
       // The web refused this call (unknown number, trial over), or an

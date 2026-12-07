@@ -35,6 +35,42 @@ export type CallOrigin = Exclude<SessionOrigin, { kind: 'voice_test' }>;
 export interface VoiceTestSession {
   userId: string;
   connectorId?: string;
+  /** Opaque: forwarded to the web's session-config, never interpreted here. */
+  profile?: Record<string, unknown>;
+}
+
+/** Cap on the forwarded JSON `{ connectorId?, profile }`, in UTF-8 bytes, before encoding. */
+export const VOICE_TEST_PARAM_MAX_BYTES = 2048;
+
+/**
+ * The `voiceTest` query param the session-config request carries for a test:
+ * base64url (RFC 4648 §5, no padding) of `JSON.stringify({ connectorId?, profile })`,
+ * connectorId and profile copied verbatim from the signed metadata. null (no
+ * param: the request is the plain web call of that userId) when there is no
+ * test, the profile is missing / not a plain object, or the JSON is over
+ * VOICE_TEST_PARAM_MAX_BYTES. Never throws.
+ */
+export function voiceTestConfigParam(voiceTest: VoiceTestSession | null | undefined): string | null {
+  try {
+    if (!voiceTest) return null;
+    const { profile } = voiceTest;
+    if (
+      typeof profile !== 'object' ||
+      profile === null ||
+      Array.isArray(profile) ||
+      Object.getPrototypeOf(profile) !== Object.prototype
+    ) {
+      return null;
+    }
+    const json = JSON.stringify({
+      ...(voiceTest.connectorId ? { connectorId: voiceTest.connectorId } : {}),
+      profile,
+    });
+    if (Buffer.byteLength(json, 'utf8') > VOICE_TEST_PARAM_MAX_BYTES) return null;
+    return Buffer.from(json, 'utf8').toString('base64url');
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -52,6 +88,7 @@ export function splitVoiceTest(detected: SessionOrigin): {
     const voiceTest: VoiceTestSession = {
       userId: detected.userId,
       ...(detected.connectorId ? { connectorId: detected.connectorId } : {}),
+      ...(detected.profile ? { profile: detected.profile } : {}),
     };
     return { origin, voiceTest };
   } catch {
