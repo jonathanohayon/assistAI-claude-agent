@@ -5,7 +5,8 @@
  * built with (geminiLiveOptions / grokOptions / the tenant column, then the
  * admin voice-profile override), so the log line cannot drift from what is
  * spoken. Only the `source` label is derived here, mirroring the branch order
- * of geminiLiveOptions and grokOptions in src/realtime-provider.ts.
+ * of geminiLiveOptions and grokOptions (tamara-voice/engine, re-exported by
+ * src/realtime-provider.ts).
  *
  * Sources:
  * - override        admin voice-profile override for this engine (voiceOverrides.<provider>)
