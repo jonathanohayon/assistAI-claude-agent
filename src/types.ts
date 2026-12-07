@@ -228,7 +228,8 @@ export type SessionOrigin =
   // l'agent). Aucun recap (c'est un test).
   | { kind: 'outbound_test'; agentId: string; userId: string }
   // The voice module's test microphone (src/voice-test.ts): detected ONLY from
-  // the token-signed participant metadata { source:'voice_test', userId,
+  // the participant metadata the web sets inside our LiveKit access token
+  // (verified by the LiveKit server at join, no HMAC) { source:'voice_test', userId,
   // connectorId?, profile? }. Runs as the tenant's web call; ends with a marked
   // test end (no recap, no transcript) and a 2-minute cap. `profile` is opaque
   // (forwarded to the web's session-config, never interpreted here).
