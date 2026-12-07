@@ -5,7 +5,9 @@
 // Mock data only; every HTTP call is a stubbed fetch.
 // Run with:  npx tsx tests/primary-language.test.ts
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { CALL_START_LANGUAGES } from 'tamara-voice/catalogue';
 
 process.env['INTERNAL_SECRET'] = 'mock';
 process.env['APP_URL'] = 'http://web.test';
@@ -185,5 +187,51 @@ for (const f of ['../src/greeting-player.ts']) {
   assert.doesNotMatch(readFileSync(new URL(f, import.meta.url), 'utf8'), /primaryLanguage/, `${f} does not read it`);
 }
 assert.match(agentSrc, /'🇮🇱 RÉPONDS EN HÉBREU\.'\s*:\s*'🇫🇷 RÉPONDS DANS LA LANGUE DE LA PERSONNE QUI APPELLE\.'/, 'lang_enforce is sniffed, not configured');
+
+// ── 5. The accepted set IS tamara-voice's CALL_START_LANGUAGES ──
+// primaryLanguageField reads the shared constant (no local copy): exactly the
+// languages a call can start in are accepted, everything else gives no key.
+assert.deepEqual([...CALL_START_LANGUAGES], ['fr', 'he', 'en'], 'CALL_START_LANGUAGES is fr / he / en');
+for (const l of CALL_START_LANGUAGES) assert.deepEqual(primaryLanguageField(l), { primaryLanguage: l }, `${l} accepted`);
+for (const bad of ['es', 'ar', 'ru', '', 'FR', 'He', ' en', null, undefined, 0, 1, NaN, true, {}, ['fr']]) {
+  assert.deepEqual(primaryLanguageField(bad), {}, `${JSON.stringify(bad)} refused → no key`);
+}
+const cfSrc = readFileSync(new URL('../src/config-fetcher.ts', import.meta.url), 'utf8');
+assert.match(cfSrc, /import \{ isCallStartLanguage, type CallStartLanguage \} from 'tamara-voice\/catalogue';/, 'config-fetcher imports the shared constant');
+assert.doesNotMatch(cfSrc, /\[\s*'fr',\s*'he',\s*'en'\s*\]/, 'config-fetcher keeps no local copy of the list');
+
+// ── 6. The served config is byte-identical to main for every input ──
+// fixtures/primary-language-config-main.json: sha256 of JSON.stringify(fetchConfig())
+// per origin × primaryLanguage input, captured with main's config-fetcher (the
+// local list) before the switch to the shared constant. Re-capture only on main:
+//   CAPTURE_PRIMARY_LANGUAGE_FIXTURE=1 npx tsx tests/primary-language.test.ts
+const PL_FIXTURE = new URL('./fixtures/primary-language-config-main.json', import.meta.url);
+const PL_ORIGINS = [
+  { kind: 'sip', calledNumber: '+15550000000', channel: 'pstn' },
+  { kind: 'web', userId: 'mock-user' },
+  { kind: 'campaign', campaignId: 'mock-c', contactId: 'mock-k', userId: '' },
+  { kind: 'outbound_test', agentId: 'mock-a' },
+] as const;
+const PL_INPUTS: Array<[string, unknown]> = [
+  ['absent', ABSENT], ['fr', 'fr'], ['he', 'he'], ['en', 'en'], ['es', 'es'], ['ar', 'ar'], ['ru', 'ru'],
+  ['empty', ''], ['FR', 'FR'], [' fr', ' fr'], ['he-IL', 'he-IL'], ['null', null], ['n0', 0], ['n1', 1],
+  ['true', true], ['obj', {}], ['arr', ['fr']],
+];
+const served: Record<string, string> = {};
+for (const origin of PL_ORIGINS) {
+  for (const [name, value] of PL_INPUTS) {
+    const cfg = await load(value, origin as never);
+    served[`${origin.kind}|${name}`] = createHash('sha256').update(JSON.stringify(cfg)).digest('hex');
+  }
+}
+if (process.env['CAPTURE_PRIMARY_LANGUAGE_FIXTURE'] === '1') {
+  writeFileSync(PL_FIXTURE, `${JSON.stringify({ cases: served }, null, 1)}\n`);
+  console.log(`captured ${Object.keys(served).length} cases`);
+} else {
+  const plMain = JSON.parse(readFileSync(PL_FIXTURE, 'utf8')) as { cases: Record<string, string> };
+  assert.deepEqual(Object.keys(served).sort(), Object.keys(plMain.cases).sort(), 'same case set as main');
+  for (const [key, hash] of Object.entries(plMain.cases)) assert.equal(served[key], hash, `${key}: served config identical to main`);
+  assert.equal(Object.keys(plMain.cases).length, PL_ORIGINS.length * PL_INPUTS.length);
+}
 
 console.log('primary-language: all assertions passed');
