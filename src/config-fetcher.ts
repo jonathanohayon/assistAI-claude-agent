@@ -318,6 +318,8 @@ export async function fetchConfig(
           ? data.realtimeProvider
           : 'openai',
       voiceProfile: data.voiceProfile,
+      // Stored voice (v1 or v2), read only; absent in the payload -> no key (today's config).
+      ...(data.voiceConfig !== undefined ? { voiceConfig: data.voiceConfig } : {}),
       clientProfile: parseClientProfile(data.clientProfile),
       transferNumber: typeof data.transferNumber === 'string' ? data.transferNumber : '',
       model: data.model ?? REALTIME_CONFIG.model,
