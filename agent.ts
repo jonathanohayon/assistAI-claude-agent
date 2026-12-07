@@ -17,6 +17,7 @@ import {
   voice,
 } from '@livekit/agents';
 import * as google from '@livekit/agents-plugin-google';
+import type { ActivityHandling, AutomaticActivityDetection } from '@google/genai';
 import * as openai from '@livekit/agents-plugin-openai';
 import * as xai from '@livekit/agents-plugin-xai';
 // 2026-05-15 : ai-coustics **Quail Voice Focus 2.1 L** comme NR unique.
@@ -523,8 +524,8 @@ export default defineAgent<ProcessUserData>({
     // API key falls back to OpenAI, loudly, rather than a silent call.
     const requestedProvider: RealtimeProvider = webhookMode
       ? 'openai'
-      : resolveRealtimeProvider(cfg.realtimeProvider);
-    const { provider: realtimeProvider, missingKey } = withKeyFallback(requestedProvider);
+      : resolveRealtimeProvider(cfg.realtimeProvider, process.env);
+    const { provider: realtimeProvider, missingKey } = withKeyFallback(requestedProvider, process.env);
     if (missingKey) {
       console.error(`[provider_key_missing] ${requestedProvider} requested but ${missingKey} is not set: falling back to OpenAI`);
       void remoteLog(
@@ -615,7 +616,7 @@ export default defineAgent<ProcessUserData>({
     // The engine that actually takes this call, with its real model id: on
     // every per-call event (Monitoring card, Finance, calls row).
     const engineModelFor = (p: RealtimeProvider): string =>
-      p === 'gemini' ? geminiLiveOptions(cfg).model : p === 'xai' ? grokOptions(cfg).model : cfg.model;
+      p === 'gemini' ? geminiLiveOptions(cfg, process.env).model : p === 'xai' ? grokOptions(cfg, process.env).model : cfg.model;
     // Mutable: B's fallback (src/provider-fallback.ts) points it at the
     // provider that really served the call (cost, usage, call_ended).
     const engine: { provider: RealtimeProvider; model: string } = {
@@ -629,17 +630,22 @@ export default defineAgent<ProcessUserData>({
     // the voice given by the caller).
     const buildRealtimeModel = (rtProvider: RealtimeProvider, voiceName: string) => rtProvider === 'gemini'
       ? new LoggingGeminiModel({
-          ...geminiLiveOptions(cfg),
+          ...geminiLiveOptions(cfg, process.env),
           language: geminiMapped.language,
           realtimeInputConfig: {
-            automaticActivityDetection: geminiMapped.automaticActivityDetection,
-            ...(geminiMapped.activityHandling ? { activityHandling: geminiMapped.activityHandling } : {}),
+            // tamara-voice gives the Gemini enums as plain strings with the
+            // exact values of @google/genai's string enums: typed casts only,
+            // no value changes (tests/engine-options.test.ts).
+            automaticActivityDetection: geminiMapped.automaticActivityDetection as AutomaticActivityDetection,
+            ...(geminiMapped.activityHandling
+              ? { activityHandling: geminiMapped.activityHandling as ActivityHandling }
+              : {}),
           },
           voice: voiceName,
         })
       : rtProvider === 'xai'
         ? new LoggingGrokModel({
-            ...grokOptions(cfg),
+            ...grokOptions(cfg, process.env),
             ...(grokMapped.turnDetection ? { turnDetection: grokMapped.turnDetection as never } : {}),
             voice: voiceName,
           })

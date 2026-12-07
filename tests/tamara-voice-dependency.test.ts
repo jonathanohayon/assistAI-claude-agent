@@ -3,9 +3,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 
-// Build-time proof only: tamara-voice is installed from the v0.1.0 release
-// asset. Nothing here loads its runtime code (no import of "tamara-voice"),
-// and the agent process imports nothing from it either.
+// Build-time proof: tamara-voice is installed from the v0.2.0 release asset.
+// The agent reads the voice catalogue and engine maps from it (through
+// src/realtime-provider.ts and src/voice-profile.ts); this test only checks
+// the installed package, not its runtime code.
 
 const require = createRequire(import.meta.url);
 
@@ -17,7 +18,7 @@ const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as {
   exports: Record<string, { import?: string } | string>;
 };
 assert.equal(pkg.name, 'tamara-voice');
-assert.equal(pkg.version, '0.1.0');
+assert.equal(pkg.version, '0.2.0');
 
 // Its dist entry file ships in the tarball (no build step on install).
 const rootExport = pkg.exports['.'];
@@ -40,8 +41,8 @@ const lock = JSON.parse(readFileSync(new URL('../package-lock.json', import.meta
 const locked = lock.packages['node_modules/tamara-voice'];
 assert.equal(
   locked.resolved,
-  'https://github.com/jonathanohayon/tamara-voice/releases/download/v0.1.0/tamara-voice-0.1.0.tgz',
+  'https://github.com/jonathanohayon/tamara-voice/releases/download/v0.2.0/tamara-voice-0.2.0.tgz',
 );
-assert.match(locked.integrity ?? '', /^sha512-/);
+assert.match(locked.integrity ?? '', /^sha512-mK9oQuOOh19AWT\+7MGWu\/5Y/);
 
 console.log('ALL TAMARA-VOICE DEPENDENCY TESTS PASSED');
