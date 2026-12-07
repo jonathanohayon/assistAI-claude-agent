@@ -221,6 +221,11 @@ export type SessionOrigin =
   // vient de /api/agent/outbound-test-config (voix/persona/connaissance de
   // l'agent). Aucun recap (c'est un test).
   | { kind: 'outbound_test'; agentId: string; userId: string }
+  // The voice module's test microphone (src/voice-test.ts): detected ONLY from
+  // the token-signed participant metadata { source:'voice_test', userId,
+  // connectorId? }. Runs as the tenant's web call; ends with a marked test
+  // end (no recap, no transcript) and a 2-minute cap.
+  | { kind: 'voice_test'; userId: string; connectorId?: string }
   | { kind: 'unknown' };
 
 /** T5: who speaks for the customer's agent. */

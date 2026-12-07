@@ -115,6 +115,37 @@ export function outboundTestOf(
   return null;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The voice module's test microphone (src/voice-test.ts), from the participant
+ * metadata the web signs into the LiveKit token:
+ *   `{ "source": "voice_test", "userId": "<uuid>", "connectorId"?: "<uuid>" }`
+ * Anything else (no metadata, not JSON, another source, a missing or
+ * non-uuid userId, a connectorId present but not a uuid) → null, and the
+ * detection continues exactly as before. Never throws.
+ */
+export function voiceTestOf(
+  p: { metadata?: string },
+): { userId: string; connectorId?: string } | null {
+  if (!p.metadata) return null;
+  try {
+    const parsed = JSON.parse(p.metadata) as {
+      source?: unknown;
+      userId?: unknown;
+      connectorId?: unknown;
+    } | null;
+    if (!parsed || typeof parsed !== 'object' || parsed.source !== 'voice_test') return null;
+    if (typeof parsed.userId !== 'string' || !UUID_RE.test(parsed.userId)) return null;
+    if (parsed.connectorId === undefined) return { userId: parsed.userId };
+    if (typeof parsed.connectorId !== 'string' || !UUID_RE.test(parsed.connectorId)) return null;
+    return { userId: parsed.userId, connectorId: parsed.connectorId };
+  } catch {
+    // not JSON → not a test session
+  }
+  return null;
+}
+
 /**
  * Détecte l'origine de la session en pollant les remoteParticipants
  * jusqu'à ce que les attributes / metadata arrivent. Le SDK LiveKit
@@ -207,6 +238,10 @@ export async function detectOrigin(
       //    générique car la metadata est aussi posée côté participant web.
       const otest = outboundTestOf(p);
       if (otest) return { kind: 'outbound_test', ...otest };
+      // 2b. Test microphone of the voice module: metadata only (never the
+      //     room name); malformed → falls through to the web check below.
+      const vtest = voiceTestOf(p);
+      if (vtest) return { kind: 'voice_test', ...vtest };
       // 3. Web metadata (Phase 2 LiveTest entrant)
       const userId = webUserIdOf(p);
       if (userId) return { kind: 'web', userId };
