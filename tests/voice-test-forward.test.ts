@@ -1,4 +1,4 @@
-// The test microphone forwards the signed metadata's connectorId + profile to
+// The test microphone forwards the participant metadata's connectorId + profile to
 // the web's session-config, opaque, as ONE query param:
 //   /api/agent/config?userId=<uuid>&voiceTest=<base64url(JSON {connectorId?, profile})>
 // Every other origin's request is byte-identical to before. Mock ids and data
@@ -69,7 +69,7 @@ const decode = (path: string) => {
   return JSON.parse(Buffer.from(param, 'base64url').toString('utf8'));
 };
 
-// From the signed metadata to the session-config request.
+// From the participant metadata (set inside our LiveKit token) to the session-config request.
 async function pathFromMetadata(meta: Record<string, unknown>): Promise<string> {
   const { origin, voiceTest } = splitVoiceTest(await detectOrigin(ctxWith(JSON.stringify(meta)), 50));
   assert.ok(voiceTest, 'a voice_test session');

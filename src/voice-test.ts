@@ -4,11 +4,13 @@
  * The browser talks to the agent through the real call path (same worker,
  * engine, instructions, tools as a web LiveTest call). Only three things
  * differ, all decided here:
- *   1. Detection: ONLY from the participant metadata the web signs into the
- *      LiveKit token, `{"source":"voice_test","userId":"<uuid>","connectorId"?:"<uuid>"}`.
- *      The worker trusts LiveKit's token-verified metadata; making sure a
- *      browser cannot mint that metadata is the web's job (it signs the
- *      token). The room name is never read for this.
+ *   1. Detection: ONLY from the participant metadata the web sets INSIDE OUR
+ *      LiveKit access token, `{"source":"voice_test","userId":"<uuid>","connectorId"?:"<uuid>"}`.
+ *      The anchor is our LiveKit token, verified by the LiveKit server at
+ *      join; the worker verifies nothing itself (there is no HMAC in the
+ *      metadata). Making sure a browser cannot obtain a token carrying that
+ *      metadata is the web's job (it issues the token). The room name is
+ *      never read for this.
  *   2. The end: no transcript and no recap. One minimal "test end" goes to
  *      /api/calls/end with `isTest: true`, an empty transcript, the duration
  *      and the engine; the web writes a calls row marked is_test (minutes
@@ -45,10 +47,10 @@ export const VOICE_TEST_PARAM_MAX_BYTES = 2048;
 /**
  * The `voiceTest` query param the session-config request carries for a test:
  * base64url (RFC 4648 §5, no padding) of `JSON.stringify({ connectorId?, profile })`,
- * connectorId and profile copied verbatim from the signed metadata. null (no
- * param: the request is the plain web call of that userId) when there is no
- * test, the profile is missing / not a plain object, or the JSON is over
- * VOICE_TEST_PARAM_MAX_BYTES. Never throws.
+ * connectorId and profile copied verbatim from the participant metadata (set
+ * by the web inside our LiveKit token). null (no param: the request is the
+ * plain web call of that userId) when there is no test, the profile is
+ * missing / not a plain object, or the JSON is over VOICE_TEST_PARAM_MAX_BYTES. Never throws.
  */
 export function voiceTestConfigParam(voiceTest: VoiceTestSession | null | undefined): string | null {
   try {

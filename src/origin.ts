@@ -119,7 +119,9 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 /**
  * The voice module's test microphone (src/voice-test.ts), from the participant
- * metadata the web signs into the LiveKit token:
+ * metadata the web sets INSIDE OUR LiveKit access token (the anchor is our
+ * LiveKit token, verified by the LiveKit server at join; the worker verifies
+ * nothing itself and the metadata carries no HMAC):
  *   `{ "source": "voice_test", "userId": "<uuid>", "connectorId"?: "<uuid>", "profile"?: {…} }`
  * Anything else (no metadata, not JSON, another source, a missing or
  * non-uuid userId, a connectorId present but not a uuid) → null, and the

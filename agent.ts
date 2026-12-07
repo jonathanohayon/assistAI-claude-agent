@@ -72,6 +72,7 @@ import { sniffLang } from './src/lang-sniff.js';
 import { callerLanguageOf, createCallerTurnTracker } from './src/caller-turn.js';
 import { createStallGate } from './src/stall-gate.js';
 import { detectOrigin, sipFromOf, sipToOf } from './src/origin.js';
+import { roomInputOptions } from './src/text-input.js';
 import { startHeartbeat } from './src/heartbeat.js';
 import { buildPerCallContext, buildSessionInstructions, callTimeZone, withClosingLanguageRule } from './src/per-call-context.js';
 import { clientProfileLine } from './src/client-profile.js';
@@ -2021,7 +2022,9 @@ export default defineAgent<ProcessUserData>({
         await session.start({
           agent,
           room: ctx.room,
-          inputOptions: {
+          // textEnabled: false for every origin (src/text-input.ts): no typed
+          // user turns. Output options are not passed (SDK defaults kept).
+          inputOptions: roomInputOptions(
             // ai-coustics Quail Voice Focus 2.1 L — UNIQUE étage de
             // noise reduction côté tel (OpenAI near_field désactivé
             // plus haut pour éviter double pass redondant).
@@ -2033,7 +2036,7 @@ export default defineAgent<ProcessUserData>({
             //     (speechHoldDuration 30ms, sensitivity 6.0).
             // Auth : LiveKit Cloud (notre setup) → pas besoin de license_key
             // ai-coustics séparée, c'est le plan-livekit-cloud qui couvre.
-            noiseCancellation: audioEnhancement({
+            audioEnhancement({
               model: 'quailVfL',
               modelParameters: {
                 enhancementLevel: cfg.noiseReductionLevel / 10,
@@ -2044,7 +2047,7 @@ export default defineAgent<ProcessUserData>({
                 minimumSpeechDuration: 0.0,
               },
             }),
-          },
+          ),
         });
       } catch (e) {
         // session.start() a échoué (WS OpenAI refusée, room déjà fermée,
