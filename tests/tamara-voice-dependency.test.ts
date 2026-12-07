@@ -3,9 +3,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 
-// Build-time proof only: tamara-voice is installed from the v0.2.0 release
-// asset. Nothing here loads its runtime code (no import of "tamara-voice"),
-// and the agent process imports nothing from it either.
+// Build-time proof: tamara-voice is installed from the v0.2.0 release asset.
+// The agent reads the voice catalogue and engine maps from it (through
+// src/realtime-provider.ts and src/voice-profile.ts); this test only checks
+// the installed package, not its runtime code.
 
 const require = createRequire(import.meta.url);
 
