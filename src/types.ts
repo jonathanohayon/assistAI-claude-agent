@@ -47,6 +47,12 @@ export interface FetchedConfig {
   realtimeProvider?: 'openai' | 'gemini' | 'xai';
   /** Voice profile from the web (admin-only); resolved by src/voice-profile. */
   voiceProfile?: unknown;
+  /**
+   * Stored voice (contract v1 or v2) as the web serves it (`voiceConfig`).
+   * Read only (src/voice-contract.ts): nothing on the call is built from it yet.
+   * Absent when the web does not send it.
+   */
+  voiceConfig?: unknown;
   /** Loyalty v1: caller's visit history with this tenant (null = unknown). See src/client-profile. */
   clientProfile?: import('./client-profile.js').ClientProfile | null;
   /** Per-tenant call-transfer number (E.164, '' = none), web #152. */

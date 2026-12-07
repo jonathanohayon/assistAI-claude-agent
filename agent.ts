@@ -53,6 +53,7 @@ import {
 } from './src/realtime-provider.js';
 import type { RealtimeProvider } from './src/realtime-provider.js';
 import { chooseSessionVoice, logSessionVoice } from './src/voice-resolution.js';
+import { readStoredVoice } from './src/voice-contract.js';
 import { reportUsage } from './src/usage-report.js';
 import { classifyRealtimeError, createFatalGate, geminiErrorCode } from './src/realtime-errors.js';
 import { reportTurn } from './src/vox-config.js';
@@ -638,6 +639,9 @@ export default defineAgent<ProcessUserData>({
     // The voice the session really speaks, with its source, logged as one
     // `[voice]` line after the provider log. Fail-open: today's voice on error.
     const sessionVoice = chooseSessionVoice(realtimeProvider, cfg, profile);
+    // Stored voice contract (v1 / v2), read only: logged, never applied yet.
+    // Fail-open: 0 when absent, unreadable or on any throw.
+    const storedVoice = readStoredVoice(cfg.voiceConfig);
     // One builder for the first model and B's fallback model (same options,
     // the voice given by the caller).
     const buildRealtimeModel = (rtProvider: RealtimeProvider, voiceName: string) => rtProvider === 'gemini'
@@ -716,6 +720,8 @@ export default defineAgent<ProcessUserData>({
         ...(missingKey ? { fallbackFrom: requestedProvider } : {}),
         // The effort actually sent to OpenAI ('none' = no reasoning param).
         reasoning: realtimeProvider === 'openai' ? (reasoning?.effort ?? 'none') : 'n/a',
+        // Stored voice contract version the worker read (0 = absent / unreadable).
+        voiceContract: storedVoice.version,
         // Voice-profile settings that differ from the default (names + values),
         // so a call proves which profile it ran with.
         voiceProfile: Object.fromEntries(
