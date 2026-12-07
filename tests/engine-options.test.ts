@@ -36,6 +36,7 @@ import {
   profileInstructions,
   resolveVoiceProfile,
 } from '../src/voice-profile.js';
+import { SPEAKING_STYLE_MAX } from 'tamara-voice/engine';
 
 type Env = Record<string, string | undefined>;
 
@@ -272,9 +273,39 @@ if (process.env['CAPTURE_ENGINE_OPTIONS_FIXTURE'] === '1') {
   writeFileSync(FIXTURE, `${JSON.stringify({ cases }, null, 1)}\n`);
   console.log(`captured ${Object.keys(cases).length} cases`);
 } else {
-  const main = JSON.parse(readFileSync(FIXTURE, 'utf8')) as { cases: Record<string, string> };
+  const fixtureText = readFileSync(FIXTURE, 'utf8');
+  const main = JSON.parse(fixtureText) as { cases: Record<string, string> };
+
+  // tamara-voice v0.4.1 keeps a served speakingStyle up to SPEAKING_STYLE_MAX
+  // (678) instead of cutting it at 300. The ONLY case of this golden that
+  // changed is the one whose raw speakingStyle is longer than 300; its main
+  // (v0.4.0) hash is kept here, and the fixture differs from main's file on
+  // that key alone.
+  const CHANGED_BY_V041: Record<string, { mainHash: string; raw: { speakingStyle: string } }> = {
+    'resolve|style': {
+      mainHash: '12d76a20ff81c18f47099c027556894ae587d7db0189daed10b63b240289d89c',
+      raw: { speakingStyle: 'x'.repeat(400) },
+    },
+  };
+  const MAIN_FIXTURE_SHA256 = 'fe2f2fd7943166062a48b3eedcddc74fca5b9f2b9dcae2439f2dcb94261891fd';
+  for (const [key, { mainHash, raw }] of Object.entries(CHANGED_BY_V041)) {
+    assert.ok(raw.speakingStyle.length > 300 && raw.speakingStyle.length <= SPEAKING_STYLE_MAX, `${key}: style in 301..678`);
+    assert.notEqual(cases[key], mainHash, `${key}: differs from main`);
+    // The whole difference is the 300 cut: cutting the input at 300 gives main's hash back.
+    assert.equal(sha(resolveVoiceProfile({ ...raw, speakingStyle: raw.speakingStyle.slice(0, 300) })), mainHash, `${key}: only the cut changed`);
+    assert.equal(resolveVoiceProfile(raw).speakingStyle, raw.speakingStyle, `${key}: kept whole`);
+  }
+  // Put main's hashes back: the result is main's fixture file, byte for byte,
+  // so every other case is unchanged from main.
+  const restored = { cases: { ...main.cases } };
+  for (const [key, { mainHash }] of Object.entries(CHANGED_BY_V041)) restored.cases[key] = mainHash;
+  const restoredText = `${JSON.stringify(restored, null, 1)}\n`;
+  assert.equal(restoredText.length, fixtureText.length, 'fixture differs from main only by the listed hashes');
+  assert.equal(createHash('sha256').update(restoredText).digest('hex'), MAIN_FIXTURE_SHA256, 'fixture = main except the listed cases');
+
   assert.deepEqual(Object.keys(cases).sort(), Object.keys(main.cases).sort(), 'same case set as main');
   for (const [key, hash] of Object.entries(main.cases)) assert.equal(cases[key], hash, `${key} differs from main`);
   assert.ok(Object.keys(main.cases).length > 1000, 'broad case set');
-  console.log(`ALL ENGINE-OPTIONS TESTS PASSED (${Object.keys(main.cases).length} cases byte-identical to main)`);
+  const unchanged = Object.keys(main.cases).length - Object.keys(CHANGED_BY_V041).length;
+  console.log(`ALL ENGINE-OPTIONS TESTS PASSED (${unchanged} cases byte-identical to main, ${Object.keys(CHANGED_BY_V041).length} changed by v0.4.1)`);
 }

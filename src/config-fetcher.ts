@@ -13,6 +13,7 @@
  */
 
 import { REALTIME_CONFIG } from '../config.js';
+import { isCallStartLanguage, type CallStartLanguage } from 'tamara-voice/catalogue';
 
 import {
   CONFIG_FETCH_TIMEOUT_MS,
@@ -100,18 +101,14 @@ export function isFallbackConfig(cfg: Pick<FetchedConfig, 'instructions'>): bool
   return cfg.instructions === FALLBACK_INSTRUCTIONS;
 }
 
-/** The languages the worker supports (STT hint, Gemini BCP-47, fixed lines). */
-export const SUPPORTED_PRIMARY_LANGUAGES = ['fr', 'he', 'en'] as const;
-export type PrimaryLanguage = (typeof SUPPORTED_PRIMARY_LANGUAGES)[number];
-
 /**
- * `{ primaryLanguage }` when the web served a supported code, `{}` otherwise
- * (absent, null, unknown code): the key is then absent, as it always was.
+ * `{ primaryLanguage }` when the web served a language a call can start in
+ * (tamara-voice CALL_START_LANGUAGES: the one set the web's language select
+ * offers), `{}` otherwise (absent, null, unknown code): the key is then
+ * absent, as it always was.
  */
-export function primaryLanguageField(raw: unknown): { primaryLanguage?: PrimaryLanguage } {
-  return (SUPPORTED_PRIMARY_LANGUAGES as readonly unknown[]).includes(raw)
-    ? { primaryLanguage: raw as PrimaryLanguage }
-    : {};
+export function primaryLanguageField(raw: unknown): { primaryLanguage?: CallStartLanguage } {
+  return isCallStartLanguage(raw) ? { primaryLanguage: raw } : {};
 }
 
 /**
