@@ -54,7 +54,7 @@ import {
 import type { RealtimeProvider } from './src/realtime-provider.js';
 import { chooseSessionVoice, logSessionVoice } from './src/voice-resolution.js';
 import { readStoredVoice } from './src/voice-contract.js';
-import { reportUsage } from './src/usage-report.js';
+import { reportUsage, usageCallId } from './src/usage-report.js';
 import { classifyRealtimeError, createFatalGate, geminiErrorCode } from './src/realtime-errors.js';
 import { fetchConfig, isFallbackConfig } from './src/config-fetcher.js';
 import { ownerChannelBlock, ownerChannelLogLine, ownerChannelServed } from './src/owner-channel.js';
@@ -2196,7 +2196,7 @@ export default defineAgent<ProcessUserData>({
       });
       // Real usage for the admin Finance box, every engine, with its own cost.
       await reportUsage({
-        callId: ctx.room.name ?? 'call',
+        callId: usageCallId(ctx.room.name),
         provider: engine.provider,
         model: engine.model,
         inputTokensTotal,
