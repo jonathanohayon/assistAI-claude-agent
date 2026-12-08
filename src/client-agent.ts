@@ -1,17 +1,12 @@
 /**
- * tamaravox BYO, step A: the client's agent is a TOOL of the Realtime brain
- * (spec tamaravox docs/specs/2026-11-09-agent-client-comme-outil.md).
+ * T5c "lead": the customer's agent is a TOOL of the Realtime brain.
  *
  * Tamara keeps her own instructions and answers on her own whatever she can;
  * for anything about the business she calls `ask_client_agent`, which POSTs
- * to the client's webhook and returns its `answer` for Tamara to rephrase.
+ * to the customer's agent and returns its `answer` for Tamara to rephrase.
  *
- * Only for numbers served by a tamaravox config (cfg.voxAgentId). aitamara
- * tenants never reach this module, whatever their config says.
- *
- * Rollback: VOX_VERBATIM=1 on the worker restores the previous mode (every
- * caller turn sent to the webhook and its reply spoken verbatim). That path
- * is removed once a real call has proven this one.
+ * Only for configs whose served `clientAgent` is in "lead" mode
+ * (src/brain-mode.ts selectBrainPlan).
  */
 
 import { createHmac } from 'node:crypto';
@@ -31,18 +26,6 @@ export const CLIENT_AGENT_BUDGET_MS = 2500;
 export const CLIENT_AGENT_STALL_MS = STALL_AFTER_MS;
 /** History sent with each question: the last N turns. */
 export const CLIENT_AGENT_HISTORY_TURNS = 6;
-
-export function voxToolModeEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  return env['VOX_VERBATIM'] !== '1';
-}
-
-/** True only for a tamaravox call in tool mode. aitamara configs → false. */
-export function isVoxToolCall(
-  cfg: { voxAgentId?: string; agentWebhook?: { url: string } },
-  env: Record<string, string | undefined> = process.env,
-): boolean {
-  return Boolean(cfg.voxAgentId && cfg.agentWebhook?.url) && voxToolModeEnabled(env);
-}
 
 export interface ClientAgentTurn {
   role: 'user' | 'agent';
@@ -80,7 +63,7 @@ export interface ClientAgentResult {
   answer: string | null;
   elapsedMs: number;
   /**
-   * Why there is no answer (logs and /api/v1/turns only). 'unsafe_url': the
+   * Why there is no answer (logs only). 'unsafe_url': the
    * URL or the address it resolved to was refused, no request was sent.
    */
   failure?: 'timeout' | 'http' | 'shape' | 'network' | 'unsafe_url';

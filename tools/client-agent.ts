@@ -6,7 +6,6 @@ import {
   askClientAgent,
   buildClientAgentRequest,
   toolResultText,
-  type ClientAgentResult,
   type ClientAgentTurn,
 } from '../src/client-agent.js';
 import { createStallGate } from '../src/stall-gate.js';
@@ -32,8 +31,6 @@ export interface ClientAgentToolDeps {
    * consecutive tool calls.
    */
   startStall?: () => (() => void) | null;
-  /** Monitoring (/api/v1/turns), one call per tool call. */
-  onResult?: (r: ClientAgentResult & { turnId: number; question: string; callerSaid: string; language: string }) => void;
   ask?: typeof askClientAgent;
   /** Connectors B3: one record per tool call (answered or not). */
   reach?: ClientAgentReachTracker;
@@ -108,11 +105,6 @@ export function makeClientAgentTools(deps: ClientAgentToolDeps) {
           deps.reach?.record(Boolean(result.answer));
         } catch {
           /* tracking never changes what the model is told */
-        }
-        try {
-          deps.onResult?.({ ...result, turnId: id, question, callerSaid, language });
-        } catch {
-          /* monitoring never changes what the model is told */
         }
         return toolResultText(result, { hasOwnerChannel: ownerChannelOf(deps.hasOwnerChannel) });
       } catch (e) {

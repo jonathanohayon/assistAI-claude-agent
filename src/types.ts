@@ -79,8 +79,6 @@ export interface FetchedConfig {
    * endpoint. Absent = comportement historique (le modèle répond lui-même).
    */
   agentWebhook?: { url: string; secret?: string };
-  /** Identifiant de l'agent Tamara, pour rattacher les tours au monitoring. */
-  voxAgentId?: string;
   /**
    * T5 "Ask your agent": the customer's own agent, served by the web only
    * when the CLIENT_AGENT capability is active (already SSRF-checked there).

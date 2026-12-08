@@ -11,7 +11,7 @@
  *     the team), never a promised transmission, call back or delay.
  *
  * Receptionist calls only (sip / web / unknown origin): outbound calls
- * (campaign, outbound_test) and tamaravox agents (`voxAgentId`) get nothing.
+ * (campaign, outbound_test) get nothing.
  */
 
 export const NO_OWNER_CHANNEL_BLOCK = `──────────────────────────────────────────
@@ -33,10 +33,8 @@ export function ownerChannelOf(raw: unknown): boolean {
 export function ownerChannelBlock(input: {
   originKind: OwnerChannelOrigin;
   hasOwnerChannel: unknown;
-  voxAgentId?: string | undefined;
 }): string {
   if (input.originKind === 'campaign' || input.originKind === 'outbound_test') return '';
-  if (input.voxAgentId) return '';
   return ownerChannelOf(input.hasOwnerChannel) ? '' : NO_OWNER_CHANNEL_BLOCK;
 }
 

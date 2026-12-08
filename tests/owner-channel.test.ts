@@ -4,7 +4,7 @@
 //   false / ABSENT (an older web, the neutral fallback) → the plain-truth
 //   block: noted in the call log for the team, no transmission, no call
 //   back, no delay promised.
-// Receptionist calls only; outbound and tamaravox calls get nothing.
+// Receptionist calls only; outbound calls get nothing.
 // The web is MOCKED (fetch stub). Mock data only (+1555).
 // Run with:  npx tsx tests/owner-channel.test.ts
 import assert from 'node:assert/strict';
@@ -38,11 +38,10 @@ for (const kind of ['sip', 'web', 'unknown'] as const) {
     assert.equal(ownerChannelBlock({ originKind: kind, hasOwnerChannel: odd }), NO_OWNER_CHANNEL_BLOCK, `${kind}: ${JSON.stringify(odd)} is not true`);
   }
 }
-// Outbound calls and tamaravox agents: nothing, whatever the flag.
+// Outbound calls: nothing, whatever the flag.
 for (const kind of ['campaign', 'outbound_test'] as const) {
   for (const flag of [true, false, undefined]) assert.equal(ownerChannelBlock({ originKind: kind, hasOwnerChannel: flag }), '');
 }
-assert.equal(ownerChannelBlock({ originKind: 'sip', hasOwnerChannel: undefined, voxAgentId: 'vox-1' }), '');
 assert.equal(ownerChannelOf(true), true);
 assert.equal(ownerChannelOf(undefined), false);
 

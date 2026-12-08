@@ -1,5 +1,5 @@
-// tamaravox tool mode: ask_client_agent (src/client-agent.ts, tools/client-agent.ts,
-// src/vox-brain.ts). Mock URLs, ids and business data only.
+// T5c "lead" tool: ask_client_agent (src/client-agent.ts, tools/client-agent.ts).
+// Mock URLs, ids and business data only.
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -11,34 +11,29 @@ import {
   CLIENT_AGENT_HISTORY_TURNS,
   askClientAgent,
   buildClientAgentRequest,
-  isVoxToolCall,
   toolResultText,
 } from '../src/client-agent.js';
 import { createAgentPool, MAX_RESPONSE_BYTES } from '../src/net/agent-post.js';
 import type { ResolvedAddress, Resolver } from '../src/net/safe-url.js';
-import { voxBrainInstructions } from '../src/vox-brain.js';
+import { selectBrainPlan } from '../src/brain-mode.js';
 import { makeClientAgentTools } from '../tools/client-agent.js';
 import { depsWith, startServer } from './helpers/agent-test-server.js';
 
 const hook = { url: 'https://agent.example.test/hook', secret: 'test-secret' };
 
-// ── 1. aitamara calls are untouched: only a tamaravox config turns tool mode on
-assert.equal(isVoxToolCall({}, {}), false, 'plain aitamara tenant');
-assert.equal(isVoxToolCall({ agentWebhook: hook }, {}), false, 'aitamara tenant with its own webhook keeps the legacy path');
-assert.equal(isVoxToolCall({ voxAgentId: 'agent-1' }, {}), false, 'no webhook, no tool');
-assert.equal(isVoxToolCall({ voxAgentId: 'agent-1', agentWebhook: hook }, {}), true);
-assert.equal(isVoxToolCall({ voxAgentId: 'agent-1', agentWebhook: hook }, { VOX_VERBATIM: '1' }), false, 'rollback switch');
+// ── 1. only a served clientAgent in "lead" mode turns the tool on
+assert.equal(selectBrainPlan({}).plan.kind, 'own', 'plain tenant');
+assert.equal(selectBrainPlan({ agentWebhook: hook }).plan.kind, 'verbatim', 'a tenant with its own webhook keeps the legacy path');
 {
-  // the default config (no tamaravox, no web) is not a tool call and keeps its prompt
+  // the default config (no web) is not a tool call and keeps its prompt
   const saved = { ...process.env };
-  delete process.env['TAMARAVOX_URL'];
   delete process.env['APP_URL'];
   const { fetchConfig } = await import('../src/config-fetcher.js');
   const origLog = console.warn;
   console.warn = () => {};
   const cfg = await fetchConfig({ kind: 'sip', calledNumber: '+97220000000' } as never);
   console.warn = origLog;
-  assert.equal(isVoxToolCall(cfg as never, {}), false);
+  assert.equal(selectBrainPlan(cfg).plan.kind, 'own');
   assert.doesNotMatch(cfg.instructions, /ask_client_agent/);
   process.env = saved;
 }
@@ -221,10 +216,9 @@ for (const opts of [{ hasOwnerChannel: false }, {}]) {
   assert.match(t, /can't check this right now/);
 }
 
-// ── 5. the tool: stall after 1.5 s only when slow, cancelled on answer, one report per call
+// ── 5. the tool: stall after 1.5 s only when slow, cancelled on answer
 {
   const events: string[] = [];
-  const reports: unknown[] = [];
   const mk = (delayMs: number) =>
     makeClientAgentTools({
       webhook: hook,
@@ -236,7 +230,6 @@ for (const opts of [{ hasOwnerChannel: false }, {}]) {
         events.push('stall');
         return () => events.push('cancel');
       },
-      onResult: (r) => reports.push(r),
       ask: async (_h, r) => {
         assert.equal(r.caller_said, 'raw caller words');
         await new Promise((res) => setTimeout(res, delayMs));
@@ -251,7 +244,6 @@ for (const opts of [{ hasOwnerChannel: false }, {}]) {
   await (mk(1600) as unknown as { execute: (a: unknown, o: unknown) => Promise<string> }).execute({ question: 'q' }, {});
   console.log = log;
   assert.deepEqual(events, ['stall', 'cancel']);
-  assert.equal(reports.length, 2, 'one /api/v1/turns report per tool call');
 }
 
 // ── 5b. the tool's "no answer" text follows the served hasOwnerChannel (#64)
@@ -279,12 +271,5 @@ for (const opts of [{ hasOwnerChannel: false }, {}]) {
     assert.doesNotMatch(t, /offer to take a message \(/, 'no channel: never offer a message');
   }
 }
-
-// ── 6. instructions: Tamara is the brain, business facts only via the tool
-const ins = voxBrainInstructions({ name: 'Mock Bot', primaryLanguage: 'fr', languages: ['fr', 'en'], deliveryStyle: '' });
-assert.match(ins, /You are Mock Bot/);
-assert.match(ins, /call the tool ask_client_agent/);
-assert.match(ins, /NOTHING spoken in the same turn/);
-assert.match(ins, /Never guess, never invent/);
 
 console.log('ALL CLIENT-AGENT TESTS PASSED');
