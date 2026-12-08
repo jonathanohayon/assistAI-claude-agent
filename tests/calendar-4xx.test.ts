@@ -44,6 +44,8 @@ const cal = makeCalendarTools({
   dialedPhone: '+15550000000',
   tenantUserId: '',
   getCallerPhone: () => '+15550000001',
+  // A fixed clock before every date below: a past date is refused locally.
+  now: () => new Date('2026-11-01T10:00:00Z'),
 });
 
 const BOOK_ARGS = { name: 'Mock Client', date: '2026-12-01', time: '10:00', duration: 30 };

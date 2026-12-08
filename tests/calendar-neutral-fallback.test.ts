@@ -38,6 +38,8 @@ const cal = makeCalendarTools({
   dialedPhone: '+15550000000',
   tenantUserId: '',
   getCallerPhone: () => '+15550000001',
+  // A fixed clock before every date below: a past date is refused locally.
+  now: () => new Date('2026-11-01T10:00:00Z'),
 });
 
 const CODE_TOKEN = /[a-z]+_[a-z_]+/;
