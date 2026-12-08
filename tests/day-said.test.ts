@@ -1,7 +1,8 @@
 // The date tools (check_availability, book_appointment,
 // reschedule_appointment, list_available_dates) REQUIRE the model to state
 // what the caller said about the day: `day_said` (+ `next_said`); `date` only
-// with day_said = "explicit_date". The day is resolved by src/resolve-day.ts
+// with day_said = "explicit_date" (with any other value a date is only a
+// cross-check of the day the tool resolves). The day is resolved by src/resolve-day.ts
 // (#83's resolver, reused through a 1:1 mapping).
 //
 // Covered, with a fetch recorder, fixed instants, under the machine zone,
@@ -210,7 +211,7 @@ for (const processZone of [ORIGINAL_TZ, 'UTC', 'Pacific/Kiritimati', 'America/Lo
     assert.equal(sent.length, 0, `${label} Wednesday + the 8th: no web call`);
   }
 
-  // ── a date with another day_said: it must agree (#83's rule) ──
+  // ── a date with another day_said: only a cross-check of the day the tool resolves ──
   {
     const cal = toolsAt(MEASURED);
     for (const t of BOOKING_TOOLS) {
@@ -219,10 +220,37 @@ for (const processZone of [ORIGINAL_TZ, 'UTC', 'Pacific/Kiritimati', 'America/Lo
       reply = OK;
       await run(cal[t.name], { ...t.base, ...time, day_said: 'tomorrow', next_said: false, [t.dateKey]: '2026-12-09' });
       assert.equal(bodyOf()[t.sentKey], '2026-12-09', `${label} ${t.name}: tomorrow + the 9th agree`);
+      // A weekday + the date the tool resolves (not ambiguous): the same request
+      // as the weekday alone (what #84 sends for that call).
       sent = [];
-      // A weekday + a date on that weekday: the date names the week.
-      await run(cal[t.name], { ...t.base, ...time, day_said: 'wed', next_said: false, [t.dateKey]: '2026-12-16' });
-      assert.equal(bodyOf()[t.sentKey], '2026-12-16', `${label} ${t.name}: wed + the 16th agree`);
+      await run(cal[t.name], { ...t.base, ...time, day_said: 'wed', next_said: false });
+      const alone = sent.map((x) => x.body);
+      sent = [];
+      await run(cal[t.name], { ...t.base, ...time, day_said: 'wed', next_said: false, [t.dateKey]: '2026-12-09' });
+      assert.deepEqual(sent.map((x) => x.body), alone, `${label} ${t.name}: wed + the 9th = wed alone`);
+      assert.equal(bodyOf()[t.sentKey], '2026-12-09');
+      // A weekday + a later date on that weekday: the date no longer picks the
+      // week (it did on #84); the tool resolves the 9th → mismatch, no web call.
+      sent = [];
+      assert.equal(
+        await run(cal[t.name], { ...t.base, ...time, day_said: 'wed', next_said: false, [t.dateKey]: '2026-12-16' }),
+        DAY_REPLIES.mismatch('mercredi 9 décembre 2026 (2026-12-09)', 'mercredi 16 décembre 2026 (2026-12-16)'),
+      );
+      assert.equal(sent.length, 0, `${label} ${t.name}: wed + the 16th → mismatch, no web call`);
+      // "prochain" with two readings: ambiguous, both named, whichever of them the model's date is.
+      for (const d of ['2026-12-10', '2026-12-17', '2026-12-24']) {
+        sent = [];
+        assert.equal(
+          await run(cal[t.name], { ...t.base, ...time, day_said: 'thu', next_said: true, weekday_said: 'thu', [t.dateKey]: d }),
+          DAY_REPLIES.ambiguous('jeudi 10 décembre 2026 (2026-12-10)', 'jeudi 17 décembre 2026 (2026-12-17)'),
+          `${label} ${t.name}: thu next + ${d} → ambiguous`,
+        );
+        assert.equal(sent.length, 0, `${label} ${t.name}: thu next + ${d}: no web call`);
+      }
+      // A malformed date with a day: never sent.
+      sent = [];
+      assert.ok((await run(cal[t.name], { ...t.base, ...time, day_said: 'wed', next_said: false, [t.dateKey]: '2026-02-30' })).startsWith('Le jour dit'));
+      assert.equal(sent.length, 0);
       sent = [];
       assert.equal(
         await run(cal[t.name], { ...t.base, ...time, day_said: 'tomorrow', next_said: false, [t.dateKey]: '2026-12-10' }),
@@ -230,6 +258,32 @@ for (const processZone of [ORIGINAL_TZ, 'UTC', 'Pacific/Kiritimati', 'America/Lo
       );
       assert.equal(sent.length, 0, `${label} ${t.name}: mismatch, no web call`);
     }
+  }
+
+  // ── the three calls measured live after #84, EXACTLY their args (Tuesday 2026-12-08, 06:28 Jerusalem) ──
+  {
+    const LIVE = new Date('2026-12-08T04:28:00Z');
+    const cal = toolsAt(LIVE);
+    // Call 3: « jeudi prochain à quatorze heures » arrived with the 17th, which
+    // agreed with thu, so #84 sent it and the ambiguity was bypassed.
+    sent = [];
+    reply = SLOTS('2026-12-17');
+    const call3 = await run(cal.check_availability, { date: '2026-12-17', day_said: 'thu', next_said: true, weekday_said: 'thu', time: '14:00' });
+    assert.equal(call3, DAY_REPLIES.ambiguous('jeudi 10 décembre 2026 (2026-12-10)', 'jeudi 17 décembre 2026 (2026-12-17)'), `${label} call 3`);
+    assert.ok(call3.includes('2026-12-10') && call3.includes('2026-12-17'));
+    assert.equal(sent.length, 0, `${label} call 3: no web call`);
+    // Call 1: « mardi à dix heures » with the 8th → the 8th, one web call.
+    sent = [];
+    reply = SLOTS('2026-12-08');
+    await run(cal.check_availability, { date: '2026-12-08', day_said: 'tue', next_said: false, time: '10:00' });
+    assert.equal(sent.length, 1, `${label} call 1: one web call`);
+    assert.equal(sent[0]!.body, '{"date":"2026-12-08","location":null,"duration":30}', `${label} call 1`);
+    // Call 2: « demain » with the 9th → the 9th.
+    sent = [];
+    reply = SLOTS('2026-12-09');
+    await run(cal.check_availability, { date: '2026-12-09', day_said: 'tomorrow', next_said: false, time: '11:00' });
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0]!.body, '{"date":"2026-12-09","location":null,"duration":30}', `${label} call 2`);
   }
 
   // ── explicit_date: past → "past"; weekday_said checked against the date ──

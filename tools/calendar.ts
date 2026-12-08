@@ -481,9 +481,13 @@ const isWeekdayCode = (v: unknown): v is WeekdayCode =>
  *  - day_said missing / not a known value, or a weekday without a boolean
  *    next_said → DAY_REPLIES.resend (no web call). next_said is ignored on
  *    today / tomorrow / day_after_tomorrow / explicit_date / none.
- *  - a day code (today … sun) → resolveDay({ day, nextWeek: next_said, date,
- *    time }): the resolved date; a `date` passed too must agree (#83's rule)
- *    or → mismatch; "prochain" with two readings → ambiguous; past → past.
+ *  - a day code (today … sun) → the tool resolves the day ITSELF from
+ *    resolveDay({ day, nextWeek: next_said, time }) (the model's date is not
+ *    an input). "prochain" with two readings → ambiguous, both dates named,
+ *    even when the model's date is one of them. A `date` passed too is only a
+ *    cross-check: not exactly the resolved date → mismatch. (Measured live
+ *    after #84: on a Tuesday, « jeudi prochain » came with the 17th and the
+ *    agreeing date bypassed the ambiguity.)
  *  - explicit_date → `date` required (else explicitWithoutDate); checked by
  *    resolveDay: before today → past; with weekday_said (the weekday the
  *    caller also named) on another weekday → mismatch. Else the model's own
@@ -524,9 +528,14 @@ export const dayForTool = (
       // Resolved, or a malformed date: the model's own string, as before.
       return { ok: true, date: given };
     }
-    const r = resolve({ day: daySaid, nextWeek: args.next_said === true, date: given, time: args.time }, now, zone);
+    // The day alone: the model's date never feeds the resolution.
+    const r = resolve({ day: daySaid, nextWeek: args.next_said === true, time: args.time }, now, zone);
     switch (r.kind) {
       case 'resolved':
+        // Cross-check only: any date other than the resolved one → mismatch.
+        if (given !== undefined && given.trim() !== r.iso) {
+          return { ok: false, text: DAY_REPLIES.mismatch(say(r.iso), say(given.trim())) };
+        }
         return { ok: true, date: r.iso };
       case 'mismatch':
         return { ok: false, text: DAY_REPLIES.mismatch(say(r.fromDay), say(r.fromDate)) };
