@@ -3,7 +3,13 @@ import { z } from 'zod';
 
 import { dayRef, makeDateReadback, NO_READBACK, readBackIn, type DateReadback } from '../src/date-readback.js';
 import { callTimeZone } from '../src/per-call-context.js';
-import { DAY_CODES, resolveDay as defaultResolveDay } from '../src/resolve-day.js';
+import {
+  DAY_SAID_VALUES,
+  LIST_DAY_SAID_VALUES,
+  resolveDay as defaultResolveDay,
+  WEEKDAY_CODES,
+  type WeekdayCode,
+} from '../src/resolve-day.js';
 import { logToolCall } from '../src/tool-log.js';
 import { webPost } from '../src/web-api.js';
 
@@ -403,13 +409,37 @@ const startWithDay = (readback: DateReadback, start: unknown): string => {
   return read ? `${read}, ${String(start)}` : String(start);
 };
 
-/** Tool-description sentence: the model passes the day the caller said, the tool computes the date. */
-export const DAY_HINT =
-  ' Pass `day` (e.g. "wed"; also "today", "tomorrow", "day_after_tomorrow") and `time`; do NOT compute the date yourself. `date` only if the caller gave an explicit calendar date. "prochain" / "next" + a weekday → also next_week: true.';
+/** FIRST sentence of every date tool's description: the model states the day
+ *  the caller said, it never computes a date. */
+export const DAY_SAID_FIRST = 'Indique TOUJOURS dans day_said ce que la personne a dit (le jour), sans calculer de date. ';
 
-/** The model-facing `day` parameter: a language-neutral code. */
-const dayParam = () => z.enum(DAY_CODES).nullish();
-const nextWeekParam = () => z.boolean().nullish();
+/** Tool-description sentence: how to fill day_said / next_said / date. */
+export const DAY_HINT =
+  ' day_said : "today", "tomorrow", "day_after_tomorrow", "mon"…"sun", ou "explicit_date" si la personne a dit une date précise ; next_said : true si elle a dit « prochain » / "next", sinon false. `date` (YYYY-MM-DD) seulement avec day_said = "explicit_date" ; si elle a aussi dit un jour de la semaine, mets-le dans weekday_said.';
+
+/** list_available_dates' variant: `after`, and "none" when no day was said. */
+export const LIST_DAY_HINT =
+  ' day_said : "none" si la personne n\'a dit aucun jour, sinon "today", "tomorrow", "day_after_tomorrow", "mon"…"sun", ou "explicit_date" si elle a dit une date précise ; next_said : true si elle a dit « prochain » / "next", sinon false. `after` (YYYY-MM-DD) avec day_said = "explicit_date" (ou "none" pour chercher à partir d\'une date) ; si elle a aussi dit un jour de la semaine, mets-le dans weekday_said.';
+
+/**
+ * The model-facing `day_said` / `next_said` / `weekday_said` parameters.
+ * day_said and next_said are REQUIRED in the JSON schema the model receives
+ * (non-nullable: an enum string / a boolean, both in `required`). At parse
+ * time they accept anything (`.catch` hands the raw value through): a call
+ * that misses one must reach execute, where dayForTool refuses it with ONE
+ * short sentence, instead of the framework's long zod error.
+ */
+const daySaidParam = <V extends readonly [string, ...string[]]>(values: V) =>
+  z
+    .enum(values as unknown as [V[number], ...V[number][]])
+    .describe("Le jour que la personne a dit, tel quel (explicit_date = elle a dit une date précise).")
+    .catch((c) => c.input as V[number]);
+const nextSaidParam = () =>
+  z
+    .boolean()
+    .describe('true si la personne a dit « prochain » / "next" avec un jour de la semaine, sinon false.')
+    .catch((c) => c.input as boolean);
+const weekdaySaidParam = () => z.enum(WEEKDAY_CODES).nullish().catch(() => undefined);
 
 /** The one-sentence replies of the day resolution (no web call). French,
  *  like every tool text; the dates are read back in the call's language. */
@@ -420,48 +450,81 @@ export const DAY_REPLIES = {
     `« Prochain » a deux lectures, ${a} ou ${b} : demande à la personne laquelle des deux elle veut, puis rappelle le tool avec la date choisie.`,
   past: (iso: string) =>
     `Le ${iso} est déjà passé : confirme le jour avec la personne, puis rappelle le tool avec le bon jour.`,
-  missing: 'Jour manquant ou illisible : demande à la personne quel jour elle souhaite, puis rappelle le tool avec day (ex. "wed") et time.',
-  unreadable: 'Je n\'ai pas pu lire ce jour : confirme la date avec la personne, puis rappelle le tool.',
+  /** day_said missing / unknown, next_said missing on a weekday, or a date without day_said. */
+  resend: "Renvoie l'appel avec day_said (ce que la personne a dit : today, tomorrow, mon…sun ou explicit_date) et next_said.",
+  /** list_available_dates' variant (it also takes "none"). */
+  resendList: "Renvoie l'appel avec day_said (ce que la personne a dit : none, today, tomorrow, mon…sun ou explicit_date) et next_said.",
+  /** day_said = explicit_date without a date. */
+  explicitWithoutDate: 'Avec day_said = explicit_date, renvoie l\'appel avec la date dite (YYYY-MM-DD).',
+  unreadable: 'Je n\'ai pas pu lire ce jour : confirme le jour avec la personne, puis rappelle le tool.',
 } as const;
 
-/** What a date tool does with the model's day / date: the ISO date to send
- *  (the model's own `date` string, untouched, when it gave only a date), or
+/** What a date tool does with the model's day_said / date: the ISO date to
+ *  send (the model's own `date` string, untouched, for an explicit date), or
  *  the one sentence to answer with (no web call). */
 export type ToolDay = { ok: true; date: string | undefined } | { ok: false; text: string };
 
+export interface DaySaidArgs {
+  day_said?: unknown;
+  next_said?: unknown;
+  weekday_said?: unknown;
+  date?: string | null | undefined;
+  time?: unknown;
+}
+
+const isWeekdayCode = (v: unknown): v is WeekdayCode =>
+  typeof v === 'string' && (WEEKDAY_CODES as readonly string[]).includes(v);
+
 /**
- * The day / date of a date tool call. `requireDay` (check / book /
- * reschedule): neither day nor date → ask which day. Without it
- * (list_available_dates' `after`): neither → no date (search from today).
- * Only a date: sent as given (byte-identical request), except a real date
- * before today in the account's zone → refused. Call path: never throws; a
- * resolver throw → the given date as is (today's behaviour), else a neutral
- * "confirm the date" sentence.
+ * The day of a date tool call, from what the model says the caller SAID.
+ *
+ *  - day_said missing / not a known value, or a weekday without a boolean
+ *    next_said → DAY_REPLIES.resend (no web call). next_said is ignored on
+ *    today / tomorrow / day_after_tomorrow / explicit_date / none.
+ *  - a day code (today … sun) → resolveDay({ day, nextWeek: next_said, date,
+ *    time }): the resolved date; a `date` passed too must agree (#83's rule)
+ *    or → mismatch; "prochain" with two readings → ambiguous; past → past.
+ *  - explicit_date → `date` required (else explicitWithoutDate); checked by
+ *    resolveDay: before today → past; with weekday_said (the weekday the
+ *    caller also named) on another weekday → mismatch. Else the model's own
+ *    string is sent untouched (a malformed one: the web's own refusal).
+ *  - `list` (list_available_dates): "none" too → no date (from today), or
+ *    `after` as given (past → past).
+ * Stateless: nothing is kept between calls. Call path: never throws; a
+ * resolver throw → the given date as is for explicit_date / none, else
+ * DAY_REPLIES.unreadable.
  */
 export const dayForTool = (
   ctx: Pick<ToolContext, 'now' | 'resolveDay' | 'timeZone'>,
   readback: DateReadback,
-  args: { day?: unknown; next_week?: unknown; date?: string | null | undefined; time?: unknown },
-  requireDay: boolean,
+  args: DaySaidArgs,
+  list = false,
 ): ToolDay => {
-  const hasDay = args.day !== undefined && args.day !== null;
-  const given = typeof args.date === 'string' ? args.date : undefined;
+  const resend: ToolDay = { ok: false, text: list ? DAY_REPLIES.resendList : DAY_REPLIES.resend };
+  const daySaid = args.day_said;
+  const known = (list ? (LIST_DAY_SAID_VALUES as readonly unknown[]) : (DAY_SAID_VALUES as readonly unknown[])).includes(daySaid);
+  if (!known) return resend;
+  if (isWeekdayCode(daySaid) && typeof args.next_said !== 'boolean') return resend;
+  const given = typeof args.date === 'string' && args.date.trim() ? args.date : undefined;
+  const takesDate = daySaid === 'explicit_date' || daySaid === 'none';
+  if (daySaid === 'explicit_date' && given === undefined) return { ok: false, text: DAY_REPLIES.explicitWithoutDate };
+  if (daySaid === 'none' && given === undefined) return { ok: true, date: undefined };
+  const say = (iso: string) => readback.day(iso) ?? iso;
   try {
-    if (!hasDay && given === undefined) {
-      return requireDay ? { ok: false, text: DAY_REPLIES.missing } : { ok: true, date: undefined };
-    }
     const now = ctx.now ? ctx.now() : new Date();
     // The zone exactly as the per-call context reads it (cfg.timeZone, absent
     // or invalid → DEFAULT_TIME_ZONE): "today" is the day the model is shown.
-    const r = (ctx.resolveDay ?? defaultResolveDay)(
-      { day: args.day, nextWeek: args.next_week, date: given, time: args.time },
-      now,
-      callTimeZone(ctx.timeZone),
-    );
-    const say = (iso: string) => readback.day(iso) ?? iso;
-    // Only a date: the model's own string goes to the web, as on main; the
-    // web keeps refusing a malformed one with its own wording.
-    if (!hasDay) return r.kind === 'past' ? { ok: false, text: DAY_REPLIES.past(say(r.iso)) } : { ok: true, date: given };
+    const resolve = ctx.resolveDay ?? defaultResolveDay;
+    const zone = callTimeZone(ctx.timeZone);
+    if (takesDate) {
+      const weekday = daySaid === 'explicit_date' && isWeekdayCode(args.weekday_said) ? args.weekday_said : undefined;
+      const r = resolve({ day: weekday, date: given, time: args.time }, now, zone);
+      if (r.kind === 'past') return { ok: false, text: DAY_REPLIES.past(say(r.iso)) };
+      if (r.kind === 'mismatch') return { ok: false, text: DAY_REPLIES.mismatch(say(r.fromDay), say(r.fromDate)) };
+      // Resolved, or a malformed date: the model's own string, as before.
+      return { ok: true, date: given };
+    }
+    const r = resolve({ day: daySaid, nextWeek: args.next_said === true, date: given, time: args.time }, now, zone);
     switch (r.kind) {
       case 'resolved':
         return { ok: true, date: r.iso };
@@ -472,10 +535,10 @@ export const dayForTool = (
       case 'past':
         return { ok: false, text: DAY_REPLIES.past(say(r.iso)) };
       default:
-        return { ok: false, text: DAY_REPLIES.missing };
+        return { ok: false, text: DAY_REPLIES.unreadable };
     }
   } catch {
-    return given !== undefined ? { ok: true, date: given } : { ok: false, text: DAY_REPLIES.unreadable };
+    return takesDate ? { ok: true, date: given } : { ok: false, text: DAY_REPLIES.unreadable };
   }
 };
 
@@ -490,22 +553,24 @@ export const makeCalendarTools = (ctx: ToolContext) => {
 
   const listAvailableDates = llm.tool({
     description:
-      "Renvoie les prochaines dates ouvertes — déterministe, source de vérité. À APPELER avant de proposer une date : ne devine JAMAIS quels jours sont ouverts. Quand la personne demande un jour précis (ex. 'demain'), passe `day` (ex. \"tomorrow\") pour le vérifier, ou `after` = la date (YYYY-MM-DD) seulement si elle a dit une date précise : la réponse dit alors en clair « Le <date> est ouvert / n'est pas ouvert ». Ne conclus JAMAIS qu'un jour est fermé sans cette phrase « n'est pas ouvert » OU sans avoir appelé check_availability pour ce jour — une date absente de la liste ne veut PAS dire fermé." +
-      DAY_HINT.replace('`date`', '`after`').replace(' and `time`', '') +
+      DAY_SAID_FIRST +
+      "Renvoie les prochaines dates ouvertes — déterministe, source de vérité. À APPELER avant de proposer une date : ne devine JAMAIS quels jours sont ouverts. Quand la personne demande un jour précis (ex. 'demain'), mets-le dans day_said (ex. \"tomorrow\") pour le vérifier : la réponse dit alors en clair « Le <date> est ouvert / n'est pas ouvert ». Ne conclus JAMAIS qu'un jour est fermé sans cette phrase « n'est pas ouvert » OU sans avoir appelé check_availability pour ce jour — une date absente de la liste ne veut PAS dire fermé." +
+      LIST_DAY_HINT +
       REFUSALS_HINT +
       PLACES,
     parameters: z.object({
+      day_said: daySaidParam(LIST_DAY_SAID_VALUES),
+      next_said: nextSaidParam(),
       place: PLACE,
       count: z.number().int().nullish().describe("Combien de prochaines dates retourner (défaut 3, max 10)."),
       after: z.string().nullish().describe("Optionnel : YYYY-MM-DD à partir de laquelle chercher, INCLUSE — passe la date demandée pour la vérifier. Sinon, à partir d'aujourd'hui."),
-      day: dayParam(),
-      next_week: nextWeekParam(),
+      weekday_said: weekdaySaidParam(),
     }),
-    execute: async ({ place, count, after, day, next_week }) => {
-      logToolCall('list_available_dates', { place, count, after, day, next_week });
+    execute: async ({ day_said, next_said, place, count, after, weekday_said }) => {
+      logToolCall('list_available_dates', { place, count, after, day_said, next_said, weekday_said });
       const spot = resolveLocation(places, place);
       if (!spot.ok) return spot.message;
-      const asked = dayForTool(ctx, readback, { day, next_week, date: after }, false);
+      const asked = dayForTool(ctx, readback, { day_said, next_said, weekday_said, date: after }, true);
       if (!asked.ok) return asked.text;
       // Against a web that predates the `location` shape on list-dates, this
       // answers 400 "center invalide…": not allowlisted, so the model only
@@ -521,23 +586,25 @@ export const makeCalendarTools = (ctx: ToolContext) => {
 
   const checkAvailability = llm.tool({
     description:
+      DAY_SAID_FIRST +
       "Vérifie les créneaux disponibles pour une date précise. PASSE la durée de la prestation choisie (celle de find_service) : un créneau n'est renvoyé que si la prestation ENTIÈRE y tient sans chevauchement. Si l'API renvoie suggested_dates, utilise-les directement. Si tu ne sais pas quelle date proposer, appelle d'abord list_available_dates." +
       DAY_HINT +
       REFUSALS_HINT +
       PLACES,
     parameters: z.object({
+      day_said: daySaidParam(DAY_SAID_VALUES),
+      next_said: nextSaidParam(),
       date: z.string().nullish().describe("Date au format YYYY-MM-DD (ex: 2026-05-12)."),
       place: PLACE,
       duration: z.number().int().nullish().describe(DURATION_DESCRIPTION),
-      day: dayParam(),
-      next_week: nextWeekParam(),
+      weekday_said: weekdaySaidParam(),
       time: z.string().nullish(),
     }),
-    execute: async ({ date: givenDate, place, duration, day: dayCode, next_week, time }) => {
-      logToolCall('check_availability', { date: givenDate, place, duration, day: dayCode, next_week, time });
+    execute: async ({ day_said, next_said, date: givenDate, place, duration, weekday_said, time }) => {
+      logToolCall('check_availability', { date: givenDate, place, duration, day_said, next_said, weekday_said, time });
       const spot = resolveLocation(places, place);
       if (!spot.ok) return spot.message;
-      const asked = dayForTool(ctx, readback, { day: dayCode, next_week, date: givenDate, time }, true);
+      const asked = dayForTool(ctx, readback, { day_said, next_said, weekday_said, date: givenDate, time });
       if (!asked.ok) return asked.text;
       const date = asked.date as string;
       const data = await post<{
@@ -595,11 +662,14 @@ export const makeCalendarTools = (ctx: ToolContext) => {
 
   const bookAppointment = llm.tool({
     description:
+      DAY_SAID_FIRST +
       "Réserve un rendez-vous dans Google Calendar. AVANT d'appeler : prénom, date, heure, prestation, et le lieu si l'entreprise en a plusieurs. Le téléphone est OPTIONNEL — par défaut on prend le numéro de l'appelant (caller ID Twilio). Ne demande JAMAIS le téléphone, sauf s'il faut le récupérer manuellement." +
       DAY_HINT +
       REFUSALS_HINT +
       PLACES,
     parameters: z.object({
+      day_said: daySaidParam(DAY_SAID_VALUES),
+      next_said: nextSaidParam(),
       name: z.string().describe("Nom complet du client."),
       phone: z
         .string()
@@ -613,15 +683,14 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       description: z.string().nullish().describe("Objet du rendez-vous : la prestation choisie."),
       email: z.string().nullish().describe("Email du client (optionnel)."),
       duration: z.number().int().nullish().describe(DURATION_DESCRIPTION),
-      day: dayParam(),
-      next_week: nextWeekParam(),
+      weekday_said: weekdaySaidParam(),
     }),
-    execute: async ({ name, phone, date: givenDate, time, place, description, email, duration, day: dayCode, next_week }) => {
-      logToolCall('book_appointment', { name, phone, date: givenDate, time, place, description, email, duration, day: dayCode, next_week });
+    execute: async ({ day_said, next_said, name, phone, date: givenDate, time, place, description, email, duration, weekday_said }) => {
+      logToolCall('book_appointment', { name, phone, date: givenDate, time, place, description, email, duration, day_said, next_said, weekday_said });
       // With several places a booking must name one: ask, send nothing.
       const spot = resolveLocation(places, place, { requireWhenSeveral: true });
       if (!spot.ok) return spot.message;
-      const asked = dayForTool(ctx, readback, { day: dayCode, next_week, date: givenDate, time }, true);
+      const asked = dayForTool(ctx, readback, { day_said, next_said, weekday_said, date: givenDate, time });
       if (!asked.ok) return asked.text;
       const date = asked.date as string;
       // Fallback caller-ID si le LLM ne fournit pas phone. Évite que
@@ -771,24 +840,26 @@ export const makeCalendarTools = (ctx: ToolContext) => {
 
   const rescheduleAppointment = llm.tool({
     description:
+      DAY_SAID_FIRST +
       "Déplace un rendez-vous existant à une nouvelle date/heure. Utilise l'eventId de find_appointment. Ne passe place que si la personne change aussi de lieu." +
-      DAY_HINT.replace('`date`', '`new_date`').replace('`time`', '`new_time`') +
+      DAY_HINT.replace('`date`', '`new_date`') +
       REFUSALS_HINT +
       PLACES,
     parameters: z.object({
+      day_said: daySaidParam(DAY_SAID_VALUES),
+      next_said: nextSaidParam(),
       event_id: z.string().describe("Identifiant Google Calendar de l'événement."),
       new_date: z.string().nullish().describe("Nouvelle date (YYYY-MM-DD)."),
       new_time: z.string().describe("Nouvelle heure (HH:MM, ex. 14:30)."),
       place: PLACE,
       duration: z.number().int().nullish().describe("Durée en minutes. Si omis, garde la durée actuelle."),
-      day: dayParam(),
-      next_week: nextWeekParam(),
+      weekday_said: weekdaySaidParam(),
     }),
-    execute: async ({ event_id, new_date: givenDate, new_time, place, duration, day: dayCode, next_week }) => {
-      logToolCall('reschedule_appointment', { event_id, new_date: givenDate, new_time, place, duration, day: dayCode, next_week });
+    execute: async ({ day_said, next_said, event_id, new_date: givenDate, new_time, place, duration, weekday_said }) => {
+      logToolCall('reschedule_appointment', { event_id, new_date: givenDate, new_time, place, duration, day_said, next_said, weekday_said });
       const spot = resolveLocation(places, place);
       if (!spot.ok) return spot.message;
-      const asked = dayForTool(ctx, readback, { day: dayCode, next_week, date: givenDate, time: new_time }, true);
+      const asked = dayForTool(ctx, readback, { day_said, next_said, weekday_said, date: givenDate, time: new_time });
       if (!asked.ok) return asked.text;
       const new_date = asked.date as string;
       const data = await post<{

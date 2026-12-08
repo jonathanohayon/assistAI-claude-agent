@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { withExplicitDay } from './helpers/day-said.js';
 
 // Mock web env only — no real host, no real secret.
 process.env['APP_URL'] = 'http://web.invalid';
@@ -32,7 +33,7 @@ const quiet = async <T>(fn: () => Promise<T> | T): Promise<T> => {
   }
 };
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const run = (tool: any, args: unknown) => quiet(() => tool.execute(args, {}) as Promise<string>);
+const run = (tool: any, args: unknown) => quiet(() => tool.execute(withExplicitDay(tool, args), {}) as Promise<string>);
 
 const cal = makeCalendarTools({
   dialedPhone: '+15550000000',

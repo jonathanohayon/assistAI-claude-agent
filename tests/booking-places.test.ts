@@ -6,6 +6,7 @@
 // inert `business` pass-through in the config fetcher.
 // Run with:  npx tsx tests/booking-places.test.ts
 import assert from 'node:assert/strict';
+import { withExplicitDay } from './helpers/day-said.js';
 import { readFileSync, readdirSync } from 'node:fs';
 
 // Mock web env only — no real host, no real secret.
@@ -168,7 +169,7 @@ const realLog = console.log;
 const run = async (tool: any, args: Record<string, unknown>): Promise<string> => {
   console.log = () => {};
   try {
-    return await tool.execute(args, {});
+    return await tool.execute(withExplicitDay(tool, args), {});
   } finally {
     console.log = realLog;
   }
