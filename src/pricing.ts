@@ -6,11 +6,12 @@
  * après le 1er tour → facturées au tarif cached. On calcule donc à partir du
  * breakdown audio/texte/cached, pas d'un total agrégé.
  *
- * Tarifs en USD par 1M de tokens. Source : OpenAI API pricing (2026-06).
+ * Rates in USD per 1M tokens. Source: OpenAI published price pages, verified 2026-12-08.
  * - gpt-realtime-2 : EXACT (doc officielle).
  * - gpt-realtime-2.1 : EXACT (pricing page, same as -2). 2.1-mini : model page only.
- * - gpt-realtime-1.5 : aligné sur -2 tant que pas de tarif distinct publié.
- * - gpt-realtime-mini : ESTIMÉ (~60% moins cher que la base, doc non chiffrée).
+ * - gpt-realtime-1.5 : same as -2 except text output 16 (published price page).
+ * - gpt-realtime-mini : published rates; audio cached 0.30 / text cached 0.06,
+ *   one cached rate kept here, the audio one (as gpt-realtime-2.1-mini).
  * À ajuster ici si OpenAI publie/modifie les tarifs (un seul endroit).
  */
 
@@ -22,7 +23,8 @@ export interface RealtimeRates {
   cachedIn: number; // tarif unique cached (audio comme texte) chez OpenAI
 }
 
-const RATES: Record<string, RealtimeRates> = {
+// Exported read-only so tests can pin every row.
+export const RATES: Readonly<Record<string, Readonly<RealtimeRates>>> = {
   'gpt-realtime-2': { audioIn: 32, audioOut: 64, textIn: 4, textOut: 24, cachedIn: 0.4 },
   // Admin-only engine option. https://developers.openai.com/api/docs/pricing
   // (2026-11-01): same rates as gpt-realtime-2.
@@ -31,8 +33,8 @@ const RATES: Record<string, RealtimeRates> = {
   // https://developers.openai.com/api/docs/models/gpt-realtime-2.1-mini.
   // Audio cached 0.30 / text cached 0.06: we keep one cached rate, the audio one.
   'gpt-realtime-2.1-mini': { audioIn: 10, audioOut: 20, textIn: 0.6, textOut: 2.4, cachedIn: 0.3 },
-  'gpt-realtime-1.5': { audioIn: 32, audioOut: 64, textIn: 4, textOut: 24, cachedIn: 0.4 },
-  'gpt-realtime-mini': { audioIn: 12.8, audioOut: 25.6, textIn: 1.6, textOut: 9.6, cachedIn: 0.16 },
+  'gpt-realtime-1.5': { audioIn: 32, audioOut: 64, textIn: 4, textOut: 16, cachedIn: 0.4 },
+  'gpt-realtime-mini': { audioIn: 10, audioOut: 20, textIn: 0.6, textOut: 2.4, cachedIn: 0.3 },
 };
 
 const DEFAULT_RATES = RATES['gpt-realtime-2']!;
@@ -73,7 +75,8 @@ export function computeRealtimeCostUsd(b: TokenBuckets, model: string): number {
  * for gemini-3.8-live: text in 0.75, audio in 3.00, text out 4.50, audio out
  * 12.00. No cached-input rate for Live: cached tokens are billed as input.
  */
-const GEMINI_RATES: Record<string, { audioIn: number; textIn: number; audioOut: number; textOut: number }> = {
+// Exported read-only so tests can pin every row.
+export const GEMINI_RATES: Readonly<Record<string, { audioIn: number; textIn: number; audioOut: number; textOut: number }>> = {
   'gemini-3.8-live': { audioIn: 3, textIn: 0.75, audioOut: 12, textOut: 4.5 },
 };
 const DEFAULT_GEMINI_RATES = GEMINI_RATES['gemini-3.8-live']!;
