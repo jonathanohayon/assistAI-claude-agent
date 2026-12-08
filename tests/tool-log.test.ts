@@ -276,11 +276,15 @@ let out = '';
 await capture(async () => {
   out = await run(cal.list_available_dates, { after: '2026-11-24' });
 });
-assert.equal(out, 'Le 2026-11-24 est ouvert à Jérusalem. Prochaines dates ouvertes à Jérusalem : mardi 2026-11-24.');
+// The tool reads every date back with its weekday (fr: no language given).
+assert.equal(
+  out,
+  'Le mardi 24 novembre 2026 (2026-11-24) est ouvert à Jérusalem. Prochaines dates ouvertes à Jérusalem : mardi 24 novembre 2026 (2026-11-24).',
+);
 nextResponse = base;
 await capture(async () => {
   out = await run(cal.list_available_dates, {});
 });
-assert.equal(out, 'Prochaines dates ouvertes à Jérusalem : mardi 2026-11-24.');
+assert.equal(out, 'Prochaines dates ouvertes à Jérusalem : mardi 24 novembre 2026 (2026-11-24).');
 
 console.log('ALL TOOL-LOG TESTS PASSED');

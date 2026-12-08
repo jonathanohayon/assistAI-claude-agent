@@ -1768,6 +1768,10 @@ export default defineAgent<ProcessUserData>({
       // tools below stay off. Absent → [] and every request carries
       // `location: null`, exactly as before.
       places: cfg.calendarPlaces ?? [],
+      // Every date a calendar reply names is read back with its weekday, in
+      // the language and words of the per-call context's days-ahead list.
+      language: cfg.primaryLanguage,
+      timeZone: cfg.timeZone,
     });
 
     // Tool de prise de commandes — enregistré UNIQUEMENT si le tenant a activé
