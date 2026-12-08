@@ -14,8 +14,10 @@
  * key is allowlisted.
  */
 
-/** A key is either kept as a short token, or only when its value is in an enum. */
-export type AllowRule = string | { key: string; oneOf: readonly string[] };
+import { DAY_SAID_VALUES, LIST_DAY_SAID_VALUES, WEEKDAY_CODES } from './resolve-day.js';
+
+/** A key is either kept as a short token, only when its value is in an enum, or only when it is a boolean. */
+export type AllowRule = string | { key: string; oneOf: readonly string[] } | { key: string; boolean: true };
 
 const END_CALL_REASONS = [
   'appointment_booked',
@@ -35,6 +37,14 @@ const TRANSFER_REASONS = [
   'urgent',
 ] as const;
 
+// What the model says the caller said about the day (calendar tools): enum
+// values only, so the line shows whether the model filled them (the
+// measurement of how the model uses the date tools reads this line).
+const DAY_SAID_RULE: AllowRule = { key: 'day_said', oneOf: DAY_SAID_VALUES };
+const LIST_DAY_SAID_RULE: AllowRule = { key: 'day_said', oneOf: LIST_DAY_SAID_VALUES };
+const NEXT_SAID_RULE: AllowRule = { key: 'next_said', boolean: true };
+const WEEKDAY_SAID_RULE: AllowRule = { key: 'weekday_said', oneOf: WEEKDAY_CODES };
+
 /**
  * Per-tool allowlist. A tool missing from this map logs `args={}`.
  * Deliberately absent keys: name, phone, email, description, notes, message,
@@ -42,13 +52,13 @@ const TRANSFER_REASONS = [
  */
 export const TOOL_LOG_ALLOWLIST: Readonly<Record<string, readonly AllowRule[]>> = {
   // tools/calendar.ts
-  list_available_dates: ['place', 'count', 'after'],
-  check_availability: ['date', 'place', 'duration'],
-  book_appointment: ['date', 'time', 'place', 'duration'],
+  list_available_dates: ['place', 'count', 'after', LIST_DAY_SAID_RULE, NEXT_SAID_RULE, WEEKDAY_SAID_RULE],
+  check_availability: ['date', 'place', 'duration', DAY_SAID_RULE, NEXT_SAID_RULE, WEEKDAY_SAID_RULE, 'time'],
+  book_appointment: ['date', 'time', 'place', 'duration', DAY_SAID_RULE, NEXT_SAID_RULE, WEEKDAY_SAID_RULE],
   save_contact: [],
   find_appointment: ['date'],
   cancel_appointment: ['event_id'],
-  reschedule_appointment: ['event_id', 'new_date', 'new_time', 'place', 'duration'],
+  reschedule_appointment: ['event_id', 'new_date', 'new_time', 'place', 'duration', DAY_SAID_RULE, NEXT_SAID_RULE, WEEKDAY_SAID_RULE],
   // tools/orders.ts
   record_order: ['quantity', 'center'],
   // tools/business.ts
@@ -107,7 +117,8 @@ export const scrubToolArgs = (
     if (!Object.prototype.hasOwnProperty.call(src, key)) continue;
     const v = safeValue(src[key]);
     if (v === undefined) continue;
-    if (typeof rule !== 'string' && !(typeof v === 'string' && rule.oneOf.includes(v))) continue;
+    if (typeof rule !== 'string' && 'oneOf' in rule && !(typeof v === 'string' && rule.oneOf.includes(v))) continue;
+    if (typeof rule !== 'string' && 'boolean' in rule && typeof v !== 'boolean') continue;
     out[key] = v;
   }
   return out;

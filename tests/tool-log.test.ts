@@ -62,6 +62,43 @@ assert.equal(looksLikeEmail('a@b.co'), true);
 assert.deepEqual(scrubToolArgs(null, ['date']), {});
 assert.equal(formatToolCall('not_a_tool', { date: '2026-11-24' }), '[tool] not_a_tool args={}');
 
+// ---- day_said / next_said / weekday_said: enum / boolean only, personal values never ----
+{
+  // A booking with every personal field and the day fields: exactly the
+  // non-personal ones, in the allowlist order.
+  const BOOK = {
+    name: 'Mock Client',
+    phone: '+15550000001',
+    email: 'client@example.com',
+    notes: 'rappelle-moi demain',
+    description: 'soin du visage',
+    date: '2026-12-09',
+    time: '10:00',
+    place: 'Mock_Place',
+    duration: 30,
+    day_said: 'wed',
+    next_said: false,
+  };
+  assert.equal(
+    formatToolCall('book_appointment', BOOK),
+    '[tool] book_appointment args={"date":"2026-12-09","time":"10:00","place":"Mock_Place","duration":30,"day_said":"wed","next_said":false}',
+  );
+  // Values off the enum / not a boolean are masked: the line then shows the
+  // model did not state a usable day.
+  assert.equal(
+    formatToolCall('check_availability', { day_said: 'next_tuesday', next_said: 'yes', weekday_said: 'mardi', date: '2026-12-09' }),
+    '[tool] check_availability args={"date":"2026-12-09"}',
+  );
+  assert.equal(formatToolCall('book_appointment', { day_said: '+15550000001' }), '[tool] book_appointment args={}');
+  // "none" is a list_available_dates value only.
+  assert.equal(formatToolCall('list_available_dates', { day_said: 'none' }), '[tool] list_available_dates args={"day_said":"none"}');
+  assert.equal(formatToolCall('check_availability', { day_said: 'none' }), '[tool] check_availability args={}');
+  // An unknown key is masked; #83's former `day` / `next_week` are not tool parameters any more.
+  assert.equal(formatToolCall('check_availability', { day_said: 'tue', next_said: true, foo: 'bar', day: 'tue', next_week: true }), '[tool] check_availability args={"day_said":"tue","next_said":true}');
+  // A tool missing from the map logs nothing.
+  assert.equal(formatToolCall('not_a_tool', { day_said: 'tue', next_said: true }), '[tool] not_a_tool args={}');
+}
+
 // ---- each tool logs exactly one [tool] line on a mock call ----
 
 let fetchBodies: unknown[] = [];
@@ -109,16 +146,20 @@ const cal = makeCalendarTools({
 
 nextResponse = { center: 'jerusalem', label: 'Jérusalem', dates: [] };
 assertOneLine(
-  await capture(() => run(cal.list_available_dates, { place: 'Mock_Place', count: 3, after: '2026-11-24' })),
+  await capture(() =>
+    run(cal.list_available_dates, { day_said: 'explicit_date', next_said: false, place: 'Mock_Place', count: 3, after: '2026-11-24' }),
+  ),
   'list_available_dates',
-  { place: 'Mock_Place', count: 3, after: '2026-11-24' },
+  { place: 'Mock_Place', count: 3, after: '2026-11-24', day_said: 'explicit_date', next_said: false },
 );
 
 nextResponse = { date: '2026-11-24', label: 'Jérusalem', available_slots: ['10:00'] };
 assertOneLine(
-  await capture(() => run(cal.check_availability, { date: '2026-11-24', place: 'Mock_Place', duration: 60 })),
+  await capture(() =>
+    run(cal.check_availability, { day_said: 'tue', next_said: false, date: '2026-11-24', place: 'Mock_Place', duration: 60, time: '10:00' }),
+  ),
   'check_availability',
-  { date: '2026-11-24', place: 'Mock_Place', duration: 60 },
+  { date: '2026-11-24', place: 'Mock_Place', duration: 60, day_said: 'tue', next_said: false, time: '10:00' },
 );
 
 nextResponse = { success: true, summary: 'ok' };
@@ -126,6 +167,9 @@ fetchBodies = [];
 assertOneLine(
   await capture(() =>
     run(cal.book_appointment, {
+      day_said: 'explicit_date',
+      next_said: false,
+      weekday_said: 'tue',
       name: 'Dana Levi',
       phone: '+972521234567',
       date: '2026-11-24',
@@ -133,11 +177,12 @@ assertOneLine(
       place: 'Mock_Place',
       description: 'soin du visage',
       email: 'dana@example.com',
+      notes: 'rappelle-moi demain',
       duration: 60,
     }),
   ),
   'book_appointment',
-  { date: '2026-11-24', time: '10:00', place: 'Mock_Place', duration: 60 },
+  { date: '2026-11-24', time: '10:00', place: 'Mock_Place', duration: 60, day_said: 'explicit_date', next_said: false, weekday_said: 'tue' },
 );
 // the log line is written before the HTTP call (the call itself still happens)
 assert.ok(fetchBodies.length >= 1);
@@ -169,6 +214,8 @@ nextResponse = { summary: 'ok' };
 assertOneLine(
   await capture(() =>
     run(cal.reschedule_appointment, {
+      day_said: 'wed',
+      next_said: true,
       event_id: 'evt_abc123',
       new_date: '2026-11-25',
       new_time: '11:30',
@@ -177,7 +224,7 @@ assertOneLine(
     }),
   ),
   'reschedule_appointment',
-  { event_id: 'evt_abc123', new_date: '2026-11-25', new_time: '11:30', place: 'Mock_Place', duration: 30 },
+  { event_id: 'evt_abc123', new_date: '2026-11-25', new_time: '11:30', place: 'Mock_Place', duration: 30, day_said: 'wed', next_said: true },
 );
 
 const orders = makeOrdersTools({ dialedPhone: '+15550000000', tenantUserId: '', getCallerPhone: () => '0521234567' });
@@ -276,7 +323,7 @@ assert.equal(formatListDates({ ...base, requested_date_open: true }), 'Prochaine
 nextResponse = { ...base, requested_date: '2026-11-24', requested_date_open: true };
 let out = '';
 await capture(async () => {
-  out = await run(cal.list_available_dates, { after: '2026-11-24' });
+  out = await run(cal.list_available_dates, { day_said: 'explicit_date', next_said: false, after: '2026-11-24' });
 });
 // The tool reads every date back with its weekday (fr: no language given).
 assert.equal(
@@ -285,7 +332,7 @@ assert.equal(
 );
 nextResponse = base;
 await capture(async () => {
-  out = await run(cal.list_available_dates, {});
+  out = await run(cal.list_available_dates, { day_said: 'none', next_said: false });
 });
 assert.equal(out, 'Prochaines dates ouvertes à Jérusalem : mardi 24 novembre 2026 (2026-11-24).');
 

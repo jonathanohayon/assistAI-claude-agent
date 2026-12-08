@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { withExplicitDay } from './helpers/day-said.js';
 
 // Mock web env only — no real host, no real secret.
 process.env['APP_URL'] = 'http://web.invalid';
@@ -38,7 +39,7 @@ const quiet = async <T>(fn: () => Promise<T>): Promise<T> => {
 };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const run = (tool: any, args: unknown) => quiet(() => tool.execute(args, {}) as Promise<string>);
+const run = (tool: any, args: unknown) => quiet(() => tool.execute(withExplicitDay(tool, args), {}) as Promise<string>);
 
 const cal = makeCalendarTools({
   dialedPhone: '+15550000000',
@@ -133,7 +134,10 @@ const NEUTRAL = 'Impossible pour le moment.';
 assert.equal(NEUTRAL_REFUSAL, NEUTRAL);
 
 answer(400, { error: 'date requise (YYYY-MM-DD)' });
-assert.equal(await run(cal.check_availability, { date: '', duration: 30 }), NEUTRAL);
+// An empty date no longer reaches the web (day_said = explicit_date needs a
+// date: refused locally, tests/day-said.test.ts); the web's refusal is
+// exercised with a dated call, its body mocked.
+assert.equal(await run(cal.check_availability, { date: '2030-01-07', duration: 30 }), NEUTRAL);
 answer(400, { error: 'center invalide. Valeurs : jerusalem, ashdod, natanya' });
 assert.equal(await run(cal.list_available_dates, {}), NEUTRAL);
 answer(400, { error: 'Téléphone requis' });
@@ -376,7 +380,7 @@ globalThis.fetch = (async (url: string) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     // A summary without the ISO date gets the booked day appended.
     assert.equal(
-      await (cal.book_appointment as any).execute(BOOK_ARGS, {}),
+      await (cal.book_appointment as any).execute(withExplicitDay(cal.book_appointment, BOOK_ARGS), {}),
       'ok Date : mardi 1er décembre 2026 (2026-12-01) à 10:00.',
     );
     await new Promise((r) => setTimeout(r, 10));

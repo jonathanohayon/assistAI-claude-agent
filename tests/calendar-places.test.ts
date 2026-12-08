@@ -7,6 +7,7 @@
 // refusals are spoken verbatim, a 7+ digit run still falls back to neutral.
 // Run with:  npx tsx tests/calendar-places.test.ts
 import assert from 'node:assert/strict';
+import { withExplicitDay } from './helpers/day-said.js';
 import { readFileSync } from 'node:fs';
 
 // Mock web env only — no real host, no real secret.
@@ -133,7 +134,7 @@ globalThis.fetch = (async (url: string, init?: RequestInit) => {
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const run = (tool: any, args: Record<string, unknown>): Promise<string> =>
-  silent(() => tool.execute(args, {}) as Promise<string>);
+  silent(() => tool.execute(withExplicitDay(tool, args), {}) as Promise<string>);
 const toolsWith = (places: { id: string; name: string }[]) =>
   makeCalendarTools({
     dialedPhone: '+15550000000',

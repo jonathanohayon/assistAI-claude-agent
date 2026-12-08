@@ -49,6 +49,19 @@ export const DAY_CODES = [
 ] as const;
 export type DayCode = (typeof DAY_CODES)[number];
 
+/**
+ * What the model states the caller SAID about the day (the calendar tools'
+ * required `day_said`): a day code of DAY_CODES, or "explicit_date" (the
+ * caller said a calendar date; the tool then takes `date`). Mapped onto
+ * resolveDay's day codes 1:1; "explicit_date" maps to a date-only (or
+ * weekday + date) request.
+ */
+export const DAY_SAID_VALUES = [...DAY_CODES, 'explicit_date'] as const;
+export type DaySaid = (typeof DAY_SAID_VALUES)[number];
+/** list_available_dates also takes "none": the caller named no day (a search from today, or from `after`). */
+export const LIST_DAY_SAID_VALUES = [...DAY_SAID_VALUES, 'none'] as const;
+export type ListDaySaid = (typeof LIST_DAY_SAID_VALUES)[number];
+
 export const WEEKDAY_CODES = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
 export type WeekdayCode = (typeof WEEKDAY_CODES)[number];
 

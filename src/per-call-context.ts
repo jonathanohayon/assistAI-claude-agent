@@ -85,31 +85,40 @@ function nowInZone(d: Date, timeZone: string): { dateFr: string; time: string; i
  * The two known wordings of the template line that told the model to compute
  * the YYYY-MM-DD date itself (the web default / stored templates, and this
  * worker's former default copy), byte for byte. Since the calendar tools take
- * the day the caller said (`day`) and compute the date, each is replaced at
- * render time by DAY_PARAM_SENTENCE. Exact-sentence match only: a template
- * holding neither sentence (or an edited variant) renders unchanged. Silent:
- * no log line, no event.
+ * the day the caller said (`day_said`, required) and compute the date, each
+ * is replaced at render time by DAY_SAID_SENTENCE, as is DAY_PARAM_SENTENCE
+ * (the previous replacement, which named the former optional `day`; a
+ * template may hold it). Exact-sentence match only: a template holding none
+ * of them (or an edited variant) renders unchanged. Silent: no log line, no
+ * event.
  */
 export const COMPUTE_DATE_SENTENCES: readonly string[] = [
   "Quand ton interlocuteur dit \"demain\", \"lundi prochain\", \"dans 2 semaines\", etc. → calcule la date YYYY-MM-DD à partir d'aujourd'hui ci-dessus AVANT d'appeler un tool. Ne demande JAMAIS la date complète, ce serait étrange (\"c'est quel jour aujourd'hui ?\").",
   "Quand la personne qui appelle dit \"demain\", \"lundi prochain\", \"dans 2 semaines\", etc. → calcule la date YYYY-MM-DD à partir d'aujourd'hui ci-dessus AVANT d'appeler un tool. Ne demande JAMAIS la date complète à la personne qui appelle, ce serait étrange (\"c'est quel jour aujourd'hui ?\").",
 ];
 
-/** What replaces a COMPUTE_DATE_SENTENCES sentence (also this worker's default line). */
+/** The previous replacement line (the optional `day` parameter): replaced too. */
 export const DAY_PARAM_SENTENCE =
   "Pour un jour dit par la personne (aujourd'hui, demain, un jour de la semaine), passe `day` au tool au lieu de calculer une date ; ne passe `date` que si la personne a dit une date précise. Ne demande JAMAIS la date complète, ce serait étrange (\"c'est quel jour aujourd'hui ?\").";
 
-/** The template with each COMPUTE_DATE_SENTENCES sentence replaced (see the shim note above). */
-export function withDayParamSentence(template: string): string {
+/** Every sentence the shim replaces, byte for byte. */
+export const REPLACED_DATE_SENTENCES: readonly string[] = [...COMPUTE_DATE_SENTENCES, DAY_PARAM_SENTENCE];
+
+/** What replaces each REPLACED_DATE_SENTENCES sentence (also this worker's default line, and the web default line to copy). */
+export const DAY_SAID_SENTENCE =
+  "Pour un jour dit par la personne, indique dans day_said ce que la personne a dit (today, tomorrow, day_after_tomorrow, mon…sun ; next_said = true si elle a dit « prochain ») au lieu de calculer une date ; ne passe `date` qu'avec day_said = explicit_date, quand la personne a dit une date précise. Ne demande JAMAIS la date complète, ce serait étrange (\"c'est quel jour aujourd'hui ?\").";
+
+/** The template with each REPLACED_DATE_SENTENCES sentence replaced (see the shim note above). */
+export function withDaySaidSentence(template: string): string {
   let out = template;
-  for (const old of COMPUTE_DATE_SENTENCES) out = out.replaceAll(old, () => DAY_PARAM_SENTENCE);
+  for (const old of REPLACED_DATE_SENTENCES) out = out.replaceAll(old, () => DAY_SAID_SENTENCE);
   return out;
 }
 
 // Fallback hardcodé si le web ne renvoie pas perCallContextTemplate
 // (ex. version /api/agent/config trop ancienne). Identique au default
 // côté web (lib/agent-prompt-defaults.ts DEFAULT_PER_CALL_CONTEXT_TEMPLATE),
-// except its date line, already DAY_PARAM_SENTENCE (the shim's output).
+// except its date line, already DAY_SAID_SENTENCE (the shim's output).
 export const FALLBACK_PCC_TEMPLATE = `
 ──────────────────────────────────────────
 **CONTEXTE TEMPOREL (Asia/Jerusalem)**
@@ -117,7 +126,7 @@ export const FALLBACK_PCC_TEMPLATE = `
 - Heure locale : {time}
 - Fuseau de référence : Asia/Jerusalem (toutes les dates et heures que tu manipules sont dans ce fuseau)
 
-Pour un jour dit par la personne (aujourd'hui, demain, un jour de la semaine), passe \`day\` au tool au lieu de calculer une date ; ne passe \`date\` que si la personne a dit une date précise. Ne demande JAMAIS la date complète, ce serait étrange ("c'est quel jour aujourd'hui ?").
+Pour un jour dit par la personne, indique dans day_said ce que la personne a dit (today, tomorrow, day_after_tomorrow, mon…sun ; next_said = true si elle a dit « prochain ») au lieu de calculer une date ; ne passe \`date\` qu'avec day_said = explicit_date, quand la personne a dit une date précise. Ne demande JAMAIS la date complète, ce serait étrange ("c'est quel jour aujourd'hui ?").
 ──────────────────────────────────────────
 
 ──────────────────────────────────────────
@@ -330,7 +339,7 @@ export function buildPerCallContext(
   const zone = callTimeZone(timeZone);
   const clock = nowInZone(now, zone);
   const callerHintBlock = buildCallerHintBlock(localFromNumber);
-  const rawTemplate = withDayParamSentence(templateOverride?.trim() || FALLBACK_PCC_TEMPLATE);
+  const rawTemplate = withDaySaidSentence(templateOverride?.trim() || FALLBACK_PCC_TEMPLATE);
   // The zone name the template states: only the template's own text (the
   // caller block is substituted later and never rewritten). The placeholder
   // first (templates written after it existed), then the old literal (stored

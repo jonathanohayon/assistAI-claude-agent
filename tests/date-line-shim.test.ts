@@ -1,9 +1,10 @@
 // The per-call context's "compute the date yourself" line is replaced at
-// render time by the "pass `day`" line (TEMPORARY shim in
+// render time by the "day_said" line (TEMPORARY shim in
 // src/per-call-context.ts, until the stored templates are edited in admin).
 //
 //  - exact-sentence match only, for the two known wordings (web default /
-//    stored, and the worker's former default copy);
+//    stored, and the worker's former default copy) AND the previous
+//    replacement (feat/day-resolver's "pass `day`" line), all → the newest;
 //  - a template holding neither sentence (or an edited variant) renders
 //    byte-identical to main (fixtures/date-line-shim-main.json, captured from
 //    main's buildPerCallContext);
@@ -15,7 +16,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
-const { buildPerCallContext, COMPUTE_DATE_SENTENCES, DAY_PARAM_SENTENCE, FALLBACK_PCC_TEMPLATE, withDayParamSentence } = await import(
+const { buildPerCallContext, COMPUTE_DATE_SENTENCES, DAY_PARAM_SENTENCE, DAY_SAID_SENTENCE, FALLBACK_PCC_TEMPLATE, REPLACED_DATE_SENTENCES, withDaySaidSentence } = await import(
   '../src/per-call-context.js'
 );
 
@@ -24,14 +25,38 @@ const WEB_SENTENCE =
   'Quand ton interlocuteur dit "demain", "lundi prochain", "dans 2 semaines", etc. → calcule la date YYYY-MM-DD à partir d\'aujourd\'hui ci-dessus AVANT d\'appeler un tool. Ne demande JAMAIS la date complète, ce serait étrange ("c\'est quel jour aujourd\'hui ?").';
 const WORKER_SENTENCE =
   'Quand la personne qui appelle dit "demain", "lundi prochain", "dans 2 semaines", etc. → calcule la date YYYY-MM-DD à partir d\'aujourd\'hui ci-dessus AVANT d\'appeler un tool. Ne demande JAMAIS la date complète à la personne qui appelle, ce serait étrange ("c\'est quel jour aujourd\'hui ?").';
-const NEW_SENTENCE =
+// feat/day-resolver's replacement line: now replaced in its turn.
+const DAY_PARAM_LINE =
   'Pour un jour dit par la personne (aujourd\'hui, demain, un jour de la semaine), passe `day` au tool au lieu de calculer une date ; ne passe `date` que si la personne a dit une date précise. Ne demande JAMAIS la date complète, ce serait étrange ("c\'est quel jour aujourd\'hui ?").';
+// The newest line (also the web default line to copy verbatim).
+const NEW_SENTENCE =
+  'Pour un jour dit par la personne, indique dans day_said ce que la personne a dit (today, tomorrow, day_after_tomorrow, mon…sun ; next_said = true si elle a dit « prochain ») au lieu de calculer une date ; ne passe `date` qu\'avec day_said = explicit_date, quand la personne a dit une date précise. Ne demande JAMAIS la date complète, ce serait étrange ("c\'est quel jour aujourd\'hui ?").';
 
 assert.deepEqual([...COMPUTE_DATE_SENTENCES], [WEB_SENTENCE, WORKER_SENTENCE]);
-assert.equal(DAY_PARAM_SENTENCE, NEW_SENTENCE);
-// The worker's own default already holds the new sentence, not the old one.
+assert.equal(DAY_PARAM_SENTENCE, DAY_PARAM_LINE);
+assert.deepEqual([...REPLACED_DATE_SENTENCES], [WEB_SENTENCE, WORKER_SENTENCE, DAY_PARAM_LINE]);
+assert.equal(DAY_SAID_SENTENCE, NEW_SENTENCE);
+// The worker's own default already holds the new sentence, none of the old ones.
 assert.ok(FALLBACK_PCC_TEMPLATE.includes(NEW_SENTENCE));
 assert.ok(!FALLBACK_PCC_TEMPLATE.includes('calcule la date'));
+assert.ok(!FALLBACK_PCC_TEMPLATE.includes(DAY_PARAM_LINE));
+// A template holding feat/day-resolver's line (a template copied from it):
+// exactly that sentence replaced by the newest, nothing else.
+{
+  const tpl = `Avant\n${DAY_PARAM_LINE}\nAprès ${DAY_PARAM_LINE}`;
+  assert.equal(withDaySaidSentence(tpl), `Avant\n${NEW_SENTENCE}\nAprès ${NEW_SENTENCE}`);
+  // Each old sentence alone → the newest, and the newest is a fixed point.
+  for (const old of [WEB_SENTENCE, WORKER_SENTENCE, DAY_PARAM_LINE]) assert.equal(withDaySaidSentence(`x ${old} y`), `x ${NEW_SENTENCE} y`);
+  assert.equal(withDaySaidSentence(`x ${NEW_SENTENCE} y`), `x ${NEW_SENTENCE} y`);
+  // A trailing-character edit of feat/day-resolver's line is not matched.
+  const edited = `x ${DAY_PARAM_LINE.slice(0, -1)} y`;
+  assert.equal(withDaySaidSentence(edited), edited);
+  // Rendered through buildPerCallContext: only the sentence differs.
+  const at = new Date('2026-12-08T03:52:00Z');
+  const withOld = buildPerCallContext('', `Heure {time}\n${DAY_PARAM_LINE}\n{caller_hint_block}`, 'fr', at).perCallContext;
+  const withNew = buildPerCallContext('', `Heure {time}\n${NEW_SENTENCE}\n{caller_hint_block}`, 'fr', at).perCallContext;
+  assert.equal(withOld, withNew);
+}
 
 const fx = JSON.parse(readFileSync(new URL('./fixtures/date-line-shim-main.json', import.meta.url), 'utf8')) as {
   templates: Record<string, string | null>;
@@ -43,8 +68,8 @@ assert.ok(fx.templates['workerVariantStored']!.includes(WORKER_SENTENCE));
 assert.equal(fx.templates['bothSentences']!.split(WEB_SENTENCE).length - 1, 2);
 for (const name of ['neither', 'neitherLong', 'editedVariant', 'sentenceTrailingEdit']) {
   const t = fx.templates[name]!;
-  assert.ok(!COMPUTE_DATE_SENTENCES.some((s: string) => t.includes(s)), `${name} holds neither sentence`);
-  assert.equal(withDayParamSentence(t), t, `${name}: untouched`);
+  assert.ok(!REPLACED_DATE_SENTENCES.some((s: string) => t.includes(s)), `${name} holds none of the sentences`);
+  assert.equal(withDaySaidSentence(t), t, `${name}: untouched`);
 }
 assert.ok(fx.templates['editedVariant']!.includes('Quand ton interlocutrice dit'), 'an edited variant');
 assert.ok(fx.templates['sentenceTrailingEdit']!.includes(WEB_SENTENCE.slice(0, -1)), 'the sentence minus its last character');
