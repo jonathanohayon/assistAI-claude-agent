@@ -1,3 +1,4 @@
+import { callIdFromRoomName, currentCallId } from './session-context.js';
 import { webPost } from './web-api.js';
 
 /**
@@ -29,6 +30,18 @@ export interface CallUsage {
   /** Lets the web resolve the tenant: web userId, or the called number (SIP). */
   userId?: string | undefined;
   toNumber?: string | undefined;
+}
+
+/**
+ * Call id of the usage event: the SAME hashed id every other event of the call
+ * carries (remote-log metadata.callId, x-call-id, the calls/end `callId`, so
+ * calls.call_id on the web). Never the raw room name: the web joins this event
+ * to its calls row on that id, and a SIP room name embeds the caller's number.
+ * Outside the call's session context (a teardown callback run from another
+ * async chain), the same function computes the same id from the room name.
+ */
+export function usageCallId(roomName: string | undefined): string {
+  return currentCallId() ?? callIdFromRoomName(roomName ?? 'call');
 }
 
 export function buildUsagePayload(u: CallUsage): Record<string, unknown> | null {
