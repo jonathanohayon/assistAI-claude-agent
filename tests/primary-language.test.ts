@@ -170,11 +170,13 @@ assert.deepEqual(changedForFr, [], 'fr: no setting changes');
 // ── 4. Source guards: the readers and their fallbacks are the ones above ──
 const agentSrc = readFileSync(new URL('../agent.ts', import.meta.url), 'utf8');
 const count = (s: string) => agentSrc.split(s).length - 1;
-assert.equal(count("cfg.primaryLanguage ?? 'fr'"), 7, "agent.ts: seven 'fr' fallbacks");
+// Six since the turn reports to the decommissioned vox service were removed
+// (their `language` field was the seventh reader; it reached no call setting).
+assert.equal(count("cfg.primaryLanguage ?? 'fr'"), 6, "agent.ts: six 'fr' fallbacks");
 assert.equal(count("cfg.primaryLanguage ?? 'en'"), 0, "agent.ts: no 'en' fallback");
 assert.equal(count('callerLanguageOf('), 1, 'agent.ts: one callerLanguage source (voice + lead)');
-assert.equal(count('cfg.primaryLanguage'), 14, 'agent.ts: no reader outside this table');
-// The 14th: the provider-refusal message picks its recording with its own
+assert.equal(count('cfg.primaryLanguage'), 13, 'agent.ts: no reader outside this table');
+// The 13th: the provider-refusal message picks its recording with its own
 // 'fr' fallback (src/refusal-message.ts refusalLanguage, tests/refusal-message.test.ts).
 // B: built per provider (the one that refused last), same language reader.
 assert.equal(count('createRefusalMessage({\n        provider,\n        primaryLanguage: cfg.primaryLanguage,'), 1, 'agent.ts: refusal message language');

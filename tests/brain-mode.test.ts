@@ -20,7 +20,7 @@ import {
   urlHost,
 } from '../src/brain-mode.js';
 import { stallLine } from '../src/agent-webhook.js';
-import { askClientAgent, isVoxToolCall } from '../src/client-agent.js';
+import { askClientAgent } from '../src/client-agent.js';
 import { createAgentPool } from '../src/net/agent-post.js';
 import { callIdFromRoomName } from '../src/session-context.js';
 import { DEFAULT_VOICE_PROFILE, mapOpenAI } from '../src/voice-profile.js';
@@ -148,50 +148,42 @@ const ask: typeof askClientAgent = (w, r, o = {}) =>
   const legacy = { url: 'https://legacy.example.test/hook', secret: 'legacy-secret' };
   const lead = { url: AGENT_URL, secret: SECRET, mode: 'lead' as const };
   const voice = { url: AGENT_URL, mode: 'voice' as const };
-  const e = {};
   // no clientAgent: exactly the previous selection
-  assert.deepEqual(selectBrainPlan({}, e), { plan: { kind: 'own' }, overridesLegacyWebhook: false });
-  const leg = selectBrainPlan({ agentWebhook: legacy }, e);
+  assert.deepEqual(selectBrainPlan({}), { plan: { kind: 'own' }, overridesLegacyWebhook: false });
+  const leg = selectBrainPlan({ agentWebhook: legacy });
   assert.equal(leg.plan.kind, 'verbatim');
   assert.equal(leg.plan.kind === 'verbatim' && leg.plan.contract, 'legacy');
   assert.equal(leg.plan.kind === 'verbatim' && leg.plan.endpoint, legacy, 'legacy endpoint passed as the same object');
   assert.equal(leg.overridesLegacyWebhook, false);
   // clientAgent lead / voice
-  assert.deepEqual(selectBrainPlan({ clientAgent: lead }, e), {
+  assert.deepEqual(selectBrainPlan({ clientAgent: lead }), {
     plan: { kind: 'tool', source: 'client_agent', endpoint: { url: AGENT_URL, secret: SECRET } },
     overridesLegacyWebhook: false,
   });
-  assert.deepEqual(selectBrainPlan({ clientAgent: voice }, e), {
+  assert.deepEqual(selectBrainPlan({ clientAgent: voice }), {
     plan: { kind: 'verbatim', contract: 'client_agent', endpoint: { url: AGENT_URL } },
     overridesLegacyWebhook: false,
   });
   // clientAgent wins over the legacy webhook, and says so
-  const both = selectBrainPlan({ clientAgent: lead, agentWebhook: legacy }, e);
+  const both = selectBrainPlan({ clientAgent: lead, agentWebhook: legacy });
   assert.equal(both.plan.kind === 'tool' && both.plan.endpoint.url, AGENT_URL);
   assert.equal(both.overridesLegacyWebhook, true);
-  const bothV = selectBrainPlan({ clientAgent: voice, agentWebhook: legacy }, e);
+  const bothV = selectBrainPlan({ clientAgent: voice, agentWebhook: legacy });
   assert.equal(bothV.plan.kind === 'verbatim' && bothV.plan.contract, 'client_agent');
   assert.equal(bothV.overridesLegacyWebhook, true);
-  // tamaravox keeps #31's behaviour, clientAgent never applies
-  const vox = { voxAgentId: 'agent-1', agentWebhook: legacy, clientAgent: voice };
-  assert.deepEqual(selectBrainPlan(vox, e), { plan: { kind: 'tool', source: 'vox', endpoint: legacy }, overridesLegacyWebhook: false });
-  assert.equal(isVoxToolCall(vox, e), true);
-  const voxV = selectBrainPlan(vox, { VOX_VERBATIM: '1' });
-  assert.equal(voxV.plan.kind === 'verbatim' && voxV.plan.contract, 'legacy', 'VOX_VERBATIM rollback unchanged');
-  assert.deepEqual(selectBrainPlan({ voxAgentId: 'agent-1', clientAgent: lead }, e), { plan: { kind: 'own' }, overridesLegacyWebhook: false });
 
   // "voice" (and legacy) = verbatim = create_response off; "lead" keeps it on.
   const ctx = (webhookMode: boolean) => ({ model: 'gpt-realtime-2', speed: 1, primaryLanguage: 'en', webhookMode });
   const td = (p: ReturnType<typeof selectBrainPlan>['plan']) =>
     mapOpenAI(DEFAULT_VOICE_PROFILE, ctx(p.kind === 'verbatim')).turnDetection['create_response'];
-  assert.equal(td(selectBrainPlan({ clientAgent: voice }, e).plan), false, 'voice → create_response off');
-  assert.equal(td(selectBrainPlan({ clientAgent: lead }, e).plan), true, 'lead → create_response on');
-  assert.equal(td(selectBrainPlan({}, e).plan), true, 'own brain unchanged');
+  assert.equal(td(selectBrainPlan({ clientAgent: voice }).plan), false, 'voice → create_response off');
+  assert.equal(td(selectBrainPlan({ clientAgent: lead }).plan), true, 'lead → create_response on');
+  assert.equal(td(selectBrainPlan({}).plan), true, 'own brain unchanged');
 }
 
 // ── 3. "lead": the tool, pointed at clientAgent.url, web contract, signature ─
 {
-  const sel = selectBrainPlan({ clientAgent: { url: AGENT_URL, secret: SECRET, mode: 'lead' } }, {});
+  const sel = selectBrainPlan({ clientAgent: { url: AGENT_URL, secret: SECRET, mode: 'lead' } });
   assert.ok(sel.plan.kind === 'tool');
   seen.length = 0;
   const tool = makeClientAgentTools({
@@ -276,7 +268,7 @@ const ask: typeof askClientAgent = (w, r, o = {}) =>
 
 // ── 4. "voice": verbatim, answer spoken, opening line ─────────────────────
 {
-  const sel = selectBrainPlan({ clientAgent: { url: AGENT_URL, secret: SECRET, mode: 'voice' } }, {});
+  const sel = selectBrainPlan({ clientAgent: { url: AGENT_URL, secret: SECRET, mode: 'voice' } });
   assert.ok(sel.plan.kind === 'verbatim');
   const endpoint = sel.plan.endpoint;
   agentReply = (_r, res) => {

@@ -10,7 +10,6 @@ import type { JobContext } from '@livekit/agents';
 
 process.env['INTERNAL_SECRET'] = 'mock-internal-secret';
 process.env['APP_URL'] = 'http://web.test';
-delete process.env['TAMARAVOX_URL'];
 
 const { fetchConfig } = await import('../src/config-fetcher.js');
 const { detectOrigin, voiceTestOf } = await import('../src/origin.js');

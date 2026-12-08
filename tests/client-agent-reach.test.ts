@@ -306,7 +306,7 @@ assert.equal(clientAgentReachLogLine(false, undefined), '[client-agent] reached=
   assert.doesNotMatch(campaign, /clientAgentReached|connectorRoute/, 'campaign-result payload untouched');
   const agent = readFileSync(new URL('../agent.ts', import.meta.url), 'utf8');
   assert.match(agent, /callEndExtras\(reached, cfg\.connectorRoute\)/, 'agent.ts passes the extras to postCallEnd');
-  assert.match(agent, /\.\.\.\(clientAgentLead \? \{ reach: clientAgentReach \} : \{\}\)/, 'only T5c lead is tracked, not tamaravox');
+  assert.match(agent, /\.\.\.\(clientAgentLead \? \{ reach: clientAgentReach \} : \{\}\)/, 'only T5c lead is tracked');
   assert.equal((agent.match(/reach: clientAgentReach,/g) ?? []).length, 2, 'voice turns and the opening are tracked');
 }
 

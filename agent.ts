@@ -56,7 +56,6 @@ import { chooseSessionVoice, logSessionVoice } from './src/voice-resolution.js';
 import { readStoredVoice } from './src/voice-contract.js';
 import { reportUsage } from './src/usage-report.js';
 import { classifyRealtimeError, createFatalGate, geminiErrorCode } from './src/realtime-errors.js';
-import { reportTurn } from './src/vox-config.js';
 import { fetchConfig, isFallbackConfig } from './src/config-fetcher.js';
 import { ownerChannelBlock, ownerChannelLogLine, ownerChannelServed } from './src/owner-channel.js';
 import { ConfigRefusedError } from './src/config-refusal.js';
@@ -123,7 +122,7 @@ import type {
 import { makeBusinessTools } from './tools/business.js';
 import { makeCalendarTools } from './tools/calendar.js';
 import { demoFallbackWarnings } from './src/demo-fallback-warning.js';
-import { makeClientAgentTools, type ClientAgentToolDeps } from './tools/client-agent.js';
+import { makeClientAgentTools } from './tools/client-agent.js';
 import {
   clientAgentOpening,
   createVoiceTurnQueue,
@@ -298,14 +297,10 @@ export default defineAgent<ProcessUserData>({
     // Quand le tenant a branché son propre agent, le modèle Realtime cesse
     // d'être le cerveau : il transcrit et il parle, et chaque tour part vers
     // le endpoint du client. Absent → comportement historique intact.
-    // Brain selection (src/brain-mode.ts): tamaravox keeps #31's behaviour;
-    // T5c clientAgent ("lead" = tool, "voice" = verbatim) wins over the legacy
-    // agentWebhook; no clientAgent → exactly the previous selection.
+    // Brain selection (src/brain-mode.ts): T5c clientAgent ("lead" = tool,
+    // "voice" = verbatim) wins over the legacy agentWebhook; no clientAgent →
+    // exactly the previous selection.
     const { plan: brainPlan, overridesLegacyWebhook } = selectBrainPlan(cfg);
-    // tamaravox tool mode (src/client-agent.ts): Tamara stays the brain and
-    // the client's agent is the ask_client_agent tool. Only for tamaravox
-    // configs; then the legacy verbatim mode below is OFF for this call.
-    const voxToolMode = brainPlan.kind === 'tool' && brainPlan.source === 'vox';
     // T5c "lead": same tool, pointed at clientAgent.url.
     const clientAgentLead = brainPlan.kind === 'tool' && brainPlan.source === 'client_agent';
     const toolEndpoint = brainPlan.kind === 'tool' ? brainPlan.endpoint : undefined;
@@ -315,12 +310,9 @@ export default defineAgent<ProcessUserData>({
     const clientAgentVoice = brainPlan.kind === 'verbatim' && brainPlan.contract === 'client_agent';
     // Connectors B3: whether this call reached the T5c clientAgent, sent as
     // `clientAgentReached` in /api/calls/end (src/client-agent-reach.ts).
-    // Only T5c lead/voice record into it: tamaravox and the legacy webhook
-    // never do, so their payloads are unchanged.
+    // Only T5c lead/voice record into it: the legacy webhook never does, so
+    // its payloads are unchanged.
     const clientAgentReach = createClientAgentReachTracker();
-    if (voxToolMode) {
-      console.log(`[client_agent] tool mode → ${toolEndpoint!.url}`);
-    }
     if (clientAgentLead) {
       console.log(`[client_agent] lead mode → ${urlHost(toolEndpoint!.url)}`);
     }
@@ -1047,19 +1039,6 @@ export default defineAgent<ProcessUserData>({
           console.log(
             `[webhook_agent] turn ${turnId} → ${result.reply ? 'ok' : result.failure} in ${result.elapsedMs}ms`,
           );
-
-          reportTurn({
-            agentId: cfg.voxAgentId ?? '',
-            callId: ctx.room.name ?? 'call',
-            turnId,
-            elapsedMs: result.elapsedMs,
-            ok: Boolean(result.reply),
-            ...(result.failure ? { failure: result.failure } : {}),
-            ...(result.status ? { status: result.status } : {}),
-            language: cfg.primaryLanguage ?? 'fr',
-            transcript: text,
-            ...(result.reply ? { reply: result.reply } : {}),
-          });
 
           if (result.reply) {
             await speakVerbatim(result.reply);
@@ -1830,7 +1809,6 @@ export default defineAgent<ProcessUserData>({
     const ownerBlock = ownerChannelBlock({
       originKind: origin.kind,
       hasOwnerChannel: cfg.hasOwnerChannel,
-      voxAgentId: cfg.voxAgentId,
     });
     const PER_CALL_CONTEXT = [basePerCallContext, loyaltyLine, ownerBlock].filter(Boolean).join('\n\n');
     {
@@ -1878,23 +1856,16 @@ export default defineAgent<ProcessUserData>({
     //     du chatCtx comme system message.
     //   - greetingInstructions : phrase d'accueil littérale.
     // Loggé une seule fois par session — taille typique 8-12kB metadata.
-    // tamaravox tool mode only: aitamara calls get no extra tool.
-    // T5c "lead": the same tool, pointed at clientAgent.url (no tamaravox
-    // monitoring: that is for tamaravox agents only).
+    // T5c "lead" only: the ask_client_agent tool, pointed at clientAgent.url.
     const clientAgentTools =
-      (voxToolMode || clientAgentLead) && toolEndpoint
+      clientAgentLead && toolEndpoint
         ? makeClientAgentTools({
             webhook: toolEndpoint,
             getCallId: () => currentCallId() ?? 'call',
-            // T5c "lead" only: tamaravox tool calls are not tracked.
             ...(clientAgentLead ? { reach: clientAgentReach } : {}),
             // #64's owner-channel rule for the "no answer" text: without a
-            // channel, never offer a message. vox.aitamara.com connectors run
-            // the client_agent path (clientAgentLead) and get it. voxToolMode
-            // is the LEGACY tamaravox project only (a config carrying
-            // voxAgentId, which the aitamara web never serves: src/brain-mode.ts
-            // selectBrainPlan): out of scope, today's text kept.
-            hasOwnerChannel: voxToolMode ? true : cfg.hasOwnerChannel,
+            // channel, never offer a message.
+            hasOwnerChannel: cfg.hasOwnerChannel,
             // The same language as "voice", never an "en" default.
             getLanguage: callerLanguage,
             getCallerSaid: async () => {
@@ -1932,19 +1903,6 @@ export default defineAgent<ProcessUserData>({
                 cancelled = true;
               };
             },
-            ...(voxToolMode ? { onResult: (r: Parameters<NonNullable<ClientAgentToolDeps['onResult']>>[0]) =>
-              reportTurn({
-                agentId: cfg.voxAgentId ?? '',
-                callId: currentCallId() ?? 'call',
-                turnId: r.turnId,
-                elapsedMs: r.elapsedMs,
-                ok: Boolean(r.answer),
-                ...(r.failure ? { failure: r.failure } : {}),
-                ...(r.status ? { status: r.status } : {}),
-                language: r.language,
-                transcript: r.callerSaid || r.question,
-                ...(r.answer ? { reply: r.answer } : {}),
-              }) } : {}),
           })
         : {};
 

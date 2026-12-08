@@ -34,9 +34,6 @@ import {
 } from './config-refusal.js';
 import { FALLBACK_GREETING, FALLBACK_INSTRUCTIONS } from './fallback-persona.js';
 import { remoteLog } from './remote-log.js';
-import { fetchVoxConfigByPhone, voxInstructions } from './vox-config.js';
-import { voxToolModeEnabled } from './client-agent.js';
-import { voxBrainInstructions } from './vox-brain.js';
 import { webGet } from './web-api.js';
 import { parseClientProfile } from './client-profile.js';
 import { DEFAULT_TIME_ZONE, validTimeZone } from './per-call-context.js';
@@ -245,44 +242,6 @@ export async function fetchConfig(
   origin: SessionOrigin,
   opts: { caller?: string; voiceTest?: VoiceTestSession | null } = {},
 ): Promise<FetchedConfig> {
-  // ── Tamara d'abord, pour les numéros qui lui appartiennent ───────────
-  // La voix se règle désormais côté Tamara : un agent est un cerveau texte et
-  // arrive sans voix. On interroge donc Tamara AVANT le tenant, et on ne
-  // retombe sur le chemin historique que si le numéro lui est inconnu — ce
-  // qui reste le cas de la majorité des appels.
-  if (origin.kind === 'sip') {
-    const vox = await fetchVoxConfigByPhone(origin.calledNumber);
-    if (vox) {
-      console.log(
-        `[config] agent Tamara « ${vox.name} » (${vox.id}) pour ${origin.calledNumber}`,
-      );
-      return {
-        // Tool mode (default): Tamara is the brain, the client's agent is the
-        // ask_client_agent tool. VOX_VERBATIM=1: legacy diction-only prompt.
-        instructions: voxToolModeEnabled() ? voxBrainInstructions(vox) : voxInstructions(vox),
-        greetingInstructions: '',
-        agentName: vox.name,
-        model: REALTIME_CONFIG.model,
-        voice: vox.voice,
-        speed: vox.speed,
-        maxResponseTokens: 220,
-        noiseReductionLevel: DEFAULT_NOISE_REDUCTION_LEVEL,
-        greetingFallbackTemplate: '',
-        // Un agent Tamara n'utilise aucun tool du tenant : son cerveau est
-        // ailleurs et ne connaît ni notre agenda ni notre CRM.
-        features: {
-          calendar: false,
-          crm: false,
-          whatsapp_confirm: false,
-          whatsapp_recap: false,
-        },
-        primaryLanguage: vox.primaryLanguage,
-        agentWebhook: vox.agentWebhook,
-        voxAgentId: vox.id,
-      };
-    }
-  }
-
   if (!process.env['APP_URL']) {
     console.warn('[config] APP_URL not set, using the neutral fallback');
     return fallback(origin, 'app_url_unset', 'APP_URL not set');
