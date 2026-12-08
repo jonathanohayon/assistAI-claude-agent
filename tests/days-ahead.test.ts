@@ -127,11 +127,11 @@ for (const [, instant] of cases) {
 
 // ── 5. Auto-append and in-place substitution ──
 const CALLER = '0500000000';
-const MAIN_FALLBACK_SHA256 = '763b3f80d187a6652e3c174052c13f766997f82f6449f4149a0f1417eb2b950c';
+const MAIN_FALLBACK_SHA256 = '3fb46facfd97ea2edbab2784780821456e4b12a6f582027cb31e0446752ae1b5';
 assert.equal(
   createHash('sha256').update(FALLBACK_PCC_TEMPLATE).digest('hex'),
   MAIN_FALLBACK_SHA256,
-  'the fallback template is pinned (changed on purpose: caller-neutral wording, fix/caller-neutral-wording)',
+  'the fallback template is pinned (changed on purpose: caller-neutral wording, fix/caller-neutral-wording; the day-param date line, feat/day-resolver)',
 );
 
 /** main's assembly (verbatim replace chain) with main's clock formats, for a fixed instant. */

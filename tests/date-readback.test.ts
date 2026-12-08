@@ -63,6 +63,8 @@ const toolsFor = (language: unknown, timeZone: unknown = JERUSALEM) =>
     features: { calendar: true, crm: false },
     language,
     timeZone,
+    // Fixed clock (the incident instant): the dates below are never "past".
+    now: () => new Date('2026-12-08T02:48:00Z'),
   });
 
 // The incident: 2026-12-08T02:48:00Z = Tuesday 04:48 in Jerusalem.
@@ -308,29 +310,32 @@ for (const lang of [undefined, 'fr', 'he', 'en', 'de']) {
 }
 assert.equal(new Set(recorded).size, 1, 'url + headers + body identical for every language / zone');
 
-// ---- tool descriptions + parameter schemas: byte-identical to main ----
+// ---- tool descriptions + parameter schemas: pinned ----
+// The four date tools changed on purpose with feat/day-resolver (optional
+// day / next_week / time parameters, `date` optional, the DAY_HINT sentence):
+// tests/day-resolver-tools.test.ts checks that diff against main's schemas.
 
 const PINS: Record<string, string> = {
-  'none/book_appointment': 'e198ef1f03db7bb3bd70ba492ccd3d35b15c01689bb158d985c6453a795b59d0',
+  'none/book_appointment': '42ee8da421bc3ab3f36779738c3954569c49b1bd56fdeda9493d2871e642cc0f',
   'none/cancel_appointment': 'ae43204b0c8e8da4b25bf3693ae1ba6780fe76877428326b24de0eaf00fcda4f',
-  'none/check_availability': 'fe0cee94bdf0e5752d5a2b321fc55f4d9a22e1e2660cac97b5157d52bf5d4deb',
+  'none/check_availability': 'd0f534d7e05f92df062025eae8a1a905d759bf18f5530f2f25d274e20216b9b1',
   'none/find_appointment': '10426a500b033da9e7c757c0c41770aea27a8befba121c114d9d502397394989',
-  'none/list_available_dates': 'f5af606c94f3b43de3b70f42418bb0fb5be2dbc1a61859462e97df6ebc4a6901',
-  'none/reschedule_appointment': '5f5473d40d9f28a996ec494ec03c54cb4ffa8a01af7670e2c5d8e268c91b1d34',
+  'none/list_available_dates': '5bdb25e71d4c705df353233073f10ca5740cc7381446e07b015e5aebfd0cfb41',
+  'none/reschedule_appointment': 'f95760f90d4e684f150ef12bf7395014b38d2e4abb1e9351a49006308354b2ca',
   'none/save_contact': '9dad5231e3eaf1571a84b54e3814956bc126bb081ce19bed26e9891ab318a41c',
-  'one/book_appointment': '864b431b3a2fc1179d50072440dcde1e9f8b9accaa2490ef111758759ec0f069',
+  'one/book_appointment': '3474a8c0bc39712f282a2bb98e714a9b3d719e7a994af669306829b2d72b2030',
   'one/cancel_appointment': 'ae43204b0c8e8da4b25bf3693ae1ba6780fe76877428326b24de0eaf00fcda4f',
-  'one/check_availability': 'bd53cad54d135bce7d1dc36be2d448cf7786e666e95186594bcd4cb94c6ca405',
+  'one/check_availability': '13e75b43e783512f1411e9825112531be169ac98460e46f95feec144d90a8676',
   'one/find_appointment': '10426a500b033da9e7c757c0c41770aea27a8befba121c114d9d502397394989',
-  'one/list_available_dates': '51cad6adfdb252175f1b40588d417929f0c666d9e8181cf06fa1d27e238b53f8',
-  'one/reschedule_appointment': '81a9b25ac333d740c7ff0c7b770e8a0a6112699bcb96cc6591d7ba7ea921d54d',
+  'one/list_available_dates': '600accb0eff99e9ae3d272c2ca68f08bb2c38c980eefdf010a847ded33234bf3',
+  'one/reschedule_appointment': 'ec3855cae1ea612d54520dbf92d5e2aa844a07356364abd0a8324c7872ed0938',
   'one/save_contact': '9dad5231e3eaf1571a84b54e3814956bc126bb081ce19bed26e9891ab318a41c',
-  'two/book_appointment': '04ff62556044b393441945e875cee33ee11848aeb1b5f3bf88ea4351a0267024',
+  'two/book_appointment': 'efe202318091d443a6619f19d9a1cdeecd1edc2e4ca15aab9377c35b00837eea',
   'two/cancel_appointment': 'ae43204b0c8e8da4b25bf3693ae1ba6780fe76877428326b24de0eaf00fcda4f',
-  'two/check_availability': 'dd3d3a03a16a81fc34aa1fd406588fb233a7d9cc6c5772738cbe49a181ef5aed',
+  'two/check_availability': '9ad34e9960735ca4ae05b2cd8b0f9eca2727ac176271987aa968ab571b51ed14',
   'two/find_appointment': '10426a500b033da9e7c757c0c41770aea27a8befba121c114d9d502397394989',
-  'two/list_available_dates': '5883ec57b081902cebf6ccd988d3969fc132c4357f00605892e005eac2204f0b',
-  'two/reschedule_appointment': '631748eda18a12dc243b8cc7739ccc6f052b55eb4f7e048d54abcd92008d9e43',
+  'two/list_available_dates': 'e740ba8ad1db9edb5f0cfbc60dbecff9ae65235f0647d7a8c941fdb7006aab51',
+  'two/reschedule_appointment': '7c4062b7f7967bca849e8b8c9db41f36743da57970702c44cdebde5c9d8a135a',
   'two/save_contact': '9dad5231e3eaf1571a84b54e3814956bc126bb081ce19bed26e9891ab318a41c',
 };
 const PLACE_SETS = {

@@ -1,0 +1,4603 @@
+{
+ "note": "Captured from origin/main ab7d3fe tools/calendar.ts (mock data only): date-only tool calls and the exact requests main sent.",
+ "cases": [
+  {
+   "id": "000",
+   "tool": "check_availability",
+   "places": [],
+   "args": {
+    "date": "2026-12-08",
+    "place": null,
+    "duration": 45
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2026-12-08\",\"location\":null,\"duration\":45}"
+    }
+   ]
+  },
+  {
+   "id": "001",
+   "tool": "check_availability",
+   "places": [],
+   "args": {
+    "date": "2026-12-08"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2026-12-08\",\"location\":null,\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "002",
+   "tool": "book_appointment",
+   "places": [],
+   "args": {
+    "name": "Mock Client",
+    "date": "2026-12-08",
+    "time": "10:00",
+    "place": null,
+    "duration": 30,
+    "description": "Mock service",
+    "email": "mock@example.com"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000001\",\"date\":\"2026-12-08\",\"time\":\"10:00\",\"location\":null,\"description\":\"Mock service\",\"email\":\"mock@example.com\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "003",
+   "tool": "book_appointment",
+   "places": [],
+   "args": {
+    "name": "Mock Client",
+    "phone": "+15550000002",
+    "date": "2026-12-08",
+    "time": "10:00",
+    "place": null
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000002\",\"date\":\"2026-12-08\",\"time\":\"10:00\",\"location\":null,\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "004",
+   "tool": "reschedule_appointment",
+   "places": [],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2026-12-08",
+    "new_time": "11:00",
+    "place": null,
+    "duration": 60
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2026-12-08\",\"newTime\":\"11:00\",\"location\":null,\"duration\":60}"
+    }
+   ]
+  },
+  {
+   "id": "005",
+   "tool": "reschedule_appointment",
+   "places": [],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2026-12-08",
+    "new_time": "11:00"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2026-12-08\",\"newTime\":\"11:00\",\"location\":null}"
+    }
+   ]
+  },
+  {
+   "id": "006",
+   "tool": "list_available_dates",
+   "places": [],
+   "args": {
+    "place": null,
+    "count": 5,
+    "after": "2026-12-08"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":null,\"count\":5,\"after\":\"2026-12-08\"}"
+    }
+   ]
+  },
+  {
+   "id": "007",
+   "tool": "check_availability",
+   "places": [],
+   "args": {
+    "date": "2026-12-09",
+    "place": null,
+    "duration": 45
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2026-12-09\",\"location\":null,\"duration\":45}"
+    }
+   ]
+  },
+  {
+   "id": "008",
+   "tool": "check_availability",
+   "places": [],
+   "args": {
+    "date": "2026-12-09"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2026-12-09\",\"location\":null,\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "009",
+   "tool": "book_appointment",
+   "places": [],
+   "args": {
+    "name": "Mock Client",
+    "date": "2026-12-09",
+    "time": "10:00",
+    "place": null,
+    "duration": 30,
+    "description": "Mock service",
+    "email": "mock@example.com"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000001\",\"date\":\"2026-12-09\",\"time\":\"10:00\",\"location\":null,\"description\":\"Mock service\",\"email\":\"mock@example.com\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "010",
+   "tool": "book_appointment",
+   "places": [],
+   "args": {
+    "name": "Mock Client",
+    "phone": "+15550000002",
+    "date": "2026-12-09",
+    "time": "10:00",
+    "place": null
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000002\",\"date\":\"2026-12-09\",\"time\":\"10:00\",\"location\":null,\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "011",
+   "tool": "reschedule_appointment",
+   "places": [],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2026-12-09",
+    "new_time": "11:00",
+    "place": null,
+    "duration": 60
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2026-12-09\",\"newTime\":\"11:00\",\"location\":null,\"duration\":60}"
+    }
+   ]
+  },
+  {
+   "id": "012",
+   "tool": "reschedule_appointment",
+   "places": [],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2026-12-09",
+    "new_time": "11:00"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2026-12-09\",\"newTime\":\"11:00\",\"location\":null}"
+    }
+   ]
+  },
+  {
+   "id": "013",
+   "tool": "list_available_dates",
+   "places": [],
+   "args": {
+    "place": null,
+    "count": 5,
+    "after": "2026-12-09"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":null,\"count\":5,\"after\":\"2026-12-09\"}"
+    }
+   ]
+  },
+  {
+   "id": "014",
+   "tool": "check_availability",
+   "places": [],
+   "args": {
+    "date": "2026-12-10",
+    "place": null,
+    "duration": 45
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2026-12-10\",\"location\":null,\"duration\":45}"
+    }
+   ]
+  },
+  {
+   "id": "015",
+   "tool": "check_availability",
+   "places": [],
+   "args": {
+    "date": "2026-12-10"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2026-12-10\",\"location\":null,\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "016",
+   "tool": "book_appointment",
+   "places": [],
+   "args": {
+    "name": "Mock Client",
+    "date": "2026-12-10",
+    "time": "10:00",
+    "place": null,
+    "duration": 30,
+    "description": "Mock service",
+    "email": "mock@example.com"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000001\",\"date\":\"2026-12-10\",\"time\":\"10:00\",\"location\":null,\"description\":\"Mock service\",\"email\":\"mock@example.com\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "017",
+   "tool": "book_appointment",
+   "places": [],
+   "args": {
+    "name": "Mock Client",
+    "phone": "+15550000002",
+    "date": "2026-12-10",
+    "time": "10:00",
+    "place": null
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000002\",\"date\":\"2026-12-10\",\"time\":\"10:00\",\"location\":null,\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "018",
+   "tool": "reschedule_appointment",
+   "places": [],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2026-12-10",
+    "new_time": "11:00",
+    "place": null,
+    "duration": 60
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2026-12-10\",\"newTime\":\"11:00\",\"location\":null,\"duration\":60}"
+    }
+   ]
+  },
+  {
+   "id": "019",
+   "tool": "reschedule_appointment",
+   "places": [],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2026-12-10",
+    "new_time": "11:00"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2026-12-10\",\"newTime\":\"11:00\",\"location\":null}"
+    }
+   ]
+  },
+  {
+   "id": "020",
+   "tool": "list_available_dates",
+   "places": [],
+   "args": {
+    "place": null,
+    "count": 5,
+    "after": "2026-12-10"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":null,\"count\":5,\"after\":\"2026-12-10\"}"
+    }
+   ]
+  },
+  {
+   "id": "021",
+   "tool": "check_availability",
+   "places": [],
+   "args": {
+    "date": "2027-03-26",
+    "place": null,
+    "duration": 45
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2027-03-26\",\"location\":null,\"duration\":45}"
+    }
+   ]
+  },
+  {
+   "id": "022",
+   "tool": "check_availability",
+   "places": [],
+   "args": {
+    "date": "2027-03-26"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2027-03-26\",\"location\":null,\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "023",
+   "tool": "book_appointment",
+   "places": [],
+   "args": {
+    "name": "Mock Client",
+    "date": "2027-03-26",
+    "time": "10:00",
+    "place": null,
+    "duration": 30,
+    "description": "Mock service",
+    "email": "mock@example.com"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000001\",\"date\":\"2027-03-26\",\"time\":\"10:00\",\"location\":null,\"description\":\"Mock service\",\"email\":\"mock@example.com\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "024",
+   "tool": "book_appointment",
+   "places": [],
+   "args": {
+    "name": "Mock Client",
+    "phone": "+15550000002",
+    "date": "2027-03-26",
+    "time": "10:00",
+    "place": null
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000002\",\"date\":\"2027-03-26\",\"time\":\"10:00\",\"location\":null,\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "025",
+   "tool": "reschedule_appointment",
+   "places": [],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2027-03-26",
+    "new_time": "11:00",
+    "place": null,
+    "duration": 60
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2027-03-26\",\"newTime\":\"11:00\",\"location\":null,\"duration\":60}"
+    }
+   ]
+  },
+  {
+   "id": "026",
+   "tool": "reschedule_appointment",
+   "places": [],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2027-03-26",
+    "new_time": "11:00"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2027-03-26\",\"newTime\":\"11:00\",\"location\":null}"
+    }
+   ]
+  },
+  {
+   "id": "027",
+   "tool": "list_available_dates",
+   "places": [],
+   "args": {
+    "place": null,
+    "count": 5,
+    "after": "2027-03-26"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":null,\"count\":5,\"after\":\"2027-03-26\"}"
+    }
+   ]
+  },
+  {
+   "id": "028",
+   "tool": "check_availability",
+   "places": [],
+   "args": {
+    "date": "2030-01-07",
+    "place": null,
+    "duration": 45
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2030-01-07\",\"location\":null,\"duration\":45}"
+    }
+   ]
+  },
+  {
+   "id": "029",
+   "tool": "check_availability",
+   "places": [],
+   "args": {
+    "date": "2030-01-07"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2030-01-07\",\"location\":null,\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "030",
+   "tool": "book_appointment",
+   "places": [],
+   "args": {
+    "name": "Mock Client",
+    "date": "2030-01-07",
+    "time": "10:00",
+    "place": null,
+    "duration": 30,
+    "description": "Mock service",
+    "email": "mock@example.com"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000001\",\"date\":\"2030-01-07\",\"time\":\"10:00\",\"location\":null,\"description\":\"Mock service\",\"email\":\"mock@example.com\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "031",
+   "tool": "book_appointment",
+   "places": [],
+   "args": {
+    "name": "Mock Client",
+    "phone": "+15550000002",
+    "date": "2030-01-07",
+    "time": "10:00",
+    "place": null
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000002\",\"date\":\"2030-01-07\",\"time\":\"10:00\",\"location\":null,\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "032",
+   "tool": "reschedule_appointment",
+   "places": [],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2030-01-07",
+    "new_time": "11:00",
+    "place": null,
+    "duration": 60
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2030-01-07\",\"newTime\":\"11:00\",\"location\":null,\"duration\":60}"
+    }
+   ]
+  },
+  {
+   "id": "033",
+   "tool": "reschedule_appointment",
+   "places": [],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2030-01-07",
+    "new_time": "11:00"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2030-01-07\",\"newTime\":\"11:00\",\"location\":null}"
+    }
+   ]
+  },
+  {
+   "id": "034",
+   "tool": "list_available_dates",
+   "places": [],
+   "args": {
+    "place": null,
+    "count": 5,
+    "after": "2030-01-07"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":null,\"count\":5,\"after\":\"2030-01-07\"}"
+    }
+   ]
+  },
+  {
+   "id": "035",
+   "tool": "check_availability",
+   "places": [],
+   "args": {
+    "date": "2026-13-01",
+    "place": null,
+    "duration": 45
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2026-13-01\",\"location\":null,\"duration\":45}"
+    }
+   ]
+  },
+  {
+   "id": "036",
+   "tool": "check_availability",
+   "places": [],
+   "args": {
+    "date": "2026-13-01"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2026-13-01\",\"location\":null,\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "037",
+   "tool": "book_appointment",
+   "places": [],
+   "args": {
+    "name": "Mock Client",
+    "date": "2026-13-01",
+    "time": "10:00",
+    "place": null,
+    "duration": 30,
+    "description": "Mock service",
+    "email": "mock@example.com"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000001\",\"date\":\"2026-13-01\",\"time\":\"10:00\",\"location\":null,\"description\":\"Mock service\",\"email\":\"mock@example.com\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "038",
+   "tool": "book_appointment",
+   "places": [],
+   "args": {
+    "name": "Mock Client",
+    "phone": "+15550000002",
+    "date": "2026-13-01",
+    "time": "10:00",
+    "place": null
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000002\",\"date\":\"2026-13-01\",\"time\":\"10:00\",\"location\":null,\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "039",
+   "tool": "reschedule_appointment",
+   "places": [],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2026-13-01",
+    "new_time": "11:00",
+    "place": null,
+    "duration": 60
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2026-13-01\",\"newTime\":\"11:00\",\"location\":null,\"duration\":60}"
+    }
+   ]
+  },
+  {
+   "id": "040",
+   "tool": "reschedule_appointment",
+   "places": [],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2026-13-01",
+    "new_time": "11:00"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2026-13-01\",\"newTime\":\"11:00\",\"location\":null}"
+    }
+   ]
+  },
+  {
+   "id": "041",
+   "tool": "list_available_dates",
+   "places": [],
+   "args": {
+    "place": null,
+    "count": 5,
+    "after": "2026-13-01"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":null,\"count\":5,\"after\":\"2026-13-01\"}"
+    }
+   ]
+  },
+  {
+   "id": "042",
+   "tool": "check_availability",
+   "places": [],
+   "args": {
+    "date": "demain",
+    "place": null,
+    "duration": 45
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"demain\",\"location\":null,\"duration\":45}"
+    }
+   ]
+  },
+  {
+   "id": "043",
+   "tool": "check_availability",
+   "places": [],
+   "args": {
+    "date": "demain"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"demain\",\"location\":null,\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "044",
+   "tool": "book_appointment",
+   "places": [],
+   "args": {
+    "name": "Mock Client",
+    "date": "demain",
+    "time": "10:00",
+    "place": null,
+    "duration": 30,
+    "description": "Mock service",
+    "email": "mock@example.com"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000001\",\"date\":\"demain\",\"time\":\"10:00\",\"location\":null,\"description\":\"Mock service\",\"email\":\"mock@example.com\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "045",
+   "tool": "book_appointment",
+   "places": [],
+   "args": {
+    "name": "Mock Client",
+    "phone": "+15550000002",
+    "date": "demain",
+    "time": "10:00",
+    "place": null
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000002\",\"date\":\"demain\",\"time\":\"10:00\",\"location\":null,\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "046",
+   "tool": "reschedule_appointment",
+   "places": [],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "demain",
+    "new_time": "11:00",
+    "place": null,
+    "duration": 60
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"demain\",\"newTime\":\"11:00\",\"location\":null,\"duration\":60}"
+    }
+   ]
+  },
+  {
+   "id": "047",
+   "tool": "reschedule_appointment",
+   "places": [],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "demain",
+    "new_time": "11:00"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"demain\",\"newTime\":\"11:00\",\"location\":null}"
+    }
+   ]
+  },
+  {
+   "id": "048",
+   "tool": "list_available_dates",
+   "places": [],
+   "args": {
+    "place": null,
+    "count": 5,
+    "after": "demain"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":null,\"count\":5,\"after\":\"demain\"}"
+    }
+   ]
+  },
+  {
+   "id": "049",
+   "tool": "check_availability",
+   "places": [],
+   "args": {
+    "date": "",
+    "place": null,
+    "duration": 45
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"\",\"location\":null,\"duration\":45}"
+    }
+   ]
+  },
+  {
+   "id": "050",
+   "tool": "check_availability",
+   "places": [],
+   "args": {
+    "date": ""
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"\",\"location\":null,\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "051",
+   "tool": "book_appointment",
+   "places": [],
+   "args": {
+    "name": "Mock Client",
+    "date": "",
+    "time": "10:00",
+    "place": null,
+    "duration": 30,
+    "description": "Mock service",
+    "email": "mock@example.com"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000001\",\"date\":\"\",\"time\":\"10:00\",\"location\":null,\"description\":\"Mock service\",\"email\":\"mock@example.com\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "052",
+   "tool": "book_appointment",
+   "places": [],
+   "args": {
+    "name": "Mock Client",
+    "phone": "+15550000002",
+    "date": "",
+    "time": "10:00",
+    "place": null
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000002\",\"date\":\"\",\"time\":\"10:00\",\"location\":null,\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "053",
+   "tool": "reschedule_appointment",
+   "places": [],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "",
+    "new_time": "11:00",
+    "place": null,
+    "duration": 60
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"\",\"newTime\":\"11:00\",\"location\":null,\"duration\":60}"
+    }
+   ]
+  },
+  {
+   "id": "054",
+   "tool": "reschedule_appointment",
+   "places": [],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "",
+    "new_time": "11:00"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"\",\"newTime\":\"11:00\",\"location\":null}"
+    }
+   ]
+  },
+  {
+   "id": "055",
+   "tool": "list_available_dates",
+   "places": [],
+   "args": {
+    "place": null,
+    "count": 5,
+    "after": ""
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":null,\"count\":5,\"after\":\"\"}"
+    }
+   ]
+  },
+  {
+   "id": "056",
+   "tool": "list_available_dates",
+   "places": [],
+   "args": {
+    "place": null,
+    "count": null,
+    "after": null
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":null,\"count\":3}"
+    }
+   ]
+  },
+  {
+   "id": "057",
+   "tool": "list_available_dates",
+   "places": [],
+   "args": {},
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":null,\"count\":3}"
+    }
+   ]
+  },
+  {
+   "id": "058",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "date": "2026-12-08",
+    "place": "Mock Place A",
+    "duration": 45
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2026-12-08\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":45}"
+    }
+   ]
+  },
+  {
+   "id": "059",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "date": "2026-12-08"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2026-12-08\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "060",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "date": "2026-12-08",
+    "time": "10:00",
+    "place": "Mock Place A",
+    "duration": 30,
+    "description": "Mock service",
+    "email": "mock@example.com"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000001\",\"date\":\"2026-12-08\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"description\":\"Mock service\",\"email\":\"mock@example.com\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "061",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "phone": "+15550000002",
+    "date": "2026-12-08",
+    "time": "10:00",
+    "place": "Mock Place A"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000002\",\"date\":\"2026-12-08\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "062",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2026-12-08",
+    "new_time": "11:00",
+    "place": "Mock Place A",
+    "duration": 60
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2026-12-08\",\"newTime\":\"11:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":60}"
+    }
+   ]
+  },
+  {
+   "id": "063",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2026-12-08",
+    "new_time": "11:00"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2026-12-08\",\"newTime\":\"11:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\"}"
+    }
+   ]
+  },
+  {
+   "id": "064",
+   "tool": "list_available_dates",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "place": "Mock Place A",
+    "count": 5,
+    "after": "2026-12-08"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"count\":5,\"after\":\"2026-12-08\"}"
+    }
+   ]
+  },
+  {
+   "id": "065",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "date": "2026-12-09",
+    "place": "Mock Place A",
+    "duration": 45
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2026-12-09\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":45}"
+    }
+   ]
+  },
+  {
+   "id": "066",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "date": "2026-12-09"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2026-12-09\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "067",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "date": "2026-12-09",
+    "time": "10:00",
+    "place": "Mock Place A",
+    "duration": 30,
+    "description": "Mock service",
+    "email": "mock@example.com"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000001\",\"date\":\"2026-12-09\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"description\":\"Mock service\",\"email\":\"mock@example.com\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "068",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "phone": "+15550000002",
+    "date": "2026-12-09",
+    "time": "10:00",
+    "place": "Mock Place A"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000002\",\"date\":\"2026-12-09\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "069",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2026-12-09",
+    "new_time": "11:00",
+    "place": "Mock Place A",
+    "duration": 60
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2026-12-09\",\"newTime\":\"11:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":60}"
+    }
+   ]
+  },
+  {
+   "id": "070",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2026-12-09",
+    "new_time": "11:00"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2026-12-09\",\"newTime\":\"11:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\"}"
+    }
+   ]
+  },
+  {
+   "id": "071",
+   "tool": "list_available_dates",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "place": "Mock Place A",
+    "count": 5,
+    "after": "2026-12-09"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"count\":5,\"after\":\"2026-12-09\"}"
+    }
+   ]
+  },
+  {
+   "id": "072",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "date": "2026-12-10",
+    "place": "Mock Place A",
+    "duration": 45
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2026-12-10\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":45}"
+    }
+   ]
+  },
+  {
+   "id": "073",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "date": "2026-12-10"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2026-12-10\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "074",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "date": "2026-12-10",
+    "time": "10:00",
+    "place": "Mock Place A",
+    "duration": 30,
+    "description": "Mock service",
+    "email": "mock@example.com"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000001\",\"date\":\"2026-12-10\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"description\":\"Mock service\",\"email\":\"mock@example.com\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "075",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "phone": "+15550000002",
+    "date": "2026-12-10",
+    "time": "10:00",
+    "place": "Mock Place A"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000002\",\"date\":\"2026-12-10\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "076",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2026-12-10",
+    "new_time": "11:00",
+    "place": "Mock Place A",
+    "duration": 60
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2026-12-10\",\"newTime\":\"11:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":60}"
+    }
+   ]
+  },
+  {
+   "id": "077",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2026-12-10",
+    "new_time": "11:00"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2026-12-10\",\"newTime\":\"11:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\"}"
+    }
+   ]
+  },
+  {
+   "id": "078",
+   "tool": "list_available_dates",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "place": "Mock Place A",
+    "count": 5,
+    "after": "2026-12-10"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"count\":5,\"after\":\"2026-12-10\"}"
+    }
+   ]
+  },
+  {
+   "id": "079",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "date": "2027-03-26",
+    "place": "Mock Place A",
+    "duration": 45
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2027-03-26\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":45}"
+    }
+   ]
+  },
+  {
+   "id": "080",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "date": "2027-03-26"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2027-03-26\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "081",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "date": "2027-03-26",
+    "time": "10:00",
+    "place": "Mock Place A",
+    "duration": 30,
+    "description": "Mock service",
+    "email": "mock@example.com"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000001\",\"date\":\"2027-03-26\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"description\":\"Mock service\",\"email\":\"mock@example.com\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "082",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "phone": "+15550000002",
+    "date": "2027-03-26",
+    "time": "10:00",
+    "place": "Mock Place A"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000002\",\"date\":\"2027-03-26\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "083",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2027-03-26",
+    "new_time": "11:00",
+    "place": "Mock Place A",
+    "duration": 60
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2027-03-26\",\"newTime\":\"11:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":60}"
+    }
+   ]
+  },
+  {
+   "id": "084",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2027-03-26",
+    "new_time": "11:00"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2027-03-26\",\"newTime\":\"11:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\"}"
+    }
+   ]
+  },
+  {
+   "id": "085",
+   "tool": "list_available_dates",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "place": "Mock Place A",
+    "count": 5,
+    "after": "2027-03-26"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"count\":5,\"after\":\"2027-03-26\"}"
+    }
+   ]
+  },
+  {
+   "id": "086",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "date": "2030-01-07",
+    "place": "Mock Place A",
+    "duration": 45
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2030-01-07\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":45}"
+    }
+   ]
+  },
+  {
+   "id": "087",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "date": "2030-01-07"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2030-01-07\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "088",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "date": "2030-01-07",
+    "time": "10:00",
+    "place": "Mock Place A",
+    "duration": 30,
+    "description": "Mock service",
+    "email": "mock@example.com"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000001\",\"date\":\"2030-01-07\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"description\":\"Mock service\",\"email\":\"mock@example.com\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "089",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "phone": "+15550000002",
+    "date": "2030-01-07",
+    "time": "10:00",
+    "place": "Mock Place A"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000002\",\"date\":\"2030-01-07\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "090",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2030-01-07",
+    "new_time": "11:00",
+    "place": "Mock Place A",
+    "duration": 60
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2030-01-07\",\"newTime\":\"11:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":60}"
+    }
+   ]
+  },
+  {
+   "id": "091",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2030-01-07",
+    "new_time": "11:00"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2030-01-07\",\"newTime\":\"11:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\"}"
+    }
+   ]
+  },
+  {
+   "id": "092",
+   "tool": "list_available_dates",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "place": "Mock Place A",
+    "count": 5,
+    "after": "2030-01-07"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"count\":5,\"after\":\"2030-01-07\"}"
+    }
+   ]
+  },
+  {
+   "id": "093",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "date": "2026-13-01",
+    "place": "Mock Place A",
+    "duration": 45
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2026-13-01\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":45}"
+    }
+   ]
+  },
+  {
+   "id": "094",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "date": "2026-13-01"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2026-13-01\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "095",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "date": "2026-13-01",
+    "time": "10:00",
+    "place": "Mock Place A",
+    "duration": 30,
+    "description": "Mock service",
+    "email": "mock@example.com"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000001\",\"date\":\"2026-13-01\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"description\":\"Mock service\",\"email\":\"mock@example.com\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "096",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "phone": "+15550000002",
+    "date": "2026-13-01",
+    "time": "10:00",
+    "place": "Mock Place A"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000002\",\"date\":\"2026-13-01\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "097",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2026-13-01",
+    "new_time": "11:00",
+    "place": "Mock Place A",
+    "duration": 60
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2026-13-01\",\"newTime\":\"11:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":60}"
+    }
+   ]
+  },
+  {
+   "id": "098",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2026-13-01",
+    "new_time": "11:00"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2026-13-01\",\"newTime\":\"11:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\"}"
+    }
+   ]
+  },
+  {
+   "id": "099",
+   "tool": "list_available_dates",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "place": "Mock Place A",
+    "count": 5,
+    "after": "2026-13-01"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"count\":5,\"after\":\"2026-13-01\"}"
+    }
+   ]
+  },
+  {
+   "id": "100",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "date": "demain",
+    "place": "Mock Place A",
+    "duration": 45
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"demain\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":45}"
+    }
+   ]
+  },
+  {
+   "id": "101",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "date": "demain"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"demain\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "102",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "date": "demain",
+    "time": "10:00",
+    "place": "Mock Place A",
+    "duration": 30,
+    "description": "Mock service",
+    "email": "mock@example.com"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000001\",\"date\":\"demain\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"description\":\"Mock service\",\"email\":\"mock@example.com\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "103",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "phone": "+15550000002",
+    "date": "demain",
+    "time": "10:00",
+    "place": "Mock Place A"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000002\",\"date\":\"demain\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "104",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "demain",
+    "new_time": "11:00",
+    "place": "Mock Place A",
+    "duration": 60
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"demain\",\"newTime\":\"11:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":60}"
+    }
+   ]
+  },
+  {
+   "id": "105",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "demain",
+    "new_time": "11:00"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"demain\",\"newTime\":\"11:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\"}"
+    }
+   ]
+  },
+  {
+   "id": "106",
+   "tool": "list_available_dates",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "place": "Mock Place A",
+    "count": 5,
+    "after": "demain"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"count\":5,\"after\":\"demain\"}"
+    }
+   ]
+  },
+  {
+   "id": "107",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "date": "",
+    "place": "Mock Place A",
+    "duration": 45
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":45}"
+    }
+   ]
+  },
+  {
+   "id": "108",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "date": ""
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "109",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "date": "",
+    "time": "10:00",
+    "place": "Mock Place A",
+    "duration": 30,
+    "description": "Mock service",
+    "email": "mock@example.com"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000001\",\"date\":\"\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"description\":\"Mock service\",\"email\":\"mock@example.com\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "110",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "phone": "+15550000002",
+    "date": "",
+    "time": "10:00",
+    "place": "Mock Place A"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000002\",\"date\":\"\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "111",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "",
+    "new_time": "11:00",
+    "place": "Mock Place A",
+    "duration": 60
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"\",\"newTime\":\"11:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":60}"
+    }
+   ]
+  },
+  {
+   "id": "112",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "",
+    "new_time": "11:00"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"\",\"newTime\":\"11:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\"}"
+    }
+   ]
+  },
+  {
+   "id": "113",
+   "tool": "list_available_dates",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "place": "Mock Place A",
+    "count": 5,
+    "after": ""
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"count\":5,\"after\":\"\"}"
+    }
+   ]
+  },
+  {
+   "id": "114",
+   "tool": "list_available_dates",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {
+    "place": null,
+    "count": null,
+    "after": null
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"count\":3}"
+    }
+   ]
+  },
+  {
+   "id": "115",
+   "tool": "list_available_dates",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    }
+   ],
+   "args": {},
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"count\":3}"
+    }
+   ]
+  },
+  {
+   "id": "116",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "date": "2026-12-08",
+    "place": "Mock Place A",
+    "duration": 45
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2026-12-08\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":45}"
+    }
+   ]
+  },
+  {
+   "id": "117",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "date": "2026-12-08"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2026-12-08\",\"location\":null,\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "118",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "date": "2026-12-08",
+    "time": "10:00",
+    "place": "Mock Place A",
+    "duration": 30,
+    "description": "Mock service",
+    "email": "mock@example.com"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000001\",\"date\":\"2026-12-08\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"description\":\"Mock service\",\"email\":\"mock@example.com\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "119",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "phone": "+15550000002",
+    "date": "2026-12-08",
+    "time": "10:00",
+    "place": "Mock Place A"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000002\",\"date\":\"2026-12-08\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "120",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2026-12-08",
+    "new_time": "11:00",
+    "place": "Mock Place A",
+    "duration": 60
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2026-12-08\",\"newTime\":\"11:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":60}"
+    }
+   ]
+  },
+  {
+   "id": "121",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2026-12-08",
+    "new_time": "11:00"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2026-12-08\",\"newTime\":\"11:00\",\"location\":null}"
+    }
+   ]
+  },
+  {
+   "id": "122",
+   "tool": "list_available_dates",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "place": "Mock Place A",
+    "count": 5,
+    "after": "2026-12-08"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"count\":5,\"after\":\"2026-12-08\"}"
+    }
+   ]
+  },
+  {
+   "id": "123",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "date": "2026-12-09",
+    "place": "Mock Place A",
+    "duration": 45
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2026-12-09\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":45}"
+    }
+   ]
+  },
+  {
+   "id": "124",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "date": "2026-12-09"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2026-12-09\",\"location\":null,\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "125",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "date": "2026-12-09",
+    "time": "10:00",
+    "place": "Mock Place A",
+    "duration": 30,
+    "description": "Mock service",
+    "email": "mock@example.com"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000001\",\"date\":\"2026-12-09\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"description\":\"Mock service\",\"email\":\"mock@example.com\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "126",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "phone": "+15550000002",
+    "date": "2026-12-09",
+    "time": "10:00",
+    "place": "Mock Place A"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000002\",\"date\":\"2026-12-09\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "127",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2026-12-09",
+    "new_time": "11:00",
+    "place": "Mock Place A",
+    "duration": 60
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2026-12-09\",\"newTime\":\"11:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":60}"
+    }
+   ]
+  },
+  {
+   "id": "128",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2026-12-09",
+    "new_time": "11:00"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2026-12-09\",\"newTime\":\"11:00\",\"location\":null}"
+    }
+   ]
+  },
+  {
+   "id": "129",
+   "tool": "list_available_dates",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "place": "Mock Place A",
+    "count": 5,
+    "after": "2026-12-09"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"count\":5,\"after\":\"2026-12-09\"}"
+    }
+   ]
+  },
+  {
+   "id": "130",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "date": "2026-12-10",
+    "place": "Mock Place A",
+    "duration": 45
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2026-12-10\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":45}"
+    }
+   ]
+  },
+  {
+   "id": "131",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "date": "2026-12-10"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2026-12-10\",\"location\":null,\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "132",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "date": "2026-12-10",
+    "time": "10:00",
+    "place": "Mock Place A",
+    "duration": 30,
+    "description": "Mock service",
+    "email": "mock@example.com"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000001\",\"date\":\"2026-12-10\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"description\":\"Mock service\",\"email\":\"mock@example.com\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "133",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "phone": "+15550000002",
+    "date": "2026-12-10",
+    "time": "10:00",
+    "place": "Mock Place A"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000002\",\"date\":\"2026-12-10\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "134",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2026-12-10",
+    "new_time": "11:00",
+    "place": "Mock Place A",
+    "duration": 60
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2026-12-10\",\"newTime\":\"11:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":60}"
+    }
+   ]
+  },
+  {
+   "id": "135",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2026-12-10",
+    "new_time": "11:00"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2026-12-10\",\"newTime\":\"11:00\",\"location\":null}"
+    }
+   ]
+  },
+  {
+   "id": "136",
+   "tool": "list_available_dates",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "place": "Mock Place A",
+    "count": 5,
+    "after": "2026-12-10"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"count\":5,\"after\":\"2026-12-10\"}"
+    }
+   ]
+  },
+  {
+   "id": "137",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "date": "2027-03-26",
+    "place": "Mock Place A",
+    "duration": 45
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2027-03-26\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":45}"
+    }
+   ]
+  },
+  {
+   "id": "138",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "date": "2027-03-26"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2027-03-26\",\"location\":null,\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "139",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "date": "2027-03-26",
+    "time": "10:00",
+    "place": "Mock Place A",
+    "duration": 30,
+    "description": "Mock service",
+    "email": "mock@example.com"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000001\",\"date\":\"2027-03-26\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"description\":\"Mock service\",\"email\":\"mock@example.com\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "140",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "phone": "+15550000002",
+    "date": "2027-03-26",
+    "time": "10:00",
+    "place": "Mock Place A"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000002\",\"date\":\"2027-03-26\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "141",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2027-03-26",
+    "new_time": "11:00",
+    "place": "Mock Place A",
+    "duration": 60
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2027-03-26\",\"newTime\":\"11:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":60}"
+    }
+   ]
+  },
+  {
+   "id": "142",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2027-03-26",
+    "new_time": "11:00"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2027-03-26\",\"newTime\":\"11:00\",\"location\":null}"
+    }
+   ]
+  },
+  {
+   "id": "143",
+   "tool": "list_available_dates",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "place": "Mock Place A",
+    "count": 5,
+    "after": "2027-03-26"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"count\":5,\"after\":\"2027-03-26\"}"
+    }
+   ]
+  },
+  {
+   "id": "144",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "date": "2030-01-07",
+    "place": "Mock Place A",
+    "duration": 45
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2030-01-07\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":45}"
+    }
+   ]
+  },
+  {
+   "id": "145",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "date": "2030-01-07"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2030-01-07\",\"location\":null,\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "146",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "date": "2030-01-07",
+    "time": "10:00",
+    "place": "Mock Place A",
+    "duration": 30,
+    "description": "Mock service",
+    "email": "mock@example.com"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000001\",\"date\":\"2030-01-07\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"description\":\"Mock service\",\"email\":\"mock@example.com\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "147",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "phone": "+15550000002",
+    "date": "2030-01-07",
+    "time": "10:00",
+    "place": "Mock Place A"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000002\",\"date\":\"2030-01-07\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "148",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2030-01-07",
+    "new_time": "11:00",
+    "place": "Mock Place A",
+    "duration": 60
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2030-01-07\",\"newTime\":\"11:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":60}"
+    }
+   ]
+  },
+  {
+   "id": "149",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2030-01-07",
+    "new_time": "11:00"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2030-01-07\",\"newTime\":\"11:00\",\"location\":null}"
+    }
+   ]
+  },
+  {
+   "id": "150",
+   "tool": "list_available_dates",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "place": "Mock Place A",
+    "count": 5,
+    "after": "2030-01-07"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"count\":5,\"after\":\"2030-01-07\"}"
+    }
+   ]
+  },
+  {
+   "id": "151",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "date": "2026-13-01",
+    "place": "Mock Place A",
+    "duration": 45
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2026-13-01\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":45}"
+    }
+   ]
+  },
+  {
+   "id": "152",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "date": "2026-13-01"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"2026-13-01\",\"location\":null,\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "153",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "date": "2026-13-01",
+    "time": "10:00",
+    "place": "Mock Place A",
+    "duration": 30,
+    "description": "Mock service",
+    "email": "mock@example.com"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000001\",\"date\":\"2026-13-01\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"description\":\"Mock service\",\"email\":\"mock@example.com\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "154",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "phone": "+15550000002",
+    "date": "2026-13-01",
+    "time": "10:00",
+    "place": "Mock Place A"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000002\",\"date\":\"2026-13-01\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "155",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2026-13-01",
+    "new_time": "11:00",
+    "place": "Mock Place A",
+    "duration": 60
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2026-13-01\",\"newTime\":\"11:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":60}"
+    }
+   ]
+  },
+  {
+   "id": "156",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "2026-13-01",
+    "new_time": "11:00"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"2026-13-01\",\"newTime\":\"11:00\",\"location\":null}"
+    }
+   ]
+  },
+  {
+   "id": "157",
+   "tool": "list_available_dates",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "place": "Mock Place A",
+    "count": 5,
+    "after": "2026-13-01"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"count\":5,\"after\":\"2026-13-01\"}"
+    }
+   ]
+  },
+  {
+   "id": "158",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "date": "demain",
+    "place": "Mock Place A",
+    "duration": 45
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"demain\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":45}"
+    }
+   ]
+  },
+  {
+   "id": "159",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "date": "demain"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"demain\",\"location\":null,\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "160",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "date": "demain",
+    "time": "10:00",
+    "place": "Mock Place A",
+    "duration": 30,
+    "description": "Mock service",
+    "email": "mock@example.com"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000001\",\"date\":\"demain\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"description\":\"Mock service\",\"email\":\"mock@example.com\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "161",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "phone": "+15550000002",
+    "date": "demain",
+    "time": "10:00",
+    "place": "Mock Place A"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000002\",\"date\":\"demain\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "162",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "demain",
+    "new_time": "11:00",
+    "place": "Mock Place A",
+    "duration": 60
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"demain\",\"newTime\":\"11:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":60}"
+    }
+   ]
+  },
+  {
+   "id": "163",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "demain",
+    "new_time": "11:00"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"demain\",\"newTime\":\"11:00\",\"location\":null}"
+    }
+   ]
+  },
+  {
+   "id": "164",
+   "tool": "list_available_dates",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "place": "Mock Place A",
+    "count": 5,
+    "after": "demain"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"count\":5,\"after\":\"demain\"}"
+    }
+   ]
+  },
+  {
+   "id": "165",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "date": "",
+    "place": "Mock Place A",
+    "duration": 45
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":45}"
+    }
+   ]
+  },
+  {
+   "id": "166",
+   "tool": "check_availability",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "date": ""
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/availability",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"date\":\"\",\"location\":null,\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "167",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "date": "",
+    "time": "10:00",
+    "place": "Mock Place A",
+    "duration": 30,
+    "description": "Mock service",
+    "email": "mock@example.com"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000001\",\"date\":\"\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"description\":\"Mock service\",\"email\":\"mock@example.com\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "168",
+   "tool": "book_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "name": "Mock Client",
+    "phone": "+15550000002",
+    "date": "",
+    "time": "10:00",
+    "place": "Mock Place A"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/book",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"name\":\"Mock Client\",\"phone\":\"+15550000002\",\"date\":\"\",\"time\":\"10:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":30}"
+    }
+   ]
+  },
+  {
+   "id": "169",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "",
+    "new_time": "11:00",
+    "place": "Mock Place A",
+    "duration": 60
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"\",\"newTime\":\"11:00\",\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"duration\":60}"
+    }
+   ]
+  },
+  {
+   "id": "170",
+   "tool": "reschedule_appointment",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "event_id": "evt_mock",
+    "new_date": "",
+    "new_time": "11:00"
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/reschedule",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"eventId\":\"evt_mock\",\"newDate\":\"\",\"newTime\":\"11:00\",\"location\":null}"
+    }
+   ]
+  },
+  {
+   "id": "171",
+   "tool": "list_available_dates",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "place": "Mock Place A",
+    "count": 5,
+    "after": ""
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":\"Mock Place A\",\"location_id\":\"loc_a\",\"count\":5,\"after\":\"\"}"
+    }
+   ]
+  },
+  {
+   "id": "172",
+   "tool": "list_available_dates",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {
+    "place": null,
+    "count": null,
+    "after": null
+   },
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":null,\"count\":3}"
+    }
+   ]
+  },
+  {
+   "id": "173",
+   "tool": "list_available_dates",
+   "places": [
+    {
+     "id": "loc_a",
+     "name": "Mock Place A"
+    },
+    {
+     "id": "loc_b",
+     "name": "Mock Place B"
+    }
+   ],
+   "args": {},
+   "main": [
+    {
+     "url": "http://web.invalid/api/calendar/list-dates",
+     "headers": {
+      "content-type": "application/json",
+      "x-internal-secret": "mock",
+      "x-tenant-phone": "+15550000000"
+     },
+     "body": "{\"location\":null,\"count\":3}"
+    }
+   ]
+  }
+ ]
+}

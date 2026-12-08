@@ -103,6 +103,8 @@ const cal = makeCalendarTools({
   tenantUserId: '',
   getCallerPhone: () => '0521234567',
   places: [{ id: 'loc_1', name: 'Mock_Place' }],
+  // A fixed clock before every date below: a past date is refused locally.
+  now: () => new Date('2026-11-01T10:00:00Z'),
 });
 
 nextResponse = { center: 'jerusalem', label: 'Jérusalem', dates: [] };
