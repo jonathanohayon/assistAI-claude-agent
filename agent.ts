@@ -103,6 +103,8 @@ import { computeCallCostUsd } from './src/pricing.js';
 import { probeRegionsAtStartup } from './src/region-probe.js';
 import { enterSession, remoteLog } from './src/remote-log.js';
 import { createProviderRefusalReporter } from './src/provider-refusal.js';
+import { createFailoverOpenaiModel } from './src/failover-openai-model.js';
+import { openaiSessionOptions } from './src/openai-session-options.js';
 import { createRefusalMessage } from './src/refusal-message.js';
 import { playPcmInRoom } from './src/refusal-playout.js';
 import {
@@ -636,8 +638,9 @@ export default defineAgent<ProcessUserData>({
     // Fail-open: 0 when absent, unreadable or on any throw.
     const storedVoice = readStoredVoice(cfg.voiceConfig);
     // One builder for the first model and B's fallback model (same options,
-    // the voice given by the caller).
-    const buildRealtimeModel = (rtProvider: RealtimeProvider, voiceName: string) => rtProvider === 'gemini'
+    // the voice given by the caller). The OpenAI model is the call's own
+    // (cfg.model) unless the caller names another (a failover, below).
+    const buildRealtimeModel = (rtProvider: RealtimeProvider, voiceName: string, openaiModel: string = cfg.model) => rtProvider === 'gemini'
       ? new LoggingGeminiModel({
           ...geminiLiveOptions(cfg, process.env),
           language: geminiMapped.language,
@@ -658,47 +661,18 @@ export default defineAgent<ProcessUserData>({
             ...(grokMapped.turnDetection ? { turnDetection: grokMapped.turnDetection as never } : {}),
             voice: voiceName,
           })
-        : new LoggingRealtimeModel({
-      apiKey,
-      baseURL: REALTIME_CONFIG.apiBase,
-      model: cfg.model,
-      modalities: [...REALTIME_CONFIG.modalities],
-      voice: voiceName,
-      // No temperature: OpenAI Realtime GA rejects it (constructor and
-      // session.update alike: `Unknown parameter: 'session.temperature'`).
-      speed: oaMapped.speed,
-      ...(oaMapped.noiseReduction ? { inputAudioNoiseReduction: oaMapped.noiseReduction } : {}),
-      // Lowest reasoning for latency, only on the admin-only gpt-realtime-2.1.
-      ...(reasoning ? { reasoning } : {}),
-      // maxResponseOutputTokens : SDK default = 'inf'. On a tenté un cap
-      // 220 (tunable depuis admin) le 12/05/26 — ça coupait le greeting
-      // mid-phrase. La longueur de réponse est désormais gouvernée
-      // uniquement par le prompt (cf. INSTRUCTIONS "max 1-2 phrases").
-      inputAudioTranscription: {
-        model: REALTIME_CONFIG.transcriptionModel,
-        // Language hint pour le STT — sinon le modèle invente chinois/coréen
-        // dès qu'un mot n'est pas reconnu (observé en prod : audio hébreu
-        // mal transcrit en "等一下", "啾啾", "Machalt", etc.). Le primaryLanguage
-        // du tenant guide le STT — 'he', 'fr', 'en'. Le LLM continue à
-        // détecter changes de langue à l'oreille, mais le transcript text
-        // est correctement étiqueté.
-        language: oaMapped.transcriptionLanguage as 'he' | 'fr' | 'en',
-      },
-      // inputAudioNoiseReduction RETIRÉ — ai-coustics Quail Voice
-      // Focus 2.1 L (cf. inputOptions.noiseCancellation plus bas) gère
-      // toute la noise reduction côté worker AVANT que l'audio atteigne
-      // OpenAI. Double pass redondant + ajoutait ~5-10ms de latence
-      // inutile + altérait parfois la queue de phonèmes déjà bien isolée.
-      // Optims latence aggressives (cible : TTFA p50 ~550ms, p95 <1100ms) :
-      // - threshold 0.75 : VAD très confiant, ignore plus de bruits courts
-      // - silence_duration_ms 350 : l'agent répond ~130ms plus vite après
-      //   la fin de phrase user (vs 480 avant).
-      // - prefix_padding_ms 150 : moins de buffer avant détection.
-      // - create_response: true : l'API génère la réponse directement à
-      //   la fin du tour user, sans attendre un trigger explicite.
-      // Turn detection from the voice profile (default = server_vad 0.75 / 150 / 350 ms).
-      turnDetection: oaMapped.turnDetection as never,
-    });
+        : new LoggingRealtimeModel(
+            openaiSessionOptions({
+              apiKey,
+              baseURL: REALTIME_CONFIG.apiBase,
+              model: openaiModel,
+              modalities: REALTIME_CONFIG.modalities,
+              voice: voiceName,
+              transcriptionModel: REALTIME_CONFIG.transcriptionModel,
+              profile,
+              mapCtx,
+            }),
+          );
     const rtModel = buildRealtimeModel(realtimeProvider, sessionVoice.voice);
 
     void remoteLog(
@@ -768,13 +742,18 @@ export default defineAgent<ProcessUserData>({
     if (!closeGateInstalled) {
       console.warn('[realtime] close gate unavailable (SDK internals changed): no provider fallback on this call');
     }
+    // The model a failover session runs and the call's records then name.
+    const failoverModel = createFailoverOpenaiModel({ storedModel: cfg.model, engineModelFor, remoteLog });
     failover = createProviderFailover({
       initialProvider: realtimeProvider,
       initialModel: rtModel as unknown,
       webhookMode,
       gateInstalled: closeGateInstalled,
       hasAgentAudio: () => agentProducedAudio,
-      buildModel: (provider, voiceName) => buildRealtimeModel(provider, voiceName) as unknown,
+      // A failover to OpenAI runs tamara-voice's OpenAI model rule, not the
+      // stored legacy default (src/failover-openai-model.ts).
+      buildModel: (provider, voiceName) =>
+        buildRealtimeModel(provider, voiceName, provider === 'openai' ? failoverModel.openaiModel() : undefined) as unknown,
       swapModel: (model, provider) => {
         // Nothing has played yet: cancel the failed provider's pending
         // greeting so the old activity drains at once, then hand over.
@@ -786,7 +765,7 @@ export default defineAgent<ProcessUserData>({
         }
         session.updateAgent(fallbackAgent(model as typeof rtModel));
         engine.provider = provider;
-        engine.model = engineModelFor(provider);
+        engine.model = failoverModel.engineModel(provider);
         logSessionVoice(`[voice] provider=${provider} voice=${FALLBACK_DEFAULT_VOICE[provider]} source=fallback_default`);
       },
       makeRefusalMessage,
