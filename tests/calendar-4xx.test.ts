@@ -322,7 +322,8 @@ await expectThrow(400, 'x'.repeat(300), cal.list_available_dates, {}, '/api/cale
 
 urls.length = 0;
 answer(200, { success: true, summary: 'RDV confirmé le 2026-12-07 à 10:00.' });
-assert.equal(await run(cal.book_appointment, { ...BOOK_ARGS, date: '2026-12-07' }), 'RDV confirmé le 2026-12-07 à 10:00.');
+// The web's confirmation with its date read back (weekday + date).
+assert.equal(await run(cal.book_appointment, { ...BOOK_ARGS, date: '2026-12-07' }), 'RDV confirmé le lundi 7 décembre 2026 (2026-12-07) à 10:00.');
 // a successful booking still triggers the CRM auto-save
 await new Promise((r) => setTimeout(r, 10));
 assert.ok(urls.some((u) => u.endsWith('/api/sheets/contact')));
@@ -330,14 +331,19 @@ assert.ok(urls.some((u) => u.endsWith('/api/sheets/contact')));
 answer(200, { date: '2026-12-07', label: 'Ashdod', available_slots: ['10:00', '11:00'] });
 assert.equal(
   await run(cal.check_availability, { date: '2026-12-07', duration: 30 }),
-  'Le 2026-12-07 (centre Ashdod), créneaux libres : 10:00, 11:00',
+  'Le lundi 7 décembre 2026 (2026-12-07) (centre Ashdod), créneaux libres : 10:00, 11:00 Avant de réserver, répète ce jour et cette date à la personne et attends son accord.',
 );
 // availability no longer has a wrong_day_for_center branch: a 200 carrying it
 // is an ordinary refusal
 answer(200, { ...WRONG_DAY, date: '2026-12-01' });
 assert.equal(await run(cal.check_availability, { date: '2026-12-01' }), `Impossible : ${WRONG_DAY.message}`);
 answer(200, { success: true, summary: 'RDV déplacé au 2026-12-07.' });
-assert.equal(await run(cal.reschedule_appointment, RESCHEDULE_ARGS), 'RDV déplacé au 2026-12-07.');
+// The summary names 2026-12-07, not the requested new_date (2026-12-01): only
+// new_date is read back, so it is appended.
+assert.equal(
+  await run(cal.reschedule_appointment, RESCHEDULE_ARGS),
+  'RDV déplacé au 2026-12-07. Date : mardi 1er décembre 2026 (2026-12-01) à 10:00.',
+);
 answer(200, { success: true, message: 'RDV annulé.' });
 assert.equal(await run(cal.cancel_appointment, { event_id: 'evt_mock1' }), 'RDV annulé.');
 answer(200, { events: [] });
@@ -347,7 +353,7 @@ assert.equal(await run(cal.save_contact, { name: 'Mock Client' }), 'Contact enre
 answer(200, { center: 'ashdod', label: 'Ashdod', dates: [{ date: '2026-12-07', weekday: 'lundi' }] });
 assert.equal(
   await run(cal.list_available_dates, {}),
-  'Prochaines dates ouvertes à Ashdod : lundi 2026-12-07.',
+  'Prochaines dates ouvertes à Ashdod : lundi 7 décembre 2026 (2026-12-07).',
 );
 
 // ---- auto-save refused by the web (4xx) is logged without personal data ----
@@ -366,7 +372,11 @@ globalThis.fetch = (async (url: string) => {
   console.error = (...a: unknown[]) => void logs.push(a.map(String).join(' '));
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    assert.equal(await (cal.book_appointment as any).execute(BOOK_ARGS, {}), 'ok');
+    // A summary without the ISO date gets the booked day appended.
+    assert.equal(
+      await (cal.book_appointment as any).execute(BOOK_ARGS, {}),
+      'ok Date : mardi 1er décembre 2026 (2026-12-01) à 10:00.',
+    );
     await new Promise((r) => setTimeout(r, 10));
   } finally {
     console.log = realLog;

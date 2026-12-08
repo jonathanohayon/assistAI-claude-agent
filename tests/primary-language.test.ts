@@ -175,7 +175,10 @@ const count = (s: string) => agentSrc.split(s).length - 1;
 assert.equal(count("cfg.primaryLanguage ?? 'fr'"), 6, "agent.ts: six 'fr' fallbacks");
 assert.equal(count("cfg.primaryLanguage ?? 'en'"), 0, "agent.ts: no 'en' fallback");
 assert.equal(count('callerLanguageOf('), 1, 'agent.ts: one callerLanguage source (voice + lead)');
-assert.equal(count('cfg.primaryLanguage'), 13, 'agent.ts: no reader outside this table');
+assert.equal(count('cfg.primaryLanguage'), 14, 'agent.ts: no reader outside this table');
+// The 14th: the calendar tools read every date back in the days-ahead list's
+// language (src/date-readback.ts, its own 'fr' fallback, tests/date-readback.test.ts).
+assert.equal(count('language: cfg.primaryLanguage,\n      timeZone: cfg.timeZone,\n    });'), 1, 'agent.ts: calendar read-back language');
 // The 13th: the provider-refusal message picks its recording with its own
 // 'fr' fallback (src/refusal-message.ts refusalLanguage, tests/refusal-message.test.ts).
 // B: built per provider (the one that refused last), same language reader.

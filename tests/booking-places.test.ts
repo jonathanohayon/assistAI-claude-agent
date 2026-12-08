@@ -246,11 +246,13 @@ assert.deepEqual(Object.keys(sent[0]!.body).sort(), ['date', 'duration', 'locati
 
 // A reply in the location shape is spoken without any centre wording.
 reply = { status: 200, body: { date: '2030-01-07', location: null, available_slots: ['10:00'] } };
-assert.equal(await run(toolsWith([]).check_availability, { date: '2030-01-07' }), 'Le 2030-01-07, créneaux libres : 10:00');
+// Read back with its weekday (2030-01-07 is a Monday), then the confirm rule.
+assert.equal(await run(toolsWith([]).check_availability, { date: '2030-01-07' }), 'Le lundi 7 janvier 2030 (2030-01-07), créneaux libres : 10:00 Avant de réserver, répète ce jour et cette date à la personne et attends son accord.');
 reply = { status: 200, body: { date: '2030-01-07', location: 'Mock Place A', available_slots: ['10:00'] } };
-assert.equal(await run(toolsWith(ONE).check_availability, { date: '2030-01-07' }), 'Le 2030-01-07 (Mock Place A), créneaux libres : 10:00');
+assert.equal(await run(toolsWith(ONE).check_availability, { date: '2030-01-07' }), 'Le lundi 7 janvier 2030 (2030-01-07) (Mock Place A), créneaux libres : 10:00 Avant de réserver, répète ce jour et cette date à la personne et attends son accord.');
 reply = { status: 200, body: { location: null, dates: [{ date: '2030-01-07', weekday: 'mardi' }] } };
-assert.equal(await run(toolsWith([]).list_available_dates, {}), 'Prochaines dates ouvertes : mardi 2030-01-07.');
+// The worker's weekday, not the web's (the mock's "mardi" is wrong: a Monday).
+assert.equal(await run(toolsWith([]).list_available_dates, {}), 'Prochaines dates ouvertes : lundi 7 janvier 2030 (2030-01-07).');
 
 // ---- 4. old web + new worker: list-dates refuses, the model hears the neutral line only ----
 

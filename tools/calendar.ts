@@ -1,6 +1,7 @@
 import { llm } from '@livekit/agents';
 import { z } from 'zod';
 
+import { dayRef, makeDateReadback, NO_READBACK, readBackIn, type DateReadback } from '../src/date-readback.js';
 import { logToolCall } from '../src/tool-log.js';
 import { webPost } from '../src/web-api.js';
 
@@ -37,7 +38,19 @@ export interface ToolContext {
    *  never `business`). Resolves the optional place NAME the booking
    *  tools take (the model never sees a place id). Absent / empty = the account has no listed place. */
   places?: readonly BookingPlace[];
+  /** The call's language (cfg.primaryLanguage, the one the per-call
+   *  context's days-ahead list is written in): every date a reply names is
+   *  read back with its weekday in it. Absent / unknown → fr. */
+  language?: unknown;
+  /** The account's zone (cfg.timeZone; absent / invalid → Asia/Jerusalem).
+   *  Only used for event start instants; a date-only value has no zone. */
+  timeZone?: unknown;
 }
+
+/** Appended to check_availability's free-slots reply when its date is read
+ *  back: the caller confirms the day before anything is booked. */
+export const CONFIRM_DAY_BEFORE_BOOKING =
+  'Avant de réserver, répète ce jour et cette date à la personne et attends son accord.';
 
 /** One of the business's places, as the session config lists it. */
 export interface BookingPlace {
@@ -318,9 +331,11 @@ export const placeRefusalText = (data: { error?: unknown; message?: unknown }): 
 
 type SuggestedDate = { date: string; weekday: string };
 
-const formatSuggested = (suggested?: SuggestedDate[]): string =>
+/** Each date read back ("mardi 8 décembre 2026 (2026-12-08)"); one that
+ *  cannot be keeps the web's "<weekday> <date>". */
+const formatSuggested = (suggested: SuggestedDate[] | undefined, readback: DateReadback): string =>
   suggested && suggested.length > 0
-    ? suggested.map((d) => `${d.weekday} ${d.date}`).join(', ')
+    ? suggested.map((d) => readback.day(d.date) ?? `${d.weekday} ${d.date}`).join(', ')
     : '';
 
 /** /api/calendar/list-dates response. `requested_date` / `requested_date_open`
@@ -342,7 +357,7 @@ export interface ListDatesResponse {
 /** Tool output for list_available_dates. Without `requested_date_open` the
  *  text is exactly the historical one; with it, a plain sentence about the
  *  asked date comes first so the model can't misread the list. */
-export const formatListDates = (data: ListDatesResponse): string => {
+export const formatListDates = (data: ListDatesResponse, readback: DateReadback = NO_READBACK): string => {
   if (data.error === NEUTRAL_REFUSAL_CODE) return NEUTRAL_REFUSAL;
   const refused = placeRefusalText(data as { error?: unknown; message?: unknown });
   if (refused) return refused;
@@ -355,12 +370,31 @@ export const formatListDates = (data: ListDatesResponse): string => {
       ? place
         ? `Aucune date trouvée pour ${place}.`
         : 'Aucune date trouvée.'
-      : `Prochaines dates ouvertes${at} : ${formatSuggested(dates)}.`;
+      : `Prochaines dates ouvertes${at} : ${formatSuggested(dates, readback)}.`;
   if (typeof data.requested_date_open !== 'boolean' || !data.requested_date) return list;
+  const asked = dayRef(readback, data.requested_date);
   const verdict = data.requested_date_open
-    ? `Le ${data.requested_date} est ouvert${at}.`
-    : `Le ${data.requested_date} n'est pas ouvert${at}.`;
+    ? `Le ${asked} est ouvert${at}.`
+    : `Le ${asked} n'est pas ouvert${at}.`;
   return `${verdict} ${list}`;
+};
+
+/**
+ * A web confirmation (`summary`) with its date read back: in place where the
+ * web wrote the ISO date, else appended as "Date : <day> à <time>.". Unchanged when
+ * the date cannot be read back.
+ */
+export const withDayReadBack = (summary: string, readback: DateReadback, iso: string, time: string): string => {
+  const read = readback.day(iso);
+  if (!read) return summary;
+  const said = readBackIn(summary, readback, [iso]);
+  return said !== summary ? said : `${summary} Date : ${read} à ${time}.`;
+};
+
+/** An event start with its spoken day first ("mardi 8 décembre 2026, <start>"); the start alone when it cannot be. */
+const startWithDay = (readback: DateReadback, start: unknown): string => {
+  const read = readback.instantDay(start);
+  return read ? `${read}, ${String(start)}` : String(start);
 };
 
 export const makeCalendarTools = (ctx: ToolContext) => {
@@ -370,6 +404,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
   const PLACES = placesSentence(places);
   const PLACE = placeParam(places);
   const REFUSALS_HINT = placeRefusalsHint(places);
+  const readback = makeDateReadback(ctx.language, ctx.timeZone);
 
   const listAvailableDates = llm.tool({
     description:
@@ -393,7 +428,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
         count: count ?? 3,
         after: after ?? undefined,
       });
-      return formatListDates(data);
+      return formatListDates(data, readback);
     },
   });
 
@@ -440,21 +475,27 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       if (data.error) return formatRefusal(data);
       // No slots left on this date → server gave us the next valid dates
       // for the SAME center.
+      // Every date named below is read back with its weekday (dayRef /
+      // readBackIn); when it cannot be, the text is the historical one.
       if (data.reason && data.suggested_dates) {
-        return `${data.reason}`;
+        return readBackIn(`${data.reason}`, readback, [date], data.suggested_dates);
       }
       const label = data.label || (typeof data.location === 'string' ? data.location : '');
+      const day = dayRef(readback, date);
       if (data.reason) {
-        return label ? `${data.reason} Veux-tu un créneau à ${label} le ${date} ?` : data.reason;
+        const reason = readBackIn(data.reason, readback, [date]);
+        return label ? `${reason} Veux-tu un créneau à ${label} le ${day} ?` : reason;
       }
       const slots = data.available_slots ?? [];
       if (slots.length === 0) {
-        return label ? `Aucun créneau disponible le ${date} à ${label}.` : `Aucun créneau disponible le ${date}.`;
+        return label ? `Aucun créneau disponible le ${day} à ${label}.` : `Aucun créneau disponible le ${day}.`;
       }
-      // Legacy web (label): its text, unchanged. Location shape: the place.
+      // The day is read back, then the caller confirms it before booking.
+      const confirm = readback.day(date) ? ` ${CONFIRM_DAY_BEFORE_BOOKING}` : '';
+      // Legacy web (label): its text. Location shape: the place.
       return label
-        ? `Le ${date} (${data.label ? `centre ${label}` : label}), créneaux libres : ${slots.join(', ')}`
-        : `Le ${date}, créneaux libres : ${slots.join(', ')}`;
+        ? `Le ${day} (${data.label ? `centre ${label}` : label}), créneaux libres : ${slots.join(', ')}${confirm}`
+        : `Le ${day}, créneaux libres : ${slots.join(', ')}${confirm}`;
     },
   });
 
@@ -546,7 +587,11 @@ export const makeCalendarTools = (ctx: ToolContext) => {
           .catch((e) => console.error('save_contact (auto) failed:', e));
       }
 
-      return data.summary ?? `RDV confirmé le ${date} à ${time} pour ${name}.`;
+      // The confirmation names the booked weekday + date.
+      if (data.summary === undefined || data.summary === null) {
+        return `RDV confirmé le ${dayRef(readback, date)} à ${time} pour ${name}.`;
+      }
+      return withDayReadBack(data.summary, readback, date, time);
     },
   });
 
@@ -601,7 +646,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       return events
         .map(
           (e, i) =>
-            `${i + 1}. ${e.summary ?? 'RDV'} — ${e.start} (eventId: ${e.eventId})`,
+            `${i + 1}. ${e.summary ?? 'RDV'} — ${startWithDay(readback, e.start)} (eventId: ${e.eventId})`,
         )
         .join('\n');
     },
@@ -666,7 +711,11 @@ export const makeCalendarTools = (ctx: ToolContext) => {
         );
       }
       if (data.error) return formatRefusal(data);
-      return data.summary ?? 'RDV déplacé.';
+      if (data.summary === undefined || data.summary === null) {
+        const read = readback.day(new_date);
+        return read ? `RDV déplacé au ${read} à ${new_time}.` : 'RDV déplacé.';
+      }
+      return withDayReadBack(data.summary, readback, new_date, new_time);
     },
   });
 

@@ -186,6 +186,34 @@ function spokenDay(instant: Date, lang: DaysAheadLanguage): string {
 }
 
 /**
+ * The spoken label of an ISO calendar date (`YYYY-MM-DD`), with exactly the
+ * words of the days-ahead list ("mardi 8 décembre 2026",
+ * "Tuesday, December 8, 2026", "יום שלישי, 8 בדצמבר 2026"). A date-only
+ * value is a calendar day, not an instant: it is never read in a zone, so it
+ * cannot shift a day whatever the account's or the machine's zone. Null for
+ * anything that is not a real calendar date (bad shape, 2026-02-30, ...).
+ */
+export function spokenIsoDate(iso: unknown, language: unknown): string | null {
+  if (typeof iso !== 'string') return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!m) return null;
+  const instant = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12));
+  if (Number.isNaN(instant.getTime()) || isoDateIn(instant, 'UTC') !== iso) return null;
+  return spokenDay(instant, daysAheadLanguage(language));
+}
+
+/**
+ * The calendar date (`YYYY-MM-DD`) an instant falls on in the call's zone
+ * (untrusted, see callTimeZone). Null for an unparseable instant.
+ */
+export function isoDateOfInstant(instant: unknown, timeZone: unknown): string | null {
+  if (typeof instant !== 'string' || !instant.trim()) return null;
+  const d = new Date(instant);
+  if (Number.isNaN(d.getTime())) return null;
+  return isoDateIn(d, callTimeZone(timeZone));
+}
+
+/**
  * The `{days_ahead}` block: today, then the next 7 days starting tomorrow,
  * one line each with the ISO date the tools take, then one rule line, all in
  * the account language. Today's date in the call's zone is the anchor; the
