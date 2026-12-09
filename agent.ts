@@ -67,6 +67,7 @@ import {
 } from './src/constants.js';
 import { describeOpenAiKey, resolveOpenAiKey } from './src/openai-key.js';
 import { fetchOpenerPcm, pcmToFrameStream } from './src/greeting-player.js';
+import { runPrerenderedOpenerStep } from './src/opener-gate.js';
 import { sniffLang } from './src/lang-sniff.js';
 import { callerLanguageOf, createCallerTurnTracker } from './src/caller-turn.js';
 import { createStallGate } from './src/stall-gate.js';
@@ -1584,31 +1585,22 @@ export default defineAgent<ProcessUserData>({
         // faux turn / echo), et addToChatCtx ajoute le texte de l'opener au
         // chatCtx → le modèle SAIT qu'il a accueilli et ne resalue pas ; il
         // reste silencieux jusqu'au 1er tour client.
-        // Gemini POC: the pre-rendered opener is OpenAI TTS in the tenant's
-        // OpenAI voice; playing it would give the call two different voices.
-        // Let Gemini speak the greeting itself.
-        // T5c "voice": the opening line belongs to the customer's agent, so
-        // the tenant's pre-rendered opener is not played.
-        // B: the provider serving the call NOW (a fallback may have replaced it).
-        const opener = activeFailover.provider() === 'gemini' || clientAgentVoice ? null : await openerPromise;
-        // B: an agent replaced by the fallback while it waited greets nobody
-        // (the fallback agent's own onEnter runs the opener).
-        if (this.superseded()) return;
-        if (opener) {
-          try {
-            this.session.input.setAudioEnabled(false);
-            const handle = this.session.say(opener.text, {
-              audio: pcmToFrameStream(opener.pcm, opener.sampleRate),
-              addToChatCtx: true,
-            });
-            // Garde-fou : ne jamais bloquer l'appel si waitForPlayout hangait.
-            await Promise.race([
-              handle.waitForPlayout(),
-              new Promise((r) => setTimeout(r, 15000)),
-            ]);
-            greetingSource = 'prerendered';
-            return;
-          } catch (e) {
+        // Two voices: the pre-rendered opener is OpenAI TTS in the tenant's
+        // OpenAI voice, so it plays ONLY when the engine serving the call NOW
+        // is OpenAI (allow-list of one). Grok, Gemini or any other engine,
+        // including an OpenAI call switched by the failover, speaks the
+        // greeting itself. A customer's agent (client-agent voice) owns the
+        // opening line, so the tenant's opener is not played there either.
+        // A superseded agent greets nobody (the fallback agent's own onEnter
+        // runs the opener step).
+        const openerStep = await runPrerenderedOpenerStep({
+          provider: () => activeFailover.provider(),
+          clientAgentVoice,
+          openerPromise,
+          superseded: () => this.superseded(),
+          session: this.session,
+          toAudio: pcmToFrameStream,
+          onPlayError: (e) => {
             void remoteLog(
               'agent',
               'greeting_prerender_failed',
@@ -1617,9 +1609,12 @@ export default defineAgent<ProcessUserData>({
               {},
             );
             // → on retombe sur l'accueil modèle ci-dessous.
-          } finally {
-            this.session.input.setAudioEnabled(true);
-          }
+          },
+        });
+        if (openerStep === 'superseded') return;
+        if (openerStep === 'prerendered') {
+          greetingSource = 'prerendered';
+          return;
         }
 
         // ── BYO-agent : c'est l'agent du client qui ouvre ─────────────────
