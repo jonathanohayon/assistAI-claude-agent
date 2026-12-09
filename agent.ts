@@ -339,8 +339,9 @@ export default defineAgent<ProcessUserData>({
     }
     tConfigFetched = Date.now();
     // fire-and-forget : ne jamais bloquer le chemin d'appel sur la télémétrie
-    // The voice here is the account's column value; the served voice is the
-    // `[voice]` line logged once chooseSessionVoice has run (below).
+    // The model and voice here are the account's column values; the served
+    // engine + voice are the `[voice]` line logged once chooseSessionVoice
+    // has run (below).
     const configLoaded = configLoadedLog(cfg);
     void remoteLog(
       'agent',
