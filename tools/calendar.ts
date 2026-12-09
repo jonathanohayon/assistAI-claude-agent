@@ -11,8 +11,18 @@ import {
   type WeekdayCode,
 } from '../src/resolve-day.js';
 import { scrubLogExcerpt } from '../src/log-excerpt.js';
+import { ownerChannelOf } from '../src/owner-channel.js';
+import {
+  asObject,
+  makeNotKnownIntents,
+  notKnownLogLine,
+  notKnownText,
+  webOutcome,
+  type NotKnownKind,
+  type NotKnownTool,
+  type WebOutcome,
+} from '../src/tool-outcome.js';
 import { logToolCall } from '../src/tool-log.js';
-import { webPost } from '../src/web-api.js';
 
 export interface ToolFeatures {
   /** Calendar tools : list_available_dates, check_availability, book_appointment,
@@ -54,6 +64,13 @@ export interface ToolContext {
   /** The account's zone (cfg.timeZone; absent / invalid → Asia/Jerusalem).
    *  Only used for event start instants; a date-only value has no zone. */
   timeZone?: unknown;
+  /** The served hasOwnerChannel (only a literal true counts: src/owner-channel.ts).
+   *  Picks the next step the model says when an outcome is not known. */
+  hasOwnerChannel?: unknown;
+  /** Live getter of the call's language for the fixed "not known" sentences
+   *  (agent.ts callerLanguage, the source ask_client_agent uses). Absent →
+   *  `language`. */
+  getLanguage?: () => string;
   /** The clock the day resolver reads (tests pass a fixed one). Default: now. */
   now?: () => Date;
   /** The day resolver (tests inject a throwing one). Default: src/resolve-day. */
@@ -172,14 +189,18 @@ export const placeRefusalsHint = (places: readonly BookingPlace[] | undefined): 
 const DURATION_DESCRIPTION =
   'Duration in minutes: pass the duration of the chosen service, from find_service.';
 
-const makePost =
+/**
+ * One POST to the web for a calendar / CRM tool, classified (src/tool-outcome.ts):
+ * a 2xx JSON answer (the tool checks its success shape), an allow-listed 4xx
+ * (REFUSED, its body unchanged), or NOT_KNOWN with its kind. Never throws.
+ */
+const makeCall =
   (ctx: ToolContext) =>
-  async <T>(path: string, body: unknown): Promise<T> => {
-    // Routing tenant : prefer x-tenant-phone (SIP) sinon fallback sur
-    // x-tenant-user-id (web LiveTest). Au moins un des deux doit être
-    // présent pour que le web sache quel Google calendar utiliser.
-    // x-internal-secret + Content-Type sont posés par webPost.
-    // Numéro composé lu LIVE à chaque requête (attrs SIP tardifs).
+  (path: string, body: unknown): Promise<WebOutcome> => {
+    // Tenant routing: x-tenant-phone (SIP), else x-tenant-user-id (web live
+    // test). One of them must be present for the web to pick the account's
+    // calendar. x-internal-secret + Content-Type are set by webPost. The
+    // dialed number is read LIVE at each request (late SIP attributes).
     const dialedPhone = ctx.getDialedPhone?.() || ctx.dialedPhone;
     const headers: Record<string, string> = {};
     if (dialedPhone) {
@@ -187,44 +208,35 @@ const makePost =
     } else if (ctx.tenantUserId) {
       headers['x-tenant-user-id'] = ctx.tenantUserId;
     }
-    // Mesure le round-trip worker→web (réseau Railway + traitement web + appel
-    // Google côté serveur). Couplé au log web `google_events_list_latency`,
-    // ça donne le découpage complet de la latence calendrier d'un appel.
-    const t0 = Date.now();
-    const res = await webPost(path, body, { headers, timeoutMs: 10_000 });
-    const ms = Date.now() - t0;
-    console.log(`[calendar-latency] ${path} → ${res.status} ${ms}ms`);
-    if (!res.ok) {
-      const text = await res.text();
-      // A 4xx that carries a reason (`{ error: string, ... }`) is an answer
-      // for the model (place closed that day, slot taken, invalid date):
-      // hand it back so the tool's own branches run. 401, 5xx, a non-JSON
-      // body or a JSON without `error` keep throwing exactly as before.
-      // Only an allowlisted refusal keeps its wording (see speakableRefusal);
-      // anything else reaches the model as the neutral sentinel, and the log
-      // carries the status + a code, never the body (it can name a number).
-      const reasoned = parseReasoned4xx(res.status, text);
-      if (reasoned) {
-        const kept = speakableRefusal(reasoned);
-        console.log(`[calendar] refused ${res.status} ${refusalLogCode(reasoned)}`);
-        return (kept ?? { error: NEUTRAL_REFUSAL_CODE }) as T;
-      }
-      throw new Error(webFailureMessage(path, res.status, text));
-    }
-    return (await res.json()) as T;
+    return webOutcome(path, body, {
+      headers,
+      timeoutMs: 10_000,
+      // The worker→web round-trip (network + web + the calendar call on the
+      // server), paired with the web's `google_events_list_latency` log.
+      onStatus: (status, ms) => console.log(`[calendar-latency] ${path} → ${status} ${ms}ms`),
+      // A 4xx that carries a reason (`{ error: string, ... }`) and is
+      // allow-listed (see speakableRefusal) is an answer for the model (place
+      // closed that day, slot taken, invalid date): handed back so the tool's
+      // own branches run. Anything else is NOT_KNOWN. The log carries the
+      // status + a code, never the body (it can name a number).
+      refusal: (status, text) => {
+        const reasoned = parseReasoned4xx(status, text);
+        if (!reasoned) return null;
+        console.log(`[calendar] refused ${status} ${refusalLogCode(reasoned)}`);
+        return speakableRefusal(reasoned);
+      },
+    });
   };
 
-/** Our code for a web answer makePost cannot hand back (it throws). */
+/** Our code for a non-2xx web answer that is not an allow-listed refusal (logs only). */
 export const webFailureCode = (status: number): string =>
   status === 401 ? 'web_unauthorized' : status >= 500 ? 'web_5xx' : 'web_unreadable_4xx';
 
 /**
- * The thrown message for such an answer: path, status, our code, and the
- * body excerpt passed through scrubLogExcerpt (secrets + e-mails + phone
- * numbers masked, capped). The model never receives this text (the SDK
- * replaces a thrown error with its fixed sentence: tests/tool-error-sanitizer
- * pins it); it only reaches the worker log, via the SDK's "exception occurred
- * while executing tool" line and the auto-save's catch.
+ * A log text for such an answer: path, status, our code, and the body excerpt
+ * passed through scrubLogExcerpt (secrets + e-mails + phone numbers masked,
+ * capped). No tool throws it any more (each tool returns its NOT_KNOWN
+ * instruction); kept for log tooling and tests/tool-error-sanitizer.
  */
 export const webFailureMessage = (path: string, status: number, body: string): string =>
   `${path} → HTTP ${status} code=${webFailureCode(status)} : ${scrubLogExcerpt(body)}`;
@@ -248,9 +260,11 @@ export const parseReasoned4xx = (
   return body as { error: string } & Record<string, unknown>;
 };
 
-/** What the model hears for any refusal it cannot act on. */
+/** What the pure refusal formatters return for a refusal with nothing
+ *  speakable. The tools never return it: they turn it into their NOT_KNOWN
+ *  instruction (src/tool-outcome.ts). */
 export const NEUTRAL_REFUSAL = 'Impossible pour le moment.';
-/** Code makePost puts in place of a refusal that is not allowlisted. */
+/** Legacy code for a refusal that is not allowlisted (the formatters still map it to NEUTRAL_REFUSAL). */
 export const NEUTRAL_REFUSAL_CODE = '__neutral_refusal__';
 
 /** A run of 7+ digits looks like a phone number: never spoken. */
@@ -567,8 +581,29 @@ export const dayForTool = (
   }
 };
 
+/** Every entry is a string. */
+const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
+
+/** A suggested date as the web sends it: at least its ISO `date`. */
+const isSuggestedDates = (v: unknown): v is SuggestedDate[] =>
+  Array.isArray(v) && v.every((d) => typeof asObject(d)?.['date'] === 'string');
+
 export const makeCalendarTools = (ctx: ToolContext) => {
-  const post = makePost(ctx);
+  const call = makeCall(ctx);
+
+  /** The instruction for a NOT_KNOWN outcome, logged with its kind (no body). */
+  const notKnown = (tool: NotKnownTool, why: NotKnownKind | 'repeat', status?: number): string => {
+    console.log(notKnownLogLine(tool, why, status));
+    return notKnownText(tool, {
+      language: ctx.getLanguage ? ctx.getLanguage() : ctx.language,
+      hasOwnerChannel: ownerChannelOf(ctx.hasOwnerChannel),
+    });
+  };
+  /** A refusal text, unless it is the neutral one: then NOT_KNOWN (a 4xx with nothing speakable). */
+  const refusalOr = (tool: NotKnownTool, text: string, status?: number): string =>
+    text === NEUTRAL_REFUSAL ? notKnown(tool, '4xx', status) : text;
+  /** Write intents whose outcome was not known in THIS call (one per call). */
+  const intents = makeNotKnownIntents();
 
   const places = ctx.places;
   const PLACES = placesSentence(places);
@@ -599,13 +634,22 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       if (!asked.ok) return asked.text;
       // Against a web that predates the `location` shape on list-dates, this
       // answers 400 "center invalide…": not allowlisted, so the model only
-      // hears NEUTRAL_REFUSAL (makePost + formatListDates), never the text.
-      const data = await post<ListDatesResponse>('/api/calendar/list-dates', {
+      // hears the NOT_KNOWN instruction, never the text.
+      const out = await call('/api/calendar/list-dates', {
         ...placeBody(spot),
         count: count ?? 3,
         after: asked.date,
       });
-      return formatListDates(data, readback);
+      if (out.kind === 'not_known') return notKnown('list_available_dates', out.why, out.status);
+      if (out.kind === 'refused') {
+        return refusalOr('list_available_dates', formatListDates(out.body as unknown as ListDatesResponse, readback), out.status);
+      }
+      // DONE only when `dates` is a list of dated entries (web list-dates route).
+      const data = asObject(out.body);
+      if (!data || data['error'] !== undefined || !isSuggestedDates(data['dates'])) {
+        return notKnown('list_available_dates', 'malformed', out.status);
+      }
+      return formatListDates(data as unknown as ListDatesResponse, readback);
     },
   });
 
@@ -632,19 +676,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       const asked = dayForTool(ctx, readback, { day_said, next_said, weekday_said, date: givenDate, time });
       if (!asked.ok) return asked.text;
       const date = asked.date as string;
-      const data = await post<{
-        date: string;
-        center?: string;
-        label?: string;
-        available_slots?: string[];
-        reason?: string;
-        error?: string;
-        message?: string;
-        suggested_dates?: SuggestedDate[];
-        open_label_that_day?: string;
-        requested_center?: string;
-        location?: string | null;
-      }>('/api/calendar/availability', {
+      const out = await call('/api/calendar/availability', {
         date,
         // The `location` key (string or null) puts the web on its new path:
         // lib/booking-place.ts isNewShape is `"location" in body`, on the
@@ -653,12 +685,32 @@ export const makeCalendarTools = (ctx: ToolContext) => {
         ...placeBody(spot),
         duration: duration ?? 30,
       });
-      // Place unknown / required, closed that day, outside the hours: the
-      // web's own sentence, verbatim.
-      const refused = placeRefusalText(data);
-      if (refused) return refused;
-      // Any other refusal (invalid date, calendar not connected, ...).
-      if (data.error) return formatRefusal(data);
+      if (out.kind === 'not_known') return notKnown('check_availability', out.why, out.status);
+      if (out.kind === 'refused') {
+        // Place unknown / required, closed that day, outside the hours: the
+        // web's own sentence, verbatim; any other allow-listed refusal
+        // (invalid date, ...) through formatRefusal.
+        const text = placeRefusalText(out.body) ?? formatRefusal(out.body);
+        return refusalOr('check_availability', text, out.status);
+      }
+      // DONE only on the route's success shape: the day it checked (equal to
+      // the day asked) and `available_slots` a list. Anything else (an empty
+      // or partial 200) is NOT_KNOWN: never "no slot" for a day not checked.
+      const body = asObject(out.body);
+      if (!body || body['error'] !== undefined || body['date'] !== date || !isStringArray(body['available_slots'])) {
+        return notKnown('check_availability', 'malformed', out.status);
+      }
+      const data = body as {
+        date: string;
+        label?: string;
+        available_slots: string[];
+        reason?: string;
+        suggested_dates?: SuggestedDate[];
+        location?: string | null;
+      };
+      if (typeof data.reason !== 'string') delete data.reason;
+      if (typeof data.label !== 'string') delete data.label;
+      if (!isSuggestedDates(data.suggested_dates)) delete data.suggested_dates;
       // No slots left on this date → server gave us the next valid dates
       // for the SAME center.
       // Every date named below is read back with its weekday (dayRef /
@@ -672,7 +724,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
         const reason = readBackIn(data.reason, readback, [date]);
         return label ? `${reason} Veux-tu un créneau à ${label} le ${day} ?` : reason;
       }
-      const slots = data.available_slots ?? [];
+      const slots = data.available_slots;
       if (slots.length === 0) {
         return label ? `Aucun créneau disponible le ${day} à ${label}.` : `Aucun créneau disponible le ${day}.`;
       }
@@ -727,14 +779,15 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       if (!resolvedPhone) {
         return "Erreur : aucun numéro de téléphone fourni et caller-ID indisponible (numéro masqué). Demande à la personne son numéro pour finaliser la réservation.";
       }
-      const data = await post<{
-        success?: boolean;
-        summary?: string;
-        error?: string;
-        message?: string;
-        expectedLabel?: string;
-        suggested_dates?: SuggestedDate[];
-      }>('/api/calendar/book', {
+      // No retry in this call: the same booking after a NOT_KNOWN gets the
+      // same instruction, with no request (the first may have been made).
+      const intent = `${date}|${time}|${duration ?? 30}|${spot.id ?? spot.location ?? ''}`;
+      if (intents.has('book_appointment', intent)) return notKnown('book_appointment', 'repeat');
+      const unknown = (why: NotKnownKind, status?: number): string => {
+        intents.add('book_appointment', intent);
+        return notKnown('book_appointment', why, status);
+      };
+      const out = await call('/api/calendar/book', {
         name,
         phone: resolvedPhone,
         date,
@@ -745,28 +798,32 @@ export const makeCalendarTools = (ctx: ToolContext) => {
         email: email ?? undefined,
         duration: duration ?? 30,
       });
-      if (!data.success) {
+      if (out.kind === 'not_known') return unknown(out.why, out.status);
+      if (out.kind === 'refused') {
+        const data = out.body;
         // Place unknown / required, closed that day, outside the hours:
         // the web's own sentence (it names the next open date / the hours).
         const refused = placeRefusalText(data);
-        if (refused) return refused;
-        // Overlap with an existing booking — REFUSÉ côté serveur. Le message
-        // contient déjà les créneaux libres : propose-les, ne réessaie jamais
-        // la même heure.
+        if (refused) return refused === NEUTRAL_REFUSAL ? unknown('4xx', out.status) : refused;
+        // Overlap with an existing booking, refused by the web: its message
+        // already lists the free slots (offer them, never the same time again).
         if (data.error === 'slot_conflict') {
-          return (
-            data.message ??
-            "Ce créneau chevauche un rendez-vous existant. Propose une autre heure."
-          );
+          return typeof data['message'] === 'string'
+            ? data['message']
+            : 'Ce créneau chevauche un rendez-vous existant. Propose une autre heure.';
         }
-        return formatRefusal(data);
+        const text = formatRefusal(data);
+        return text === NEUTRAL_REFUSAL ? unknown('4xx', out.status) : text;
       }
+      // DONE only on the route's explicit `success: true`.
+      const data = asObject(out.body);
+      if (!data || data['success'] !== true) return unknown('malformed', out.status);
 
       // Auto-save contact au CRM (Sheet) UNIQUEMENT si la feature crm est
       // activée pour ce plan. Non-blocking : log but don't fail the booking.
       if (ctx.features?.crm !== false) {
         const notes = `RDV ${date} ${time}${description ? ` — ${description}` : ''}`;
-        post('/api/sheets/contact', {
+        void call('/api/sheets/contact', {
           name,
           phone: resolvedPhone,
           email: email ?? undefined,
@@ -774,18 +831,23 @@ export const makeCalendarTools = (ctx: ToolContext) => {
         })
           .then((r) => {
             // Personal data stays out of the log: no body, no message.
-            if (r && typeof r === 'object' && 'error' in r) {
-              console.error('save_contact (auto) refused by the web');
+            if (r.kind === 'answer' && asObject(r.body)?.['success'] === true) return;
+            if (r.kind === 'refused') return console.error('save_contact (auto) refused by the web');
+            if (r.kind === 'not_known' && r.status !== undefined && r.why !== 'malformed') {
+              return console.error(
+                `save_contact (auto) failed: /api/sheets/contact → HTTP ${r.status} code=${webFailureCode(r.status)}`,
+              );
             }
+            console.error(`save_contact (auto) failed: ${r.kind === 'not_known' ? r.why : 'malformed'}`);
           })
-          .catch((e) => console.error('save_contact (auto) failed:', e));
+          .catch(() => console.error('save_contact (auto) failed: thrown'));
       }
 
       // The confirmation names the booked weekday + date.
-      if (data.summary === undefined || data.summary === null) {
+      if (typeof data['summary'] !== 'string') {
         return `RDV confirmé le ${dayRef(readback, date)} à ${time} pour ${name}.`;
       }
-      return withDayReadBack(data.summary, readback, date, time);
+      return withDayReadBack(data['summary'], readback, date, time);
     },
   });
 
@@ -812,12 +874,18 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       if (!resolvedPhone) {
         return "Erreur : aucun numéro fourni et caller-ID indisponible. Demande à la personne son numéro.";
       }
-      const data = await post<{ success?: boolean; message?: string; error?: string }>(
-        '/api/sheets/contact',
-        { name, phone: resolvedPhone, email: email ?? undefined, notes: notes ?? undefined },
-      );
-      if (data.error) return formatRefusal(data);
-      return data.message ?? 'Contact enregistré.';
+      const out = await call('/api/sheets/contact', {
+        name,
+        phone: resolvedPhone,
+        email: email ?? undefined,
+        notes: notes ?? undefined,
+      });
+      if (out.kind === 'not_known') return notKnown('save_contact', out.why, out.status);
+      if (out.kind === 'refused') return refusalOr('save_contact', formatRefusal(out.body), out.status);
+      // DONE only on the route's explicit `success: true`.
+      const data = asObject(out.body);
+      if (!data || data['success'] !== true) return notKnown('save_contact', 'malformed', out.status);
+      return typeof data['message'] === 'string' ? data['message'] : 'Contact enregistré.';
     },
   });
 
@@ -830,12 +898,17 @@ export const makeCalendarTools = (ctx: ToolContext) => {
     }),
     execute: async ({ phone, date }) => {
       logToolCall('find_appointment', { phone, date });
-      const data = await post<{
-        events?: { eventId: string; summary: string; start: string; end: string }[];
-        error?: string;
-      }>('/api/calendar/find', { phone, date: date ?? undefined });
-      if (data.error) return formatRefusal(data);
-      const events = data.events ?? [];
+      const out = await call('/api/calendar/find', { phone, date: date ?? undefined });
+      if (out.kind === 'not_known') return notKnown('find_appointment', out.why, out.status);
+      if (out.kind === 'refused') return refusalOr('find_appointment', formatRefusal(out.body), out.status);
+      // DONE only on the route's shape `{ events: [...] }`, each with its
+      // eventId; "no appointment" ONLY on an explicit empty list.
+      const data = asObject(out.body);
+      const raw = data?.['events'];
+      if (!data || data['error'] !== undefined || !Array.isArray(raw) || !raw.every((e) => typeof asObject(e)?.['eventId'] === 'string')) {
+        return notKnown('find_appointment', 'malformed', out.status);
+      }
+      const events = raw as { eventId: string; summary?: string; start?: string; end?: string }[];
       if (events.length === 0) return `Aucun rendez-vous trouvé pour ${phone}.`;
       return events
         .map(
@@ -854,12 +927,23 @@ export const makeCalendarTools = (ctx: ToolContext) => {
     }),
     execute: async ({ event_id }) => {
       logToolCall('cancel_appointment', { event_id });
-      const data = await post<{ success?: boolean; message?: string; error?: string }>(
-        '/api/calendar/cancel',
-        { eventId: event_id },
-      );
-      if (data.error) return formatRefusal(data);
-      return data.message ?? 'RDV annulé.';
+      // No retry in this call: the same appointment after a NOT_KNOWN gets
+      // the same instruction, with no request.
+      if (intents.has('cancel_appointment', event_id)) return notKnown('cancel_appointment', 'repeat');
+      const unknown = (why: NotKnownKind, status?: number): string => {
+        intents.add('cancel_appointment', event_id);
+        return notKnown('cancel_appointment', why, status);
+      };
+      const out = await call('/api/calendar/cancel', { eventId: event_id });
+      if (out.kind === 'not_known') return unknown(out.why, out.status);
+      if (out.kind === 'refused') {
+        const text = formatRefusal(out.body);
+        return text === NEUTRAL_REFUSAL ? unknown('4xx', out.status) : text;
+      }
+      // DONE only on the route's explicit `success: true`.
+      const data = asObject(out.body);
+      if (!data || data['success'] !== true) return unknown('malformed', out.status);
+      return typeof data['message'] === 'string' ? data['message'] : 'RDV annulé.';
     },
   });
 
@@ -887,14 +971,14 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       const asked = dayForTool(ctx, readback, { day_said, next_said, weekday_said, date: givenDate, time: new_time });
       if (!asked.ok) return asked.text;
       const new_date = asked.date as string;
-      const data = await post<{
-        success?: boolean;
-        summary?: string;
-        error?: string;
-        message?: string;
-        expectedLabel?: string;
-        suggested_dates?: SuggestedDate[];
-      }>('/api/calendar/reschedule', {
+      // No retry in this call: the same appointment after a NOT_KNOWN gets
+      // the same instruction, with no request.
+      if (intents.has('reschedule_appointment', event_id)) return notKnown('reschedule_appointment', 'repeat');
+      const unknown = (why: NotKnownKind, status?: number): string => {
+        intents.add('reschedule_appointment', event_id);
+        return notKnown('reschedule_appointment', why, status);
+      };
+      const out = await call('/api/calendar/reschedule', {
         eventId: event_id,
         newDate: new_date,
         newTime: new_time,
@@ -902,22 +986,29 @@ export const makeCalendarTools = (ctx: ToolContext) => {
         ...placeBody(spot),
         duration: duration ?? undefined,
       });
-      // Place unknown / required, closed that day, outside the hours.
-      const refused = placeRefusalText(data);
-      if (refused) return refused;
-      // Overlap refusé côté serveur : le message liste les créneaux libres.
-      if (data.error === 'slot_conflict') {
-        return (
-          data.message ??
-          'Ce créneau chevauche un rendez-vous existant. Propose une autre heure.'
-        );
+      if (out.kind === 'not_known') return unknown(out.why, out.status);
+      if (out.kind === 'refused') {
+        const data = out.body;
+        // Place unknown / required, closed that day, outside the hours.
+        const refused = placeRefusalText(data);
+        if (refused) return refused === NEUTRAL_REFUSAL ? unknown('4xx', out.status) : refused;
+        // Overlap refused by the web: its message lists the free slots.
+        if (data.error === 'slot_conflict') {
+          return typeof data['message'] === 'string'
+            ? data['message']
+            : 'Ce créneau chevauche un rendez-vous existant. Propose une autre heure.';
+        }
+        const text = formatRefusal(data);
+        return text === NEUTRAL_REFUSAL ? unknown('4xx', out.status) : text;
       }
-      if (data.error) return formatRefusal(data);
-      if (data.summary === undefined || data.summary === null) {
+      // DONE only on the route's explicit `success: true`.
+      const data = asObject(out.body);
+      if (!data || data['success'] !== true) return unknown('malformed', out.status);
+      if (typeof data['summary'] !== 'string') {
         const read = readback.day(new_date);
         return read ? `RDV déplacé au ${read} à ${new_time}.` : 'RDV déplacé.';
       }
-      return withDayReadBack(data.summary, readback, new_date, new_time);
+      return withDayReadBack(data['summary'], readback, new_date, new_time);
     },
   });
 
@@ -933,15 +1024,12 @@ export const makeCalendarTools = (ctx: ToolContext) => {
     }),
     execute: async ({ message, caller_name }) => {
       const phone = ctx.getCallerPhone?.() ?? '';
-      const data = await post<{ ok?: boolean; sid?: string; error?: string }>(
-        '/api/whatsapp/notify',
-        {
-          message,
-          callerName: caller_name ?? undefined,
-          callerPhone: phone || undefined,
-        },
-      );
-      if (!data.ok) return `Erreur WhatsApp : ${data.error ?? 'inconnue'}`;
+      const out = await call('/api/whatsapp/notify', {
+        message,
+        callerName: caller_name ?? undefined,
+        callerPhone: phone || undefined,
+      });
+      if (out.kind !== 'answer' || asObject(out.body)?.['ok'] !== true) return 'Erreur WhatsApp : inconnue';
       return `Message transmis au proprio par WhatsApp.${phone ? ` Numéro de la personne joint : ${phone}.` : ''}`;
     },
   });

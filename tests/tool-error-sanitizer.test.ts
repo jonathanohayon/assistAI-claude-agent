@@ -10,10 +10,11 @@
 // is preceded by a probe showing the same harness DOES see the planted word
 // when the tool returns it normally.
 //
-// (2) The log. makePost's thrown message (which the SDK logs as "exception
-// occurred while executing tool", and the auto-save's catch logs) carries the
-// status, our code, and the body excerpt through scrubLogExcerpt only. The
-// model's tool result is byte-identical to what the old message produced.
+// (2) The log. The calendar tools no longer throw on a web failure: they
+// return their NOT_KNOWN instruction (tests/tool-outcome.test.ts) and log the
+// outcome, kind and status only. The SDK sentence stays the last net for any
+// other thrown error; webFailureMessage (status, code, scrubbed excerpt) is
+// still pinned against the old message below.
 //
 // Mock web only: fetch is replaced, no real host, no real key.
 import assert from 'node:assert/strict';
@@ -32,6 +33,7 @@ process.env['INTERNAL_SECRET'] = 'test-secret';
 
 const { makeCalendarTools, webFailureMessage } = await import('../tools/calendar.js');
 const { scrubLogExcerpt, maskPersonalData, LOG_EXCERPT_MAX } = await import('../src/log-excerpt.js');
+const { notKnownText } = await import('../src/tool-outcome.js');
 
 const ROOT = join(import.meta.dirname, '..');
 // Not in the package's `exports`: loaded by file URL (the same module instance
@@ -171,7 +173,7 @@ test('createToolOutput (the function the SDK calls in its catch) drops the throw
 
 // ---- (2) the real calendar tool on a 5xx: model result unchanged, log scrubbed ----
 
-test('check_availability on a dirty 500: the model gets the SDK sentence; the log has status + code, no secret / PII', async () => {
+test('check_availability on a dirty 500: the model gets the NOT_KNOWN instruction, not an error; the log has the kind + status, no secret / PII', async () => {
   answers.set('/api/calendar/availability', { status: 500, body: DIRTY_BODY });
   const { result, logs } = await runThroughSdk(
     cal.check_availability,
@@ -179,11 +181,13 @@ test('check_availability on a dirty 500: the model gets the SDK sentence; the lo
   );
   answers.clear();
 
-  assert.deepEqual(result, { output: SDK_SENTENCE, isError: true });
+  // The SDK hands a returned string to the model JSON-encoded.
+  const expected = notKnownText('check_availability', { language: undefined, hasOwnerChannel: false });
+  assert.deepEqual(result, { output: JSON.stringify(expected), isError: false });
+  assert.ok(!result.output.includes('invalid_grant'), result.output);
 
-  const line = sdkToolErrorLine(logs);
-  assert.ok(line.includes('/api/calendar/availability → HTTP 500 code=web_5xx'), line);
-  assert.ok(line.includes('invalid_grant'), 'the upstream reason survives the scrub');
+  assert.ok(logs.includes('[tool-outcome] check_availability not_known 5xx status=500'), logs.join('\n'));
+  assert.ok(!logs.some((l) => l.includes('exception occurred while executing tool')), 'nothing was thrown');
   for (const s of SECRETS_AND_PII) {
     for (const l of logs) assert.ok(!l.includes(s), `"${s}" in a log line: ${l}`);
   }
