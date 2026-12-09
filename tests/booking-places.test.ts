@@ -14,7 +14,8 @@ process.env['APP_URL'] = 'http://web.invalid';
 process.env['INTERNAL_SECRET'] = 'mock';
 
 const { llm } = await import('@livekit/agents');
-const { makeCalendarTools, resolveLocation, UNKNOWN_PLACE, NEUTRAL_REFUSAL } = await import('../tools/calendar.js');
+const { makeCalendarTools, resolveLocation, UNKNOWN_PLACE } = await import('../tools/calendar.js');
+const { notKnownText } = await import('../src/tool-outcome.js');
 const { makeOrdersTools } = await import('../tools/orders.js');
 const { makeBusinessTools } = await import('../tools/business.js');
 const { makeClientAgentTools } = await import('../tools/client-agent.js');
@@ -255,12 +256,12 @@ reply = { status: 200, body: { location: null, dates: [{ date: '2030-01-07', wee
 // The worker's weekday, not the web's (the mock's "mardi" is wrong: a Monday).
 assert.equal(await run(toolsWith([]).list_available_dates, {}), 'Prochaines dates ouvertes : lundi 7 janvier 2030 (2030-01-07).');
 
-// ---- 4. old web + new worker: list-dates refuses, the model hears the neutral line only ----
+// ---- 4. old web + new worker: list-dates refuses (not allow-listed), the model hears the NOT_KNOWN instruction only ----
 
 reply = { status: 400, body: { error: 'center invalide. Valeurs : jerusalem, ashdod, natanya', valid_centers: ['jerusalem', 'ashdod', 'natanya'] } };
 for (const places of [[], ONE, TWO]) {
   const out = await run(toolsWith([...places]).list_available_dates, { count: 3 });
-  assert.equal(out, NEUTRAL_REFUSAL);
+  assert.equal(out, notKnownText('list_available_dates', { language: undefined, hasOwnerChannel: false }));
   assert.doesNotMatch(out, EXTRA_FACTS);
 }
 

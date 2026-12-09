@@ -19,6 +19,9 @@ const { makeCalendarTools, NEUTRAL_REFUSAL, SPEAKABLE_REFUSALS, placeRefusalText
   '../tools/calendar.js'
 );
 const { makeBusinessTools } = await import('../tools/business.js');
+const { notKnownText } = await import('../src/tool-outcome.js');
+// What each tool returns when a refusal has nothing speakable (default call: fr, no owner channel).
+const notKnownFor = (name: (typeof CALLS)[number][0]) => notKnownText(name, { language: undefined, hasOwnerChannel: false });
 const { calendarPlacesField, parseCalendarPlaces, fetchConfig } = await import('../src/config-fetcher.js');
 
 // ---- mock data ----
@@ -306,20 +309,20 @@ for (const [status, body] of REFUSALS) {
     assert.equal(await run(tools[name], { ...args, place: 'Mock Place A' }), body.message, `${name} ${body.error}`);
   }
 }
-// without a usable message (absent, empty, not a string): the neutral text,
-// never the code, for each of the four codes, on every tool
+// without a usable message (absent, empty, not a string): the tool's NOT_KNOWN
+// instruction, never the code, for each of the four codes, on every tool
 for (const code of ['unknown_location', 'location_required', 'outside_hours', 'closed_day']) {
   for (const body of [{ error: code }, { error: code, message: '  ' }, { error: code, message: 42 }]) {
     for (const [name, args] of CALLS) {
       reply = { status: code === 'unknown_location' ? 400 : 409, body };
       const out = await run(tools[name], { ...args, place: 'Mock Place A' });
-      assert.equal(out, NEUTRAL_REFUSAL, `${name} ${JSON.stringify(body)}`);
+      assert.equal(out, notKnownFor(name), `${name} ${JSON.stringify(body)}`);
       assert.ok(!out.includes(code), `${name}: code spoken`);
     }
   }
   assert.equal(placeRefusalText({ error: code }), NEUTRAL_REFUSAL, `${code}: no message → neutral`);
 }
-// a 7+ digit run anywhere in the body → neutral, on every tool
+// a 7+ digit run anywhere in the body → NOT_KNOWN, on every tool
 for (const body of [
   { error: 'closed_day', message: 'Closed today, call 0501234567.' },
   { error: 'outside_hours', message: 'Open 09:00 to 17:00.', next: '15550000001' },
@@ -328,7 +331,7 @@ for (const body of [
 ]) {
   for (const [name, args] of CALLS) {
     reply = { status: 409, body };
-    assert.equal(await run(tools[name], { ...args, place: 'Mock Place A' }), NEUTRAL_REFUSAL, `${name} ${body.error} digits`);
+    assert.equal(await run(tools[name], { ...args, place: 'Mock Place A' }), notKnownFor(name), `${name} ${body.error} digits`);
   }
 }
 // the pure helpers

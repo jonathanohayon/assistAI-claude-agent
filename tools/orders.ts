@@ -1,8 +1,9 @@
 import { llm } from '@livekit/agents';
 import { z } from 'zod';
 
+import { ownerChannelOf } from '../src/owner-channel.js';
+import { asObject, notKnownLogLine, notKnownText, webOutcome, type NotKnownKind } from '../src/tool-outcome.js';
 import { logToolCall } from '../src/tool-log.js';
-import { webPost } from '../src/web-api.js';
 
 /**
  * Tool `record_order` — enregistre une commande/réservation dictée par le
@@ -19,6 +20,12 @@ export interface OrdersToolContext {
   getDialedPhone?: () => string;
   tenantUserId: string;
   getCallerPhone?: () => string;
+  /** The served hasOwnerChannel (only a literal true counts: src/owner-channel.ts). */
+  hasOwnerChannel?: unknown;
+  /** Live getter of the call's language (agent.ts callerLanguage). Absent → `language`. */
+  getLanguage?: () => string;
+  /** The account's primary language (fallback of getLanguage). */
+  language?: unknown;
 }
 
 export const makeOrdersTools = (ctx: OrdersToolContext) => {
@@ -52,7 +59,16 @@ export const makeOrdersTools = (ctx: OrdersToolContext) => {
         headers['x-tenant-user-id'] = ctx.tenantUserId;
       }
       const phone = ctx.getCallerPhone?.() || '';
-      const res = await webPost(
+      const notKnown = (why: NotKnownKind, status?: number): string => {
+        console.log(notKnownLogLine('record_order', why, status));
+        return notKnownText('record_order', {
+          language: ctx.getLanguage ? ctx.getLanguage() : ctx.language,
+          hasOwnerChannel: ownerChannelOf(ctx.hasOwnerChannel),
+        });
+      };
+      // The orders route has no refusal the caller can act on: any non-2xx is
+      // NOT_KNOWN (logged with its status, never the body: it may echo the order).
+      const out = await webOutcome(
         '/api/orders/record',
         {
           item,
@@ -64,12 +80,9 @@ export const makeOrdersTools = (ctx: OrdersToolContext) => {
         },
         { headers, timeoutMs: 10_000 },
       );
-      if (!res.ok) {
-        // The status only: the body may echo the order or the tenant.
-        await res.body?.cancel().catch(() => {});
-        console.log(`[orders] record_order → HTTP ${res.status}`);
-        return "Je n'ai pas réussi à enregistrer la commande, je réessaie plus tard.";
-      }
+      if (out.kind !== 'answer') return notKnown(out.kind === 'not_known' ? out.why : '4xx', out.status);
+      // DONE only on the route's explicit `success: true`.
+      if (asObject(out.body)?.['success'] !== true) return notKnown('malformed', out.status);
       return 'Commande enregistrée.';
     },
   });

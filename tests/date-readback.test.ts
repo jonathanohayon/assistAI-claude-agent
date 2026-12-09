@@ -123,6 +123,7 @@ async function core(processZone: string): Promise<void> {
     // suggested date are read back, the web's weekday word replaced.
     reply = {
       date: TUE,
+      available_slots: [],
       reason: `Plus de créneau disponible pour le ${TUE}. Prochaines dates à Mock Place A : mercredi ${WED}.`,
       suggested_dates: [{ date: WED, weekday: 'mercredi' }],
     };

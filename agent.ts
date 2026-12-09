@@ -1748,6 +1748,11 @@ export default defineAgent<ProcessUserData>({
       // tools below stay off. Absent → [] and every request carries
       // `location: null`, exactly as before.
       places: cfg.calendarPlaces ?? [],
+      // When a tool's outcome is not known: the fixed sentence in the
+      // caller's language (the source ask_client_agent uses), then the next
+      // step by the owner-channel fact (src/tool-outcome.ts).
+      getLanguage: callerLanguage,
+      hasOwnerChannel: cfg.hasOwnerChannel,
       // Every date a calendar reply names is read back with its weekday, in
       // the language and words of the per-call context's days-ahead list.
       language: cfg.primaryLanguage,
@@ -1763,6 +1768,9 @@ export default defineAgent<ProcessUserData>({
           getDialedPhone: () => toNumber,
           tenantUserId,
           getCallerPhone: () => toIsraeliLocal(fromNumber),
+          // Same language source and owner-channel fact as the calendar tools.
+          getLanguage: callerLanguage,
+          hasOwnerChannel: cfg.hasOwnerChannel,
         })
       : {};
 
