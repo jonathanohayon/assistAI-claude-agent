@@ -600,7 +600,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
   const call = makeCall(ctx);
 
   /** The instruction for a NOT_KNOWN outcome, logged with its kind (no body). */
-  /** The `tool_outcome` events of THIS call (first DONE per family is per call). */
+  /** The `tool_outcome` events of THIS call (first DONE per family × access is per call). */
   const outcomeEvents = makeToolOutcomeEvents(ctx.sendEvent ?? (() => undefined));
   const notKnown = (tool: NotKnownTool, why: NotKnownKind | 'repeat', status?: number): string => {
     console.log(notKnownLogLine(tool, why, status));

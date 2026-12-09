@@ -228,9 +228,28 @@ test('the same write intent again in the call: an event with kind repeat', async
   }
 });
 
-// ---- DONE: the first per family per call, only ----
+// ---- DONE: the first per family × access per call, only ----
 
-test('DONE: one info event for the first success of each family in a call', async () => {
+test('DONE: availability done then booking done in one call → two events (read, write); a 2nd booking → none; a new call → fresh', async () => {
+  const { sent, tools } = recorder();
+  await runIn(tools, 'check_availability', json(200, DONE.check_availability));
+  await runIn(tools, 'book_appointment', json(200, DONE.book_appointment));
+  await runIn(tools, 'book_appointment', json(200, DONE.book_appointment), { ...ARGS.book_appointment, time: '11:00' });
+  await settle();
+  assert.deepEqual(
+    sent.map((e) => [e.level, e.metadata]),
+    [
+      ['info', { family: 'calendar', access: 'read', outcome: 'done' }],
+      ['info', { family: 'calendar', access: 'write', outcome: 'done' }],
+    ],
+  );
+  // a new call starts with no memory
+  const next = recorder();
+  await runIn(next.tools, 'book_appointment', json(200, DONE.book_appointment));
+  assert.deepEqual(next.sent.map((e) => e.metadata), [{ family: 'calendar', access: 'write', outcome: 'done' }]);
+});
+
+test('DONE: one info event per family × access in a call, every tool twice', async () => {
   const { sent, tools } = recorder();
   for (const name of NAMES) await runIn(tools, name, json(200, DONE[name]));
   // again: nothing more in this call
@@ -240,14 +259,47 @@ test('DONE: one info event for the first success of each family in a call', asyn
     sent.map((e) => [e.level, e.metadata]),
     [
       ['info', { family: 'calendar', access: 'read', outcome: 'done' }],
+      ['info', { family: 'calendar', access: 'write', outcome: 'done' }],
       ['info', { family: 'contacts', access: 'write', outcome: 'done' }],
       ['info', { family: 'orders', access: 'write', outcome: 'done' }],
     ],
   );
-  // a new call starts with no memory
-  const next = recorder();
-  await runIn(next.tools, 'book_appointment', json(200, DONE.book_appointment));
-  assert.deepEqual(next.sent.map((e) => e.metadata), [{ family: 'calendar', access: 'write', outcome: 'done' }]);
+});
+
+// ---- wiring: agent.ts builds both tool factories WITH a sendEvent ----
+// agent.ts cannot be imported in a test (importing it starts the worker), so
+// this reads its source. Fail-closed: every makeCalendarTools( /
+// makeOrdersTools( call in agent.ts is found by bracket matching and must
+// pass `sendEvent: remoteLog`; a rename, a removed line or a new call
+// without it turns this red, never green.
+
+const callArgs = (src: string, fn: string): string[] => {
+  const out: string[] = [];
+  let i = src.indexOf(`${fn}(`);
+  while (i !== -1) {
+    let depth = 0;
+    let j = i + fn.length;
+    for (; j < src.length; j++) {
+      if (src[j] === '(') depth++;
+      else if (src[j] === ')' && --depth === 0) break;
+    }
+    out.push(src.slice(i + fn.length + 1, j));
+    i = src.indexOf(`${fn}(`, j);
+  }
+  return out;
+};
+
+test('wiring: every tool factory call in agent.ts passes sendEvent: remoteLog', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../agent.ts', import.meta.url), 'utf8');
+  assert.match(src, /import \{[^}]*\bremoteLog\b[^}]*\} from '\.\/src\/remote-log\.js';/);
+  for (const fn of ['makeCalendarTools', 'makeOrdersTools']) {
+    const calls = callArgs(src, fn);
+    assert.equal(calls.length, 1, `${fn}: one call in agent.ts`);
+    for (const args of calls) assert.match(args, /^\s*sendEvent: remoteLog,$/m, `${fn}: built without sendEvent`);
+  }
+  // probe: the check sees a call without it
+  assert.doesNotMatch(callArgs('makeOrdersTools({ dialedPhone: x, getLanguage: y })', 'makeOrdersTools')[0]!, /^\s*sendEvent: remoteLog,$/m);
 });
 
 test('the auto-save after a booking sends no event (not a caller-facing tool)', async () => {

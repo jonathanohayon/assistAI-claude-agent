@@ -40,7 +40,7 @@ export interface OrdersToolContext {
 }
 
 export const makeOrdersTools = (ctx: OrdersToolContext) => {
-  /** The `tool_outcome` events of THIS call (first DONE per family is per call). */
+  /** The `tool_outcome` events of THIS call (first DONE per family × access is per call). */
   const outcomeEvents = makeToolOutcomeEvents(ctx.sendEvent ?? (() => undefined));
   const recordOrder = llm.tool({
     description:

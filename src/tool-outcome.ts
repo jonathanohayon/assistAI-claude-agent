@@ -246,7 +246,9 @@ export type ToolEventSink = (
 
 /**
  * Per-call reporter of the `tool_outcome` event: every NOT_KNOWN, and the
- * first DONE of each family in the call. One instance per call (built with
+ * first DONE of each family × access in the call (at most one read-done and
+ * one write-done per family: the web clears a write incident only on a done
+ * write, so a done read must not use up the call's done event). One instance per call (built with
  * the call's tools), never module-global. REFUSED sends nothing.
  *
  * Fire-and-forget: the sink is never awaited, a synchronous throw and a
@@ -255,7 +257,7 @@ export type ToolEventSink = (
  * metadata holds the family, access, outcome and kind only.
  */
 export const makeToolOutcomeEvents = (send: ToolEventSink) => {
-  const doneFamilies = new Set<ToolFamily>();
+  const doneSeen = new Set<`${ToolFamily}:${ToolAccess}`>();
   const fire = (message: string, level: 'info' | 'warn', metadata: ToolOutcomeMetadata): void => {
     try {
       const p = send('agent', 'tool_outcome', message, level, metadata);
@@ -278,8 +280,8 @@ export const makeToolOutcomeEvents = (send: ToolEventSink) => {
     },
     done: (tool: NotKnownTool): void => {
       const { family, access } = TOOL_FAMILY[tool];
-      if (doneFamilies.has(family)) return;
-      doneFamilies.add(family);
+      if (doneSeen.has(`${family}:${access}`)) return;
+      doneSeen.add(`${family}:${access}`);
       fire(`${family} ${access} tool: done (first in this call)`, 'info', { family, access, outcome: 'done' });
     },
   };
