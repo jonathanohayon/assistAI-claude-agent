@@ -54,6 +54,7 @@ import {
 } from './src/realtime-provider.js';
 import type { RealtimeProvider } from './src/realtime-provider.js';
 import { chooseSessionVoice, logSessionVoice } from './src/voice-resolution.js';
+import { configLoadedLog } from './src/config-loaded-log.js';
 import { readStoredVoice } from './src/voice-contract.js';
 import { reportUsage, usageCallId } from './src/usage-report.js';
 import { classifyRealtimeError, createFatalGate, geminiErrorCode } from './src/realtime-errors.js';
@@ -338,12 +339,15 @@ export default defineAgent<ProcessUserData>({
     }
     tConfigFetched = Date.now();
     // fire-and-forget : ne jamais bloquer le chemin d'appel sur la télémétrie
+    // The voice here is the account's column value; the served voice is the
+    // `[voice]` line logged once chooseSessionVoice has run (below).
+    const configLoaded = configLoadedLog(cfg);
     void remoteLog(
       'agent',
       'config_loaded',
-      `Config chargée : ${cfg.model} / ${cfg.voice}`,
+      configLoaded.message,
       'info',
-      { model: cfg.model, voice: cfg.voice },
+      configLoaded.metadata,
     );
 
     // Accueil instantané : on lance le fetch de l'opener pré-généré DÈS
