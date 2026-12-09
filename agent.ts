@@ -41,6 +41,7 @@ import {
   type WebhookTurn,
 } from './src/agent-webhook.js';
 import { getTtsEngine } from './src/tts/index.js';
+import { makeHoldingLine } from './src/holding-line.js';
 import { closeWithTimeout, createZombieWatch } from './src/realtime-shutdown.js';
 import { withSessionHook } from './src/session-hook.js';
 import type { ClosableSession } from './src/realtime-shutdown.js';
@@ -1854,33 +1855,21 @@ export default defineAgent<ProcessUserData>({
             },
             getHistory: () =>
               transcript.map((t) => ({ role: t.role === 'assistant' ? ('agent' as const) : ('user' as const), text: t.text })),
-            startStall: () => {
-              // Holding line only with a TTS engine: session.say needs real
-              // audio on a Realtime session, and generateReply mid-tool would
-              // start a competing response.
-              const tts = getTtsEngine();
-              if (!tts) {
-                console.log('[client_agent] holding line skipped: no TTS engine');
-                return null;
-              }
-              let cancelled = false;
-              const language = callerLanguage();
-              const line = stallLine(language);
-              void tts
-                .speak(line, { voice: cfg.voice, language, ...(cfg.speed ? { speed: cfg.speed } : {}) })
-                .then((audio) => {
-                  if (cancelled || isSessionClosed()) return;
-                  session.say(line, { audio, addToChatCtx: false });
-                })
-                .catch((e) => console.warn(`[client_agent] holding line failed: ${(e as Error).message}`));
-              // The answer arrived: a line not started yet is never said; one
-              // already playing finishes, and the model's answer, scheduled
-              // after it on the same speech queue, follows it (no overlap,
-              // no cut-off line).
-              return () => {
-                cancelled = true;
-              };
-            },
+            // One voice per call (src/holding-line.ts): this tool only runs on
+            // a realtime-served call, whose voice is the model's, so the
+            // separate TTS never speaks the holding line here.
+            startStall: makeHoldingLine({
+              callKind: webhookMode ? 'all_tts' : 'realtime',
+              provider: realtimeProvider,
+              getTts: getTtsEngine,
+              getLanguage: callerLanguage,
+              voice: cfg.voice,
+              ...(cfg.speed ? { speed: cfg.speed } : {}),
+              say: (line, audio) => {
+                session.say(line, { audio, addToChatCtx: false });
+              },
+              isClosed: isSessionClosed,
+            }),
           })
         : {};
 
