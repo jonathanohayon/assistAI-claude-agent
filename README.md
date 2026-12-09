@@ -99,6 +99,23 @@ l'app web. Process : `npm run start` (tsx, pas de build). Les env vars
 ci-dessus sont configurées dans le service Railway ; le SFU LiveKit est le
 projet `tamarProjectv1` (Frankfurt), OpenAI Realtime servi depuis les US.
 
+## Upgrading @livekit/agents (checklist)
+
+The worker relies on SDK internals that no type checks. After any bump of
+`@livekit/agents` (and its plugins), on the upgraded tree:
+
+- **#70 `_onError` re-check**: the provider-fallback close gate wraps the
+  session's private `_onError` (`src/provider-fallback.ts`). Confirm the SDK
+  still calls it right after the `error` event; run
+  `tests/provider-fallback.test.ts` and `tests/failover-openai-model.test.ts`.
+- **Tool-error sanitizer**: a tool that throws must still reach the model as
+  the SDK's fixed sentence, never the thrown text (our calendar / sheets
+  errors carry a web body excerpt). `tests/tool-error-sanitizer.test.ts` runs
+  tools through the SDK's `performToolExecutions` / `createToolOutput`
+  (`dist/voice/generation.js`, loaded by file path): if it fails to load or
+  turns red, the sanitizer moved or changed; do not ship until it is green.
+- Test workers register under their own `AGENT_NAME` (see `config.ts`).
+
 ## TODO risqués (volontairement non faits)
 
 - **M3 — fail-closed sur campaign-config** : aujourd'hui un échec de
