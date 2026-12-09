@@ -297,7 +297,11 @@ assert.equal(formatRefusal({ error: 'x', message: 'appeler le 0501234567' }), NE
 const expectThrow = async (status: number, body: string, tool: unknown, args: unknown, path: string) => {
   answer(status, body);
   await assert.rejects(run(tool, args), (e: Error) => {
-    assert.equal(e.message, `${path} → HTTP ${status} : ${body.slice(0, 200)}`);
+    // Benign mock bodies: the scrubbed excerpt equals the raw one here
+    // (the scrub itself is tested in tests/tool-error-sanitizer.test.ts).
+    const code = status === 401 ? 'web_unauthorized' : status >= 500 ? 'web_5xx' : 'web_unreadable_4xx';
+    const excerpt = body.length > 200 ? `${body.slice(0, 199)}…` : body;
+    assert.equal(e.message, `${path} → HTTP ${status} code=${code} : ${excerpt}`);
     return true;
   });
 };
@@ -322,7 +326,9 @@ await expectThrow(
   BOOK_ARGS,
   '/api/calendar/book',
 );
-await expectThrow(400, 'x'.repeat(300), cal.list_available_dates, {}, '/api/calendar/list-dates');
+// A long body is capped at 200 characters (199 + an ellipsis). Words, not
+// one opaque run: a 32+ character run is masked as a possible key.
+await expectThrow(400, 'word '.repeat(60).trim(), cal.list_available_dates, {}, '/api/calendar/list-dates');
 
 // ---- 2xx → unchanged ----
 

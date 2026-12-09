@@ -10,6 +10,7 @@ import {
   WEEKDAY_CODES,
   type WeekdayCode,
 } from '../src/resolve-day.js';
+import { scrubLogExcerpt } from '../src/log-excerpt.js';
 import { logToolCall } from '../src/tool-log.js';
 import { webPost } from '../src/web-api.js';
 
@@ -208,10 +209,25 @@ const makePost =
         console.log(`[calendar] refused ${res.status} ${refusalLogCode(reasoned)}`);
         return (kept ?? { error: NEUTRAL_REFUSAL_CODE }) as T;
       }
-      throw new Error(`${path} → HTTP ${res.status} : ${text.slice(0, 200)}`);
+      throw new Error(webFailureMessage(path, res.status, text));
     }
     return (await res.json()) as T;
   };
+
+/** Our code for a web answer makePost cannot hand back (it throws). */
+export const webFailureCode = (status: number): string =>
+  status === 401 ? 'web_unauthorized' : status >= 500 ? 'web_5xx' : 'web_unreadable_4xx';
+
+/**
+ * The thrown message for such an answer: path, status, our code, and the
+ * body excerpt passed through scrubLogExcerpt (secrets + e-mails + phone
+ * numbers masked, capped). The model never receives this text (the SDK
+ * replaces a thrown error with its fixed sentence: tests/tool-error-sanitizer
+ * pins it); it only reaches the worker log, via the SDK's "exception occurred
+ * while executing tool" line and the auto-save's catch.
+ */
+export const webFailureMessage = (path: string, status: number, body: string): string =>
+  `${path} → HTTP ${status} code=${webFailureCode(status)} : ${scrubLogExcerpt(body)}`;
 
 /** Parsed body of a 4xx (except 401) whose JSON has a string `error` field,
  *  else null. Never throws. */
