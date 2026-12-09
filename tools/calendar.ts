@@ -15,11 +15,13 @@ import { ownerChannelOf } from '../src/owner-channel.js';
 import {
   asObject,
   makeNotKnownIntents,
+  makeToolOutcomeEvents,
   notKnownLogLine,
   notKnownText,
   webOutcome,
   type NotKnownKind,
   type NotKnownTool,
+  type ToolEventSink,
   type WebOutcome,
 } from '../src/tool-outcome.js';
 import { logToolCall } from '../src/tool-log.js';
@@ -75,6 +77,9 @@ export interface ToolContext {
   now?: () => Date;
   /** The day resolver (tests inject a throwing one). Default: src/resolve-day. */
   resolveDay?: typeof defaultResolveDay;
+  /** Where the `tool_outcome` events go: agent.ts passes remoteLog (tests a
+   *  stub). Absent → no event (a suite that counts web requests is unchanged). */
+  sendEvent?: ToolEventSink;
 }
 
 /** Appended to check_availability's free-slots reply when its date is read
@@ -261,9 +266,12 @@ export const parseReasoned4xx = (
 };
 
 /** What the pure refusal formatters return for a refusal with nothing
- *  speakable. The tools never return it: they turn it into their NOT_KNOWN
- *  instruction (src/tool-outcome.ts). */
-export const NEUTRAL_REFUSAL = 'Impossible pour le moment.';
+ *  speakable: an internal sentinel, not a sentence. The tools never return
+ *  it: they turn it into their NOT_KNOWN instruction (src/tool-outcome.ts).
+ *  A conversion forgotten somewhere would hand the model this token, never
+ *  a French sentence it could say (tests/tool-outcome-event.test.ts guards
+ *  that no tool output holds it). */
+export const NEUTRAL_REFUSAL = '[[neutral-refusal]]';
 /** Legacy code for a refusal that is not allowlisted (the formatters still map it to NEUTRAL_REFUSAL). */
 export const NEUTRAL_REFUSAL_CODE = '__neutral_refusal__';
 
@@ -592,8 +600,11 @@ export const makeCalendarTools = (ctx: ToolContext) => {
   const call = makeCall(ctx);
 
   /** The instruction for a NOT_KNOWN outcome, logged with its kind (no body). */
+  /** The `tool_outcome` events of THIS call (first DONE per family is per call). */
+  const outcomeEvents = makeToolOutcomeEvents(ctx.sendEvent ?? (() => undefined));
   const notKnown = (tool: NotKnownTool, why: NotKnownKind | 'repeat', status?: number): string => {
     console.log(notKnownLogLine(tool, why, status));
+    outcomeEvents.notKnown(tool, why);
     return notKnownText(tool, {
       language: ctx.getLanguage ? ctx.getLanguage() : ctx.language,
       hasOwnerChannel: ownerChannelOf(ctx.hasOwnerChannel),
@@ -649,6 +660,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       if (!data || data['error'] !== undefined || !isSuggestedDates(data['dates'])) {
         return notKnown('list_available_dates', 'malformed', out.status);
       }
+      outcomeEvents.done('list_available_dates');
       return formatListDates(data as unknown as ListDatesResponse, readback);
     },
   });
@@ -700,6 +712,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       if (!body || body['error'] !== undefined || body['date'] !== date || !isStringArray(body['available_slots'])) {
         return notKnown('check_availability', 'malformed', out.status);
       }
+      outcomeEvents.done('check_availability');
       const data = body as {
         date: string;
         label?: string;
@@ -818,9 +831,11 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       // DONE only on the route's explicit `success: true`.
       const data = asObject(out.body);
       if (!data || data['success'] !== true) return unknown('malformed', out.status);
+      outcomeEvents.done('book_appointment');
 
       // Auto-save contact au CRM (Sheet) UNIQUEMENT si la feature crm est
       // activée pour ce plan. Non-blocking : log but don't fail the booking.
+      // Not a caller-facing tool: it sends no `tool_outcome` event.
       if (ctx.features?.crm !== false) {
         const notes = `RDV ${date} ${time}${description ? ` — ${description}` : ''}`;
         void call('/api/sheets/contact', {
@@ -885,6 +900,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       // DONE only on the route's explicit `success: true`.
       const data = asObject(out.body);
       if (!data || data['success'] !== true) return notKnown('save_contact', 'malformed', out.status);
+      outcomeEvents.done('save_contact');
       return typeof data['message'] === 'string' ? data['message'] : 'Contact enregistré.';
     },
   });
@@ -908,6 +924,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       if (!data || data['error'] !== undefined || !Array.isArray(raw) || !raw.every((e) => typeof asObject(e)?.['eventId'] === 'string')) {
         return notKnown('find_appointment', 'malformed', out.status);
       }
+      outcomeEvents.done('find_appointment');
       const events = raw as { eventId: string; summary?: string; start?: string; end?: string }[];
       if (events.length === 0) return `Aucun rendez-vous trouvé pour ${phone}.`;
       return events
@@ -943,6 +960,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       // DONE only on the route's explicit `success: true`.
       const data = asObject(out.body);
       if (!data || data['success'] !== true) return unknown('malformed', out.status);
+      outcomeEvents.done('cancel_appointment');
       return typeof data['message'] === 'string' ? data['message'] : 'RDV annulé.';
     },
   });
@@ -1004,6 +1022,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       // DONE only on the route's explicit `success: true`.
       const data = asObject(out.body);
       if (!data || data['success'] !== true) return unknown('malformed', out.status);
+      outcomeEvents.done('reschedule_appointment');
       if (typeof data['summary'] !== 'string') {
         const read = readback.day(new_date);
         return read ? `RDV déplacé au ${read} à ${new_time}.` : 'RDV déplacé.';

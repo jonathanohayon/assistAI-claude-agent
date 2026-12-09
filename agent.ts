@@ -1753,6 +1753,9 @@ export default defineAgent<ProcessUserData>({
       // step by the owner-channel fact (src/tool-outcome.ts).
       getLanguage: callerLanguage,
       hasOwnerChannel: cfg.hasOwnerChannel,
+      // One `tool_outcome` event per NOT_KNOWN and on the first DONE per
+      // family in this call (src/tool-outcome.ts makeToolOutcomeEvents).
+      sendEvent: remoteLog,
       // Every date a calendar reply names is read back with its weekday, in
       // the language and words of the per-call context's days-ahead list.
       language: cfg.primaryLanguage,
@@ -1771,6 +1774,7 @@ export default defineAgent<ProcessUserData>({
           // Same language source and owner-channel fact as the calendar tools.
           getLanguage: callerLanguage,
           hasOwnerChannel: cfg.hasOwnerChannel,
+          sendEvent: remoteLog,
         })
       : {};
 
