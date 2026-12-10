@@ -459,7 +459,8 @@ export const LIST_DATES_MAX = 10;
  * tell, and the model must not turn "no availability" into "closed".
  */
 export const AVAILABILITY_NOT_OPENING =
-  'These are the days WITH AVAILABILITY. Do not say the business is closed on the other days: a day not listed may be open and fully booked.';
+  'These are the days WITH AVAILABILITY. Do not say the business is closed on the other days: a day not listed may be open and fully booked. ' +
+  'Do not explain this to the caller; simply do not say the business is closed.';
 
 /**
  * Tool output for list_available_dates with a week (this_week / next_week),

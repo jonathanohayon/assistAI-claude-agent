@@ -233,8 +233,11 @@ const THU = new Date('2026-12-10T08:00:00Z'); // Thursday 10:00 Jerusalem
 {
   assert.equal(
     AVAILABILITY_NOT_OPENING,
-    'These are the days WITH AVAILABILITY. Do not say the business is closed on the other days: a day not listed may be open and fully booked.',
+    'These are the days WITH AVAILABILITY. Do not say the business is closed on the other days: a day not listed may be open and fully booked. Do not explain this to the caller; simply do not say the business is closed.',
   );
+// The instruction tells the model to keep it to itself (a caller heard the internal rule spoken once).
+assert.ok(AVAILABILITY_NOT_OPENING.endsWith('Do not explain this to the caller; simply do not say the business is closed.'), 'the silence clause');
+
   const EMPTY_WEEK = { fr: EMPTY_FR, en: 'No available days that week.', he: 'אין ימים פנויים באותו שבוע.' };
   const EMPTY_DAY = { fr: 'Aucune disponibilité ce jour-là.', en: 'No availability that day.', he: 'אין זמינות באותו יום.' };
   assert.deepEqual(TOOL_SENTENCES.EMPTY_WEEK, EMPTY_WEEK);
