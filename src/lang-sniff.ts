@@ -23,3 +23,19 @@ export function sniffLang(text: string): 'he' | 'lat' | null {
   if (latinChars > 0) return 'lat';
   return null;
 }
+
+/**
+ * The one `[lang_sniff] user turn:` line logged per final caller turn
+ * (agent.ts, UserInputTranscribed). Pure, so tests can pin it.
+ * Privacy: the dominant script and the length only, never the caller's
+ * words (no text, no prefix, no hash of it).
+ */
+export function langSniffLogLine(text: string): string {
+  const langSniff = sniffLang(text) ?? '?';
+  return `[lang_sniff] user turn: ${langSniff} | ${text.length} chars`;
+}
+
+/** Logs that line: exactly one call per final caller turn. */
+export function logLangSniff(text: string, log: (line: string) => void = console.log): void {
+  log(langSniffLogLine(text));
+}

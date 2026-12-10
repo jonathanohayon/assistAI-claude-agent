@@ -71,7 +71,7 @@ import {
 import { describeOpenAiKey, resolveOpenAiKey } from './src/openai-key.js';
 import { fetchOpenerPcm, pcmToFrameStream } from './src/greeting-player.js';
 import { runPrerenderedOpenerStep } from './src/opener-gate.js';
-import { sniffLang } from './src/lang-sniff.js';
+import { logLangSniff, sniffLang } from './src/lang-sniff.js';
 import { callerLanguageOf, createCallerTurnTracker } from './src/caller-turn.js';
 import { createStallGate } from './src/stall-gate.js';
 import { detectOrigin, sipFromOf, sipToOf } from './src/origin.js';
@@ -970,10 +970,7 @@ export default defineAgent<ProcessUserData>({
       // charabia français (whisper-1 faisait ça). Unifié (2026-06) sur la
       // variante STRICTE de src/lang-sniff.ts — même fonction que le
       // language-enforcement de onUserTurnCompleted.
-      const langSniff = sniffLang(text) ?? '?';
-      console.log(
-        `[lang_sniff] user turn: ${langSniff} | "${text.slice(0, 60)}"`,
-      );
+      logLangSniff(text);
 
       // ── BYO-agent : le tour part chez le client ───────────────────────
       // Volontairement pas un tool Realtime : le SDK laisse tomber un tool
