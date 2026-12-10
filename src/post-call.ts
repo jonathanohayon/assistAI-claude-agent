@@ -95,7 +95,7 @@ export function reportCallEndNotDelivered(
 ): void {
   try {
     const e = callEndNotDeliveredEvent(p);
-    void Promise.resolve(send('post-call', 'call_end_not_delivered', e.message, 'error', e.metadata)).catch(() => {});
+    void Promise.resolve(send('agent', 'call_end_not_delivered', e.message, 'error', e.metadata)).catch(() => {});
   } catch {
     // Reporting must never break the call end.
   }

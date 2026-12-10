@@ -245,6 +245,7 @@ test('recovery dump (3 × 500): masked number, exact writes, one call_end_not_de
   const ev = postedEvent('call_end_not_delivered');
   assert.equal(ev.length, 1, 'posted once');
   assert.equal(ev[0]!.body.level, 'error');
+  assert.equal(ev[0]!.body.source, 'agent', 'the web contract: source agent');
   assert.deepEqual(ev[0]!.body.metadata, { lastFailure: '5xx', attempts: 3, unconfirmedWrites: 2 });
   assert.deepEqual(Object.keys(ev[0]!.body.metadata).sort(), ['attempts', 'lastFailure', 'unconfirmedWrites']);
   assert.equal(ev[0]!.body.message, 'call-end not delivered after 3 attempts; 2 unconfirmed writes in it');
