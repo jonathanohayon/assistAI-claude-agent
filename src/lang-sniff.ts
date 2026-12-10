@@ -23,3 +23,17 @@ export function sniffLang(text: string): 'he' | 'lat' | null {
   if (latinChars > 0) return 'lat';
   return null;
 }
+
+/**
+ * The one `[lang_sniff] user turn:` line logged per final caller turn
+ * (agent.ts, UserInputTranscribed). Pure, so tests can pin it.
+ */
+export function langSniffLogLine(text: string): string {
+  const langSniff = sniffLang(text) ?? '?';
+  return `[lang_sniff] user turn: ${langSniff} | "${text.slice(0, 60)}"`;
+}
+
+/** Logs that line: exactly one call per final caller turn. */
+export function logLangSniff(text: string, log: (line: string) => void = console.log): void {
+  log(langSniffLogLine(text));
+}
