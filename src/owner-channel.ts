@@ -29,13 +29,18 @@ export function ownerChannelOf(raw: unknown): boolean {
   return raw === true;
 }
 
-/** The block for this call's per-call context, '' when nothing is added. */
+/**
+ * The block for this call's per-call context, '' when nothing is added.
+ * Decided by the ONE predicate (canPromiseOwnerRecap): the web's
+ * canDeliverOwnerRecap when served, else hasOwnerChannel.
+ */
 export function ownerChannelBlock(input: {
   originKind: OwnerChannelOrigin;
   hasOwnerChannel: unknown;
+  canDeliverOwnerRecap?: unknown;
 }): string {
   if (input.originKind === 'campaign' || input.originKind === 'outbound_test') return '';
-  return ownerChannelOf(input.hasOwnerChannel) ? '' : NO_OWNER_CHANNEL_BLOCK;
+  return canPromiseOwnerRecap(input.canDeliverOwnerRecap, input.hasOwnerChannel) ? '' : NO_OWNER_CHANNEL_BLOCK;
 }
 
 /** How `hasOwnerChannel` was served: a literal true / false, the key absent, or anything else. */
@@ -47,15 +52,24 @@ export function ownerChannelServed(raw: unknown): 'true' | 'false' | 'absent' | 
 }
 
 /**
- * One log line per call, no personal data: what the web served, the call's
+ * One log line per call, no personal data: what the web served (hasOwnerChannel,
+ * canDeliverOwnerRecap), the decided promise (canPromiseOwnerRecap), the call's
  * origin and whether the "no channel" block was added. Lets the team tell,
  * from the logs alone, why the agent did or did not offer to take a message.
  */
-export function ownerChannelLogLine(input: { originKind: OwnerChannelOrigin; hasOwnerChannel: unknown; block: string }): string {
-  return `[owner-channel] has=${ownerChannelServed(input.hasOwnerChannel)} origin=${input.originKind} block=${input.block ? 'added' : 'none'}`;
+export function ownerChannelLogLine(input: {
+  originKind: OwnerChannelOrigin;
+  hasOwnerChannel: unknown;
+  canDeliverOwnerRecap?: unknown;
+  block: string;
+}): string {
+  const promise = canPromiseOwnerRecap(input.canDeliverOwnerRecap, input.hasOwnerChannel);
+  return `[owner-channel] has=${ownerChannelServed(input.hasOwnerChannel)} deliver=${ownerChannelServed(input.canDeliverOwnerRecap)} promise=${promise} origin=${input.originKind} block=${input.block ? 'added' : 'none'}`;
 }
 
 /**
+ * THE one predicate for any promise to pass a message on (NOT_KNOWN next
+ * step, ask_client_agent's no-answer text, the per-call block, transfer).
  * Whether a NOT_KNOWN write may say NEXT-WITH-CHANNEL ("I'll pass your request
  * on"): the web's `canDeliverOwnerRecap` (computed by the same function the
  * recap sender calls) decides when served as a boolean; when it is ABSENT

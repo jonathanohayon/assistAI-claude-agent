@@ -92,14 +92,17 @@ assert.equal(ownerChannelServed(true), 'true');
 assert.equal(ownerChannelServed(false), 'false');
 assert.equal(ownerChannelServed(undefined), 'absent');
 assert.equal(ownerChannelServed('true'), 'invalid');
-for (const [raw, origin, expected] of [
-  [true, 'sip', '[owner-channel] has=true origin=sip block=none'],
-  [false, 'sip', '[owner-channel] has=false origin=sip block=added'],
-  [undefined, 'web', '[owner-channel] has=absent origin=web block=added'],
-  [undefined, 'campaign', '[owner-channel] has=absent origin=campaign block=none'],
+// The decided value (the one predicate canPromiseOwnerRecap) is logged too.
+for (const [raw, deliver, origin, expected] of [
+  [true, undefined, 'sip', '[owner-channel] has=true deliver=absent promise=true origin=sip block=none'],
+  [false, undefined, 'sip', '[owner-channel] has=false deliver=absent promise=false origin=sip block=added'],
+  [undefined, undefined, 'web', '[owner-channel] has=absent deliver=absent promise=false origin=web block=added'],
+  [undefined, undefined, 'campaign', '[owner-channel] has=absent deliver=absent promise=false origin=campaign block=none'],
+  [true, false, 'sip', '[owner-channel] has=true deliver=false promise=false origin=sip block=added'],
+  [false, true, 'sip', '[owner-channel] has=false deliver=true promise=true origin=sip block=none'],
 ] as const) {
-  const block = ownerChannelBlock({ originKind: origin, hasOwnerChannel: raw });
-  const line = ownerChannelLogLine({ originKind: origin, hasOwnerChannel: raw, block });
+  const block = ownerChannelBlock({ originKind: origin, hasOwnerChannel: raw, canDeliverOwnerRecap: deliver });
+  const line = ownerChannelLogLine({ originKind: origin, hasOwnerChannel: raw, canDeliverOwnerRecap: deliver, block });
   assert.equal(line, expected);
   assert.doesNotMatch(line, /\+?\d{6,}|@/, 'no phone number or e-mail in the line');
 }
