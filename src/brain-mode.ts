@@ -104,6 +104,16 @@ export function urlHost(url: string): string {
   }
 }
 
+/** Scheme + host only (never the path, query or credentials, which may carry a token). */
+export function urlOrigin(url: string): string {
+  try {
+    const u = new URL(url);
+    return u.host ? `${u.protocol}//${u.host}` : '?';
+  } catch {
+    return '?';
+  }
+}
+
 export interface BrainEndpoint {
   url: string;
   secret?: string;
