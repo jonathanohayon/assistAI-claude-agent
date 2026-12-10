@@ -201,7 +201,9 @@ export async function postCallEnd(
     );
     return;
   }
-  if (transcript.length === 0) {
+  // An unconfirmed write must reach the owner's recap whatever the
+  // transcript: only a call with NO such write is skipped when empty.
+  if (transcript.length === 0 && !(extras?.unconfirmedWrites && extras.unconfirmedWrites.length > 0)) {
     console.log('[recap] empty transcript — skipping');
     return;
   }
