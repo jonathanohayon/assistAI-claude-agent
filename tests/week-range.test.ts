@@ -79,7 +79,8 @@ const bodyOf = (i = 0) => JSON.parse(sent[i]!.body) as Record<string, unknown>;
 const listed = (out: string) => [...out.matchAll(/\((\d{4}-\d{2}-\d{2})\)/g)].map((m) => m[1]);
 
 // ── the week table: one place, Jerusalem → Sunday, anything else → Monday ──
-assert.deepEqual(WEEK_START_BY_ZONE, { 'Asia/Jerusalem': 'sun' });
+assert.deepEqual(WEEK_START_BY_ZONE, { 'Asia/Jerusalem': 'sun', 'Asia/Tel_Aviv': 'sun' });
+assert.equal(weekStartOf('Asia/Tel_Aviv'), 'sun', 'the IANA alias of Asia/Jerusalem starts on Sunday too');
 assert.equal(DEFAULT_WEEK_START, 'mon');
 assert.equal(weekStartOf(JLM), 'sun');
 assert.equal(weekStartOf(PARIS), 'mon');

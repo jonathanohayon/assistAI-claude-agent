@@ -16,6 +16,7 @@ import { addDays, localNow, weekdayOf, WEEKDAY_CODES, type WeekdayCode, type Wee
 /** The first day of the week per account zone; any zone not listed → DEFAULT_WEEK_START. */
 export const WEEK_START_BY_ZONE: Readonly<Record<string, WeekdayCode>> = {
   'Asia/Jerusalem': 'sun',
+  'Asia/Tel_Aviv': 'sun', // IANA alias of Asia/Jerusalem
 };
 export const DEFAULT_WEEK_START: WeekdayCode = 'mon';
 
