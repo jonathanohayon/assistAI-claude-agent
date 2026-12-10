@@ -12,7 +12,10 @@ import { canPromiseOwnerRecap, NO_OWNER_CHANNEL_BLOCK, ownerChannelBlock } from 
 import { FAITHFUL_TRANSLATION, TOOL_SENTENCES } from '../src/tool-outcome.js';
 import {
   TRANSFER_ALREADY_IN_PROGRESS,
+  TRANSFER_ANNOUNCE_END,
+  TRANSFER_FAILED_END,
   TRANSFER_REFER_TIMEOUT_MS,
+  TRANSFER_RINGING_TIMEOUT_S,
   makeTransferFlow,
   referWithCap,
   transferAnnounceText,
@@ -33,7 +36,11 @@ assert.deepEqual(TOOL_SENTENCES.TRANSFER, {
   en: "I wasn't able to put you through.",
   he: 'לא הצלחתי להעביר את השיחה.',
 });
-assert.equal(TRANSFER_REFER_TIMEOUT_MS, 15_000);
+assert.equal(TRANSFER_REFER_TIMEOUT_MS, 23_000);
+assert.equal(TRANSFER_RINGING_TIMEOUT_S, 20);
+assert.ok(TRANSFER_RINGING_TIMEOUT_S * 1000 < TRANSFER_REFER_TIMEOUT_MS, 'LiveKit gives up before our cap');
+assert.equal(TRANSFER_ANNOUNCE_END, 'Say nothing else after that.');
+assert.equal(TRANSFER_FAILED_END, 'Add nothing else in this reply.');
 
 // ── 2. The announcement ─────────────────────────────────────────────────
 assert.equal(transferAnnounceText('fr'), "Say exactly: «Je vous mets en relation avec l'équipe, un instant.» Say nothing else after that.");
@@ -51,18 +58,24 @@ for (const l of ['fr', 'en', 'he']) assert.ok(!transferAnnounceText(l).includes(
 for (const lang of ['fr', 'en', 'he'] as const) {
   assert.equal(
     transferFailedText(lang, true),
-    `Say exactly: «${TOOL_SENTENCES.TRANSFER[lang]}» Then say: «${TOOL_SENTENCES.NEXT_WITH_CHANNEL[lang]}» Say nothing else after that.`,
+    `Say exactly: «${TOOL_SENTENCES.TRANSFER[lang]}» Then say: «${TOOL_SENTENCES.NEXT_WITH_CHANNEL[lang]}» Add nothing else in this reply.`,
   );
   assert.equal(
     transferFailedText(lang, false),
-    `Say exactly: «${TOOL_SENTENCES.TRANSFER[lang]}» Then say: «${TOOL_SENTENCES.NEXT_WITHOUT[lang]}» Say nothing else after that.`,
+    `Say exactly: «${TOOL_SENTENCES.TRANSFER[lang]}» Then say: «${TOOL_SENTENCES.NEXT_WITHOUT[lang]}» Add nothing else in this reply.`,
   );
 }
 assert.equal(
   transferFailedText('he', false),
-  'Say exactly: «לא הצלחתי להעביר את השיחה.» Then say: «אתם מוזמנים להתקשר שוב קצת מאוחר יותר.» Say nothing else after that.',
+  'Say exactly: «לא הצלחתי להעביר את השיחה.» Then say: «אתם מוזמנים להתקשר שוב קצת מאוחר יותר.» Add nothing else in this reply.',
 );
 assert.ok(transferFailedText('es', false).endsWith(FAITHFUL_TRANSLATION));
+for (const l of ['fr', 'en', 'he', 'es']) {
+  assert.ok(transferFailedText(l, true).includes(TRANSFER_FAILED_END));
+  assert.ok(!transferFailedText(l, true).includes(TRANSFER_ANNOUNCE_END), 'the call goes on after a failure');
+  assert.ok(transferAnnounceText(l).includes(TRANSFER_ANNOUNCE_END));
+  assert.ok(!transferAnnounceText(l).includes(TRANSFER_FAILED_END));
+}
 assert.ok(transferFailedText('es', false).includes(TOOL_SENTENCES.TRANSFER.en));
 for (const t of [transferFailedText('fr', false), transferFailedText('en', true), transferAnnounceText('en')]) {
   assert.doesNotMatch(t, /apologi|offer to take a message|improvis/i, 'nothing left to the model');
@@ -78,7 +91,9 @@ const harness = (over: Partial<TransferFlowDeps> & { referResult?: () => Promise
   const said: string[] = [];
   const logs: Array<{ message: string; meta: Record<string, unknown> }> = [];
   const refers: string[] = [];
+  let clock = 1_000;
   const flow = makeTransferFlow({
+    now: () => (clock += 250),
     canTransfer: true,
     getLanguage: () => 'fr',
     canPromiseRecap: false,
@@ -103,7 +118,8 @@ const harness = (over: Partial<TransferFlowDeps> & { referResult?: () => Promise
   await h.flow.background();
   assert.deepEqual(h.refers, ['sip_+15550000001']);
   assert.deepEqual(h.said, [], 'a successful REFER → no failure message');
-  assert.deepEqual(h.flow.state(), { attempted: true, ok: true, reason: 'urgent' });
+  assert.deepEqual(h.flow.state(), { attempted: true, ok: true, reason: 'urgent', durationMs: 250 });
+  assert.equal(h.logs.at(-1)?.meta['durationMs'], 250, 'the duration is logged on a success');
   // a second call
   assert.equal(h.flow.execute('urgent'), TRANSFER_ALREADY_IN_PROGRESS);
   assert.equal(TRANSFER_ALREADY_IN_PROGRESS, 'A transfer is already in progress. Say nothing more.');
@@ -130,6 +146,8 @@ const harness = (over: Partial<TransferFlowDeps> & { referResult?: () => Promise
     assert.deepEqual(h.said, [transferFailedText('he', promise)]);
     assert.equal(h.flow.state().ok, false);
     assert.equal(h.flow.state().error, 'sip 486');
+    assert.equal(h.flow.state().durationMs, 250, 'duration on a failure');
+    assert.equal(h.logs.at(-1)?.meta['durationMs'], 250);
   }
 }
 {
@@ -163,12 +181,18 @@ const harness = (over: Partial<TransferFlowDeps> & { referResult?: () => Promise
   await quiet(() => h.flow.background());
   assert.deepEqual(h.said, [transferFailedText('fr', false)], 'the cap → the failure line once');
   assert.equal(h.flow.state().error, 'refer_timeout');
+  assert.equal(h.flow.state().durationMs, 250, 'duration on a timeout');
+  assert.ok(h.logs.some((l) => l.meta['error'] === 'refer_timeout' && l.meta['durationMs'] === 250));
   assert.ok(h.logs.some((l) => l.meta['error'] === 'refer_timeout'), 'closed code logged');
   resolveLate({ ok: true });
   await new Promise((r) => setTimeout(r, 5));
   assert.equal(h.said.length, 1, 'a late success never produces a second message');
   assert.ok(h.logs.some((l) => l.meta['error'] === 'refer_late'), 'the late answer is logged');
-  assert.equal(h.flow.state().ok, true, 'the call report follows the late success');
+  const st = h.flow.state();
+  assert.equal(st.ok, true, 'the call report follows the late success');
+  assert.equal(st.late, true, 'marked late');
+  assert.equal(st.durationMs, 500, 'duration of the late REFER');
+  assert.ok(h.logs.some((l) => l.meta['error'] === 'refer_late' && l.meta['late'] === true && l.meta['durationMs'] === 500));
   for (const l of h.logs) assert.doesNotMatch(JSON.stringify(l), /\+1555/, 'no caller number in the logs');
 }
 {
@@ -181,6 +205,30 @@ const harness = (over: Partial<TransferFlowDeps> & { referResult?: () => Promise
   assert.deepEqual(r, { ok: false, error: 'refer_timeout' });
   await new Promise((res) => setTimeout(res, 40));
   assert.equal(late, 1);
+}
+
+// ── 4b. transferCall asks LiveKit to give up ringing before our cap ─────
+{
+  const { SipClient } = await import('livekit-server-sdk');
+  const { transferCall } = await import('../src/transfer.js');
+  const proto = SipClient.prototype as unknown as { transferSipParticipant: (...a: unknown[]) => Promise<void> };
+  const orig = proto.transferSipParticipant;
+  const saved = { ...process.env };
+  process.env['LIVEKIT_URL'] = 'wss://livekit.example.test';
+  process.env['LIVEKIT_API_KEY'] = 'mock-key';
+  process.env['LIVEKIT_API_SECRET'] = 'mock-secret';
+  const calls: unknown[][] = [];
+  proto.transferSipParticipant = async (...a: unknown[]) => void calls.push(a);
+  try {
+    const r = await transferCall({ roomName: 'mock-room', participantIdentity: 'sip_+15550000001', transferNumber: '+15550000002' });
+    assert.deepEqual(r, { ok: true });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]![2], 'tel:+15550000002');
+    assert.deepEqual(calls[0]![3], { playDialtone: true, ringingTimeout: 20 });
+  } finally {
+    proto.transferSipParticipant = orig;
+    process.env = saved;
+  }
 }
 
 // ── 5. The predicate matrix: transfer, ask_client_agent, the block ──────

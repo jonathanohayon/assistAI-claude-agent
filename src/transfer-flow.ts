@@ -21,8 +21,16 @@
 import type { TransferResult } from './transfer.js';
 import { FAITHFUL_TRANSLATION, TOOL_SENTENCES, toolLanguage } from './tool-outcome.js';
 
+// The two transfer limits, kept together. No transfer has been measured yet;
+// the REFER durations logged on every transfer decide the next change;
+// ringing < cap so LiveKit gives up before we do.
+
+/** LiveKit's limit for the destination to answer, in seconds (src/transfer.ts
+ *  passes it as ringingTimeout: the SDK has no cancel for a pending transfer). */
+export const TRANSFER_RINGING_TIMEOUT_S = 20;
+
 /** Our own cap on the REFER: past it, the transfer is treated as failed. */
-export const TRANSFER_REFER_TIMEOUT_MS = 15_000;
+export const TRANSFER_REFER_TIMEOUT_MS = 23_000;
 
 /** How long the announcement may take before the REFER starts anyway. */
 export const TRANSFER_ANNOUNCE_CAP_MS = 8_000;
@@ -30,12 +38,16 @@ export const TRANSFER_ANNOUNCE_CAP_MS = 8_000;
 /** The tool's answer to a second call in the same call. */
 export const TRANSFER_ALREADY_IN_PROGRESS = 'A transfer is already in progress. Say nothing more.';
 
-const SAY_NOTHING_ELSE = 'Say nothing else after that.';
+/** Ends the announcement: a successful REFER removes the caller, nothing can follow. */
+export const TRANSFER_ANNOUNCE_END = 'Say nothing else after that.';
+
+/** Ends the failure / no-number line: scoped to this reply, the call goes on. */
+export const TRANSFER_FAILED_END = 'Add nothing else in this reply.';
 
 /** The tool's success return: the fixed announcement in the call's language. Pure. */
 export const transferAnnounceText = (language: unknown): string => {
   const lang = toolLanguage(language);
-  const parts = [`Say exactly: «${TOOL_SENTENCES.TRANSFER_ANNOUNCE[lang ?? 'en']}»`, SAY_NOTHING_ELSE];
+  const parts = [`Say exactly: «${TOOL_SENTENCES.TRANSFER_ANNOUNCE[lang ?? 'en']}»`, TRANSFER_ANNOUNCE_END];
   if (lang === null) parts.push(FAITHFUL_TRANSLATION);
   return parts.join(' ');
 };
@@ -47,7 +59,7 @@ export const transferAnnounceText = (language: unknown): string => {
 export const transferFailedText = (language: unknown, canPromiseRecap: boolean): string => {
   const lang = toolLanguage(language);
   const next = TOOL_SENTENCES[canPromiseRecap ? 'NEXT_WITH_CHANNEL' : 'NEXT_WITHOUT'][lang ?? 'en'];
-  const parts = [`Say exactly: «${TOOL_SENTENCES.TRANSFER[lang ?? 'en']}»`, `Then say: «${next}»`, SAY_NOTHING_ELSE];
+  const parts = [`Say exactly: «${TOOL_SENTENCES.TRANSFER[lang ?? 'en']}»`, `Then say: «${next}»`, TRANSFER_FAILED_END];
   if (lang === null) parts.push(FAITHFUL_TRANSLATION);
   return parts.join(' ');
 };
@@ -94,7 +106,16 @@ export function referWithCap(
   });
 }
 
-export type TransferState = { attempted: boolean; ok?: boolean; error?: string; reason?: string };
+export type TransferState = {
+  attempted: boolean;
+  ok?: boolean;
+  error?: string;
+  reason?: string;
+  /** How long the REFER took (ms), on every transfer that ran one. */
+  durationMs?: number;
+  /** A success that arrived after our cap (logged, never spoken). */
+  late?: true;
+};
 
 export interface TransferFlowDeps {
   /** A PSTN call with a valid transfer number (src/transfer.ts transferEligible). */
@@ -116,6 +137,8 @@ export interface TransferFlowDeps {
   /** Defaults: TRANSFER_REFER_TIMEOUT_MS / TRANSFER_ANNOUNCE_CAP_MS (tests inject short ones). */
   referTimeoutMs?: number;
   announceCapMs?: number;
+  /** Clock for the REFER duration (tests inject one). Default Date.now. */
+  now?: () => number;
 }
 
 /**
@@ -148,30 +171,42 @@ export function makeTransferFlow(deps: TransferFlowDeps) {
     state = { attempted: true, reason: why };
     background = (async () => {
       await deps.waitForAnnouncement(deps.announceCapMs ?? TRANSFER_ANNOUNCE_CAP_MS);
-      const r: TransferResult = identity
-        ? await referWithCap(() => deps.refer(identity), deps.referTimeoutMs ?? TRANSFER_REFER_TIMEOUT_MS, (late) => {
-            // Never spoken (the failure line was already said); the call
-            // report follows what really happened.
-            if (late.ok) state = { attempted: true, ok: true, reason: why };
-            safeLog(`Call transfer settled after our cap: ${late.ok ? 'ok' : 'failed'}`, 'warn', {
-              ok: late.ok,
-              reason: why,
-              error: 'refer_late',
-            });
-          })
-        : { ok: false, error: 'no_sip_participant' };
-      state = r.ok ? { attempted: true, ok: true, reason: why } : { attempted: true, ok: false, error: r.error, reason: why };
-      safeLog(r.ok ? 'Call transferred to the business' : `Call transfer failed: ${r.error}`, r.ok ? 'info' : 'warn', {
-        ok: r.ok,
-        reason: why,
-        ...(r.ok ? {} : { error: r.error }),
-      });
-      if (!r.ok) {
-        try {
-          await deps.say(failedLine());
-        } catch {
-          /* best-effort */
-        }
+      const now = deps.now ?? Date.now;
+      if (!identity) {
+        // No REFER ran: no duration.
+        state = { attempted: true, ok: false, error: 'no_sip_participant', reason: why };
+        safeLog('Call transfer failed: no_sip_participant', 'warn', { ok: false, reason: why, error: 'no_sip_participant' });
+      } else {
+        const t0 = now();
+        const r = await referWithCap(() => deps.refer(identity), deps.referTimeoutMs ?? TRANSFER_REFER_TIMEOUT_MS, (late) => {
+          // Never spoken (the failure line was already said); the call
+          // report follows what really happened.
+          const durationMs = now() - t0;
+          if (late.ok) state = { attempted: true, ok: true, late: true, reason: why, durationMs };
+          safeLog(`Call transfer settled after our cap: ${late.ok ? 'ok' : 'failed'}`, 'warn', {
+            ok: late.ok,
+            late: true,
+            reason: why,
+            error: 'refer_late',
+            durationMs,
+          });
+        });
+        const durationMs = now() - t0;
+        state = r.ok
+          ? { attempted: true, ok: true, reason: why, durationMs }
+          : { attempted: true, ok: false, error: r.error, reason: why, durationMs };
+        safeLog(r.ok ? 'Call transferred to the business' : `Call transfer failed: ${r.error}`, r.ok ? 'info' : 'warn', {
+          ok: r.ok,
+          reason: why,
+          ...(r.ok ? {} : { error: r.error }),
+          durationMs,
+        });
+        if (r.ok) return;
+      }
+      try {
+        await deps.say(failedLine());
+      } catch {
+        /* best-effort */
       }
     })();
     return transferAnnounceText(deps.getLanguage());
