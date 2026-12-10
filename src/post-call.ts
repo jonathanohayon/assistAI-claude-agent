@@ -18,6 +18,7 @@
 import { POST_CALL_TIMEOUT_MS } from './constants.js';
 import type { CallChannel, TranscriptEntry } from './types.js';
 import { currentCallId } from './session-context.js';
+import type { UnconfirmedWrite } from './unconfirmed-writes.js';
 import { buildVoiceTestEndPayload, type VoiceTestSession } from './voice-test.js';
 import { webPost } from './web-api.js';
 
@@ -113,6 +114,8 @@ export interface CallEndExtras {
   clientAgentReached?: boolean;
   /** Opaque token served on connector routes only, echoed unchanged. undefined → key omitted. */
   connectorRoute?: string;
+  /** This call's NOT_KNOWN writes (src/unconfirmed-writes.ts). undefined / empty → key omitted. */
+  unconfirmedWrites?: UnconfirmedWrite[];
 }
 
 /** The /api/calls/end body. Pure, so the exact JSON can be pinned in tests. */
@@ -149,6 +152,11 @@ export function buildCallEndPayload(p: {
     // connector sends exactly the payload it sent before.
     ...(p.extras?.clientAgentReached !== undefined ? { clientAgentReached: p.extras.clientAgentReached } : {}),
     ...(p.extras?.connectorRoute ? { connectorRoute: p.extras.connectorRoute } : {}),
+    // The owner recap's "to check" lines: only when a write was NOT_KNOWN,
+    // so every other call sends exactly the payload it sent before.
+    ...(p.extras?.unconfirmedWrites && p.extras.unconfirmedWrites.length > 0
+      ? { unconfirmedWrites: p.extras.unconfirmedWrites }
+      : {}),
   };
 }
 

@@ -11,7 +11,7 @@ import {
   type WeekdayCode,
 } from '../src/resolve-day.js';
 import { scrubLogExcerpt } from '../src/log-excerpt.js';
-import { ownerChannelOf } from '../src/owner-channel.js';
+import { canPromiseOwnerRecap } from '../src/owner-channel.js';
 import {
   asObject,
   makeNotKnownIntents,
@@ -25,6 +25,7 @@ import {
   type WebOutcome,
 } from '../src/tool-outcome.js';
 import { logToolCall } from '../src/tool-log.js';
+import { makeUnconfirmedWrites, type UnconfirmedWrites } from '../src/unconfirmed-writes.js';
 
 export interface ToolFeatures {
   /** Calendar tools : list_available_dates, check_availability, book_appointment,
@@ -69,6 +70,13 @@ export interface ToolContext {
   /** The served hasOwnerChannel (only a literal true counts: src/owner-channel.ts).
    *  Picks the next step the model says when an outcome is not known. */
   hasOwnerChannel?: unknown;
+  /** The served canDeliverOwnerRecap: when a boolean, it alone picks
+   *  NEXT-WITH vs NEXT-WITHOUT; absent → hasOwnerChannel (src/owner-channel.ts
+   *  canPromiseOwnerRecap). */
+  canDeliverOwnerRecap?: unknown;
+  /** THIS call's log of NOT_KNOWN writes (src/unconfirmed-writes.ts), shared
+   *  with the orders tool and read at call end. Absent → a private one. */
+  unconfirmedWrites?: UnconfirmedWrites;
   /** Live getter of the call's language for the fixed "not known" sentences
    *  (agent.ts callerLanguage, the source ask_client_agent uses). Absent →
    *  `language`. */
@@ -607,7 +615,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
     outcomeEvents.notKnown(tool, why);
     return notKnownText(tool, {
       language: ctx.getLanguage ? ctx.getLanguage() : ctx.language,
-      hasOwnerChannel: ownerChannelOf(ctx.hasOwnerChannel),
+      hasOwnerChannel: canPromiseOwnerRecap(ctx.canDeliverOwnerRecap, ctx.hasOwnerChannel),
     });
   };
   /** A refusal text, unless it is the neutral one: then NOT_KNOWN (a 4xx with nothing speakable). */
@@ -615,6 +623,8 @@ export const makeCalendarTools = (ctx: ToolContext) => {
     text === NEUTRAL_REFUSAL ? notKnown(tool, '4xx', status) : text;
   /** Write intents whose outcome was not known in THIS call (one per call). */
   const intents = makeNotKnownIntents();
+  /** The NOT_KNOWN writes of THIS call, sent in the call-end payload. */
+  const unconfirmed = ctx.unconfirmedWrites ?? makeUnconfirmedWrites(callTimeZone(ctx.timeZone));
 
   const places = ctx.places;
   const PLACES = placesSentence(places);
@@ -798,6 +808,8 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       if (intents.has('book_appointment', intent)) return notKnown('book_appointment', 'repeat');
       const unknown = (why: NotKnownKind, status?: number): string => {
         intents.add('book_appointment', intent);
+        // The resolved date and the time this tool sent to the web.
+        unconfirmed.record('book', intent, { date, time });
         return notKnown('book_appointment', why, status);
       };
       const out = await call('/api/calendar/book', {
@@ -926,6 +938,8 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       }
       outcomeEvents.done('find_appointment');
       const events = raw as { eventId: string; summary?: string; start?: string; end?: string }[];
+      // Each event's day / time, for a later cancel of it in this call.
+      for (const e of events) unconfirmed.noteFound(e.eventId, e.start);
       if (events.length === 0) return `Aucun rendez-vous trouvé pour ${phone}.`;
       return events
         .map(
@@ -949,6 +963,8 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       if (intents.has('cancel_appointment', event_id)) return notKnown('cancel_appointment', 'repeat');
       const unknown = (why: NotKnownKind, status?: number): string => {
         intents.add('cancel_appointment', event_id);
+        // Day / time only from this call's find_appointment result for it.
+        unconfirmed.record('cancel', event_id, { eventId: event_id, ...unconfirmed.slotOf(event_id) });
         return notKnown('cancel_appointment', why, status);
       };
       const out = await call('/api/calendar/cancel', { eventId: event_id });
@@ -994,6 +1010,8 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       if (intents.has('reschedule_appointment', event_id)) return notKnown('reschedule_appointment', 'repeat');
       const unknown = (why: NotKnownKind, status?: number): string => {
         intents.add('reschedule_appointment', event_id);
+        // The NEW resolved date and time this tool sent to the web.
+        unconfirmed.record('move', event_id, { eventId: event_id, date: new_date, time: new_time });
         return notKnown('reschedule_appointment', why, status);
       };
       const out = await call('/api/calendar/reschedule', {

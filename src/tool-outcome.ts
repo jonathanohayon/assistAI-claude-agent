@@ -10,7 +10,7 @@
  *
  * On NOT_KNOWN the tool returns a fixed instruction (notKnownText): one fixed
  * sentence in the call's language, then the next step chosen by a fact about
- * the account (does the owner receive the end-of-call recap?), then what the
+ * the account (can the owner recap carry the request?), then what the
  * model must not say. The wrapper is in English, like every other fixed
  * instruction the model gets (src/client-agent.ts toolResultText).
  *
@@ -169,7 +169,9 @@ export const toolLanguage = (raw: unknown): ToolLanguage | null => {
 export interface NotKnownFacts {
   /** The call's language (see toolLanguage). */
   language: unknown;
-  /** True only when the owner receives the end-of-call recap (src/owner-channel.ts ownerChannelOf). */
+  /** True only when the owner recap can carry the request: NEXT-WITH-CHANNEL
+   *  (src/owner-channel.ts canPromiseOwnerRecap: canDeliverOwnerRecap, else
+   *  the hasOwnerChannel reading). */
   hasOwnerChannel: boolean;
 }
 

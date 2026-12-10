@@ -60,6 +60,7 @@ import { reportUsage, usageCallId } from './src/usage-report.js';
 import { classifyRealtimeError, createFatalGate, geminiErrorCode } from './src/realtime-errors.js';
 import { fetchConfig, isFallbackConfig } from './src/config-fetcher.js';
 import { ownerChannelBlock, ownerChannelLogLine, ownerChannelServed } from './src/owner-channel.js';
+import { makeUnconfirmedWrites, withUnconfirmedWrites, type UnconfirmedWrites } from './src/unconfirmed-writes.js';
 import { ConfigRefusedError } from './src/config-refusal.js';
 import { deleteRoom } from './src/hangup.js';
 import {
@@ -882,6 +883,10 @@ export default defineAgent<ProcessUserData>({
     let fromNumber = '';
     let toNumber = origin.kind === 'sip' ? origin.calledNumber : '';
     let recapSent = false;
+    // This call's NOT_KNOWN writes. Set when the tools are built (further
+    // down); read LAZILY by triggerRecap, so a call that ends before the
+    // tools exist sends today's payload.
+    let unconfirmedWrites: UnconfirmedWrites | undefined;
 
     /**
      * Capture les numéros SIP (From/To) depuis les attributes d'un
@@ -1120,7 +1125,8 @@ export default defineAgent<ProcessUserData>({
           channel: origin.kind === 'sip' ? origin.channel : undefined,
           durationSeconds: (Date.now() - sessionStartedAt) / 1000,
           engine,
-          extras: callEndExtras(reached, cfg.connectorRoute),
+          // + the owner recap's "to check" lines (omitted when none).
+          extras: withUnconfirmedWrites(callEndExtras(reached, cfg.connectorRoute), unconfirmedWrites?.list()),
         },
         { postCallEnd, postVoiceTestEnd },
       );
@@ -1721,6 +1727,8 @@ export default defineAgent<ProcessUserData>({
     // On dérive du origin.userId (résolu par detectOrigin) pour que le
     // web puisse router vers le bon Google calendar via x-tenant-user-id.
     const tenantUserId = origin.kind === 'web' ? origin.userId : '';
+    // One log for the calendar and orders tools of THIS call.
+    unconfirmedWrites = makeUnconfirmedWrites(callTimeZone(cfg.timeZone));
     const calendarTools = makeCalendarTools({
       dialedPhone: toNumber,
       // Live getter — les attrs SIP peuvent arriver APRÈS la construction
@@ -1753,6 +1761,10 @@ export default defineAgent<ProcessUserData>({
       // step by the owner-channel fact (src/tool-outcome.ts).
       getLanguage: callerLanguage,
       hasOwnerChannel: cfg.hasOwnerChannel,
+      // NEXT-WITH-CHANNEL iff the web says the recap line can be delivered
+      // (absent → hasOwnerChannel). Only the NOT_KNOWN next step reads it.
+      canDeliverOwnerRecap: cfg.canDeliverOwnerRecap,
+      unconfirmedWrites,
       // One `tool_outcome` event per NOT_KNOWN and on the first DONE per
       // family in this call (src/tool-outcome.ts makeToolOutcomeEvents).
       sendEvent: remoteLog,
@@ -1774,6 +1786,8 @@ export default defineAgent<ProcessUserData>({
           // Same language source and owner-channel fact as the calendar tools.
           getLanguage: callerLanguage,
           hasOwnerChannel: cfg.hasOwnerChannel,
+          canDeliverOwnerRecap: cfg.canDeliverOwnerRecap,
+          unconfirmedWrites,
           sendEvent: remoteLog,
         })
       : {};

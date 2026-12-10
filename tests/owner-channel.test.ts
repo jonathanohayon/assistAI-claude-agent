@@ -74,6 +74,15 @@ assert.equal(ownerChannelBlock({ originKind: 'sip', hasOwnerChannel: older.hasOw
 body = { ...base, hasOwnerChannel: 'true' };
 assert.ok(!('hasOwnerChannel' in (await fetchConfig(SIP))), 'only a literal true is kept');
 
+// canDeliverOwnerRecap: kept only as a boolean (true AND false), absent → no key.
+body = { ...base, hasOwnerChannel: true, canDeliverOwnerRecap: false };
+assert.equal((await fetchConfig(SIP)).canDeliverOwnerRecap, false, 'a served false is kept (it overrides hasOwnerChannel)');
+body = { ...base, canDeliverOwnerRecap: true };
+assert.equal((await fetchConfig(SIP)).canDeliverOwnerRecap, true);
+assert.ok(!('canDeliverOwnerRecap' in older), 'an older web (key absent) → no key');
+body = { ...base, canDeliverOwnerRecap: 'true' };
+assert.ok(!('canDeliverOwnerRecap' in (await fetchConfig(SIP))), 'not a boolean → no key');
+
 // ── 4. The neutral fallback promises no call back either ────────────────
 assert.doesNotMatch(FALLBACK_INSTRUCTIONS, /rappellera/);
 assert.match(FALLBACK_INSTRUCTIONS, /tu notes sa demande pour l'équipe/);

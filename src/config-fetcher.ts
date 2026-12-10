@@ -324,6 +324,12 @@ export async function fetchConfig(
       // The owner gets the call recap: only a literal true is kept; absent /
       // anything else → no key (= false, src/owner-channel.ts).
       ...(data.hasOwnerChannel === true ? { hasOwnerChannel: true } : {}),
+      // The owner recap line can be delivered (web, same function as the
+      // recap sender): kept only as a boolean; absent / anything else → no
+      // key (today's config; the tools then read hasOwnerChannel).
+      ...(typeof (data as Record<string, unknown>)['canDeliverOwnerRecap'] === 'boolean'
+        ? { canDeliverOwnerRecap: (data as Record<string, unknown>)['canDeliverOwnerRecap'] as boolean }
+        : {}),
       // A2b: the caller is the account's owner / an admin. Only a literal
       // true is kept; absent / anything else → no key (= false: the neutral
       // refusal message, src/refusal-message.ts).
