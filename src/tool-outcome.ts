@@ -135,6 +135,18 @@ export const TOOL_SENTENCES = {
     en: 'Please call back a little later.',
     he: 'אתם מוזמנים להתקשר שוב קצת מאוחר יותר.',
   },
+  /** list_available_dates, a week range with no available day (said verbatim, caller's language). */
+  EMPTY_WEEK: {
+    fr: 'Aucun jour disponible cette semaine-là.',
+    en: 'No available days that week.',
+    he: 'אין ימים פנויים באותו שבוע.',
+  },
+  /** The same for a one-day range (this_week said on the week's last day). */
+  EMPTY_DAY: {
+    fr: 'Aucune disponibilité ce jour-là.',
+    en: 'No availability that day.',
+    he: 'אין זמינות באותו יום.',
+  },
 } as const satisfies Record<string, Record<ToolLanguage, string>>;
 
 /** Added after the English sentences when the call is in another language. */

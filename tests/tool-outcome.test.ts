@@ -17,7 +17,7 @@ import { withExplicitDay } from './helpers/day-said.js';
 process.env['APP_URL'] = 'http://web.invalid';
 process.env['INTERNAL_SECRET'] = 'test-secret';
 
-const { makeCalendarTools } = await import('../tools/calendar.js');
+const { makeCalendarTools, AVAILABILITY_NOT_OPENING } = await import('../tools/calendar.js');
 const { makeOrdersTools } = await import('../tools/orders.js');
 const { notKnownText, toolLanguage, TOOL_SENTENCES } = await import('../src/tool-outcome.js');
 
@@ -198,8 +198,8 @@ test('explicit success → today\'s success text, per tool', async () => {
     ['check_availability', { date: DAY, location: null, available_slots: ['10:00', '11:00'] }, `Le mardi 1er décembre 2026 (${DAY}), créneaux libres : 10:00, 11:00${CONFIRM}`],
     // a well-formed empty answer for the day asked: "no slot that day"
     ['check_availability', { date: DAY, location: null, available_slots: [] }, `Aucun créneau disponible le mardi 1er décembre 2026 (${DAY}).`],
-    ['list_available_dates', { location: null, dates: [{ date: '2026-12-02', weekday: 'mercredi' }] }, 'Prochaines dates ouvertes : mercredi 2 décembre 2026 (2026-12-02).'],
-    ['list_available_dates', { location: null, dates: [] }, 'Aucune date trouvée.'],
+    ['list_available_dates', { location: null, dates: [{ date: '2026-12-02', weekday: 'mercredi' }] }, `Prochaines dates ouvertes : mercredi 2 décembre 2026 (2026-12-02). ${AVAILABILITY_NOT_OPENING}`],
+    ['list_available_dates', { location: null, dates: [] }, `Aucune date trouvée. ${AVAILABILITY_NOT_OPENING}`],
     ['find_appointment', { events: [{ eventId: 'evt_mock1', summary: 'RDV Mock', start: '2026-12-01T08:00:00Z', end: '2026-12-01T08:30:00Z' }] }, '1. RDV Mock — mardi 1er décembre 2026, 2026-12-01T08:00:00Z (eventId: evt_mock1)'],
     // an explicit, well-formed "not found"
     ['find_appointment', { events: [] }, 'Aucun rendez-vous trouvé pour +15550000001.'],

@@ -2,22 +2,28 @@ import { llm } from '@livekit/agents';
 import { z } from 'zod';
 
 import { dayRef, makeDateReadback, NO_READBACK, readBackIn, type DateReadback } from '../src/date-readback.js';
-import { callTimeZone } from '../src/per-call-context.js';
+import { callTimeZone, spokenWeekHead } from '../src/per-call-context.js';
 import {
   DAY_SAID_VALUES,
   LIST_DAY_SAID_VALUES,
   resolveDay as defaultResolveDay,
+  WEEK_SAID_VALUES,
   WEEKDAY_CODES,
   type WeekdayCode,
+  type WeekSaid,
 } from '../src/resolve-day.js';
+import { weekRange, type WeekRange } from '../src/week-start.js';
 import { scrubLogExcerpt } from '../src/log-excerpt.js';
 import { canPromiseOwnerRecap } from '../src/owner-channel.js';
 import {
   asObject,
+  FAITHFUL_TRANSLATION,
   makeNotKnownIntents,
   makeToolOutcomeEvents,
   notKnownLogLine,
   notKnownText,
+  toolLanguage,
+  TOOL_SENTENCES,
   webOutcome,
   type NotKnownKind,
   type NotKnownTool,
@@ -438,6 +444,51 @@ export const formatListDates = (data: ListDatesResponse, readback: DateReadback 
 };
 
 /**
+ * The web's list-dates cap (its LIST_DATES_MAX). A week range is at most 7
+ * days and the web's `after` is INCLUSIVE, so asking for this many dates from
+ * the range's first day returns EVERY open date of the range (at most 7 fit
+ * in 10), plus later ones that the tool drops. Completeness depends on the
+ * web's cap staying >= 7 (the web guards its own constant).
+ */
+export const LIST_DATES_MAX = 10;
+
+/**
+ * Appended to EVERY DONE answer of list_available_dates (plain list, week
+ * range, empty included). The web lists a date only when it has at least one
+ * free slot, so a missing day may be closed OR fully booked: the tool cannot
+ * tell, and the model must not turn "no availability" into "closed".
+ */
+export const AVAILABILITY_NOT_OPENING =
+  'These are the days WITH AVAILABILITY. Do not say the business is closed on the other days: a day not listed may be open and fully booked.';
+
+/**
+ * Tool output for list_available_dates with a week (this_week / next_week),
+ * on a well-formed DONE answer: the range in words ONCE, then every available
+ * date of the range (dates after its end, or before its start, are dropped),
+ * or the empty sentence when none is left; then AVAILABILITY_NOT_OPENING.
+ *  - The head is DATA, like the listed dates: the READ-BACK's language
+ *    (`readbackLanguage`, the one the dates are read back in).
+ *  - The empty sentence is SAID verbatim: the CALLER's language by the
+ *    tool-outcome rule (toolLanguage; any other language → the en sentence
+ *    plus FAITHFUL_TRANSLATION). A one-day range takes EMPTY_DAY.
+ */
+export const formatWeekDates = (
+  data: ListDatesResponse,
+  range: WeekRange,
+  readback: DateReadback = NO_READBACK,
+  readbackLanguage: unknown = 'fr',
+  callerLanguage: unknown = 'fr',
+): string => {
+  const inRange = (data.dates ?? []).filter((d) => d.date >= range.start && d.date <= range.end);
+  const place = data.label || (typeof data.location === 'string' ? data.location : '');
+  const head = spokenWeekHead(range.start, range.end, readbackLanguage, place);
+  if (inRange.length > 0) return `${head}${formatSuggested(inRange, readback)}. ${AVAILABILITY_NOT_OPENING}`;
+  const lang = toolLanguage(callerLanguage);
+  const empty = TOOL_SENTENCES[range.start === range.end ? 'EMPTY_DAY' : 'EMPTY_WEEK'][lang ?? 'en'];
+  return `${head}${empty} ${AVAILABILITY_NOT_OPENING}${lang === null ? ` ${FAITHFUL_TRANSLATION}` : ''}`;
+};
+
+/**
  * A web confirmation (`summary`) with its date read back: in place where the
  * web wrote the ISO date, else appended as "Date : <day> à <time>.". Unchanged when
  * the date cannot be read back.
@@ -465,7 +516,7 @@ export const DAY_HINT =
 
 /** list_available_dates' variant: `after`, and "none" when no day was said. */
 export const LIST_DAY_HINT =
-  ' day_said : "none" si la personne n\'a dit aucun jour, sinon "today", "tomorrow", "day_after_tomorrow", "mon"…"sun", ou "explicit_date" si elle a dit une date précise ; next_said : true si elle a dit « prochain » / "next", sinon false. `after` (YYYY-MM-DD) avec day_said = "explicit_date" (ou "none" pour chercher à partir d\'une date) ; si elle a aussi dit un jour de la semaine, mets-le dans weekday_said.';
+  ' day_said : "none" si la personne n\'a dit aucun jour, sinon "today", "tomorrow", "day_after_tomorrow", "mon"…"sun", ou "explicit_date" si elle a dit une date précise, "this_week" si elle a dit « cette semaine », "next_week" si elle a dit « la semaine prochaine » (le tool calcule la semaine et renvoie tous ses jours ouverts) ; next_said : true si elle a dit « prochain » / "next", sinon false. `after` (YYYY-MM-DD) avec day_said = "explicit_date" (ou "none" pour chercher à partir d\'une date) ; si elle a aussi dit un jour de la semaine, mets-le dans weekday_said.';
 
 /**
  * The model-facing `day_said` / `next_said` / `weekday_said` parameters.
@@ -499,7 +550,7 @@ export const DAY_REPLIES = {
   /** day_said missing / unknown, next_said missing on a weekday, or a date without day_said. */
   resend: "Renvoie l'appel avec day_said (ce que la personne a dit : today, tomorrow, mon…sun ou explicit_date) et next_said.",
   /** list_available_dates' variant (it also takes "none"). */
-  resendList: "Renvoie l'appel avec day_said (ce que la personne a dit : none, today, tomorrow, mon…sun ou explicit_date) et next_said.",
+  resendList: "Renvoie l'appel avec day_said (ce qui a été dit : none, today, mon…sun, explicit_date, this_week, next_week) et next_said.",
   /** day_said = explicit_date without a date. */
   explicitWithoutDate: 'Avec day_said = explicit_date, renvoie l\'appel avec la date dite (YYYY-MM-DD).',
   unreadable: 'Je n\'ai pas pu lire ce jour : confirme le jour avec la personne, puis rappelle le tool.',
@@ -517,6 +568,8 @@ export interface DaySaidArgs {
   date?: string | null | undefined;
   time?: unknown;
 }
+
+const isWeekSaid = (v: unknown): v is WeekSaid => typeof v === 'string' && (WEEK_SAID_VALUES as readonly string[]).includes(v);
 
 const isWeekdayCode = (v: unknown): v is WeekdayCode =>
   typeof v === 'string' && (WEEKDAY_CODES as readonly string[]).includes(v);
@@ -609,12 +662,14 @@ export const makeCalendarTools = (ctx: ToolContext) => {
 
   /** The instruction for a NOT_KNOWN outcome, logged with its kind (no body). */
   /** The `tool_outcome` events of THIS call (first DONE per family × access is per call). */
+  /** The caller's language for every fixed tool sentence (NOT_KNOWN, week words): the live getter, else cfg's. */
+  const callLanguage = (): unknown => (ctx.getLanguage ? ctx.getLanguage() : ctx.language);
   const outcomeEvents = makeToolOutcomeEvents(ctx.sendEvent ?? (() => undefined));
   const notKnown = (tool: NotKnownTool, why: NotKnownKind | 'repeat', status?: number): string => {
     console.log(notKnownLogLine(tool, why, status));
     outcomeEvents.notKnown(tool, why);
     return notKnownText(tool, {
-      language: ctx.getLanguage ? ctx.getLanguage() : ctx.language,
+      language: callLanguage(),
       hasOwnerChannel: canPromiseOwnerRecap(ctx.canDeliverOwnerRecap, ctx.hasOwnerChannel),
     });
   };
@@ -651,6 +706,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       logToolCall('list_available_dates', { place, count, after, day_said, next_said, weekday_said });
       const spot = resolveLocation(places, place);
       if (!spot.ok) return spot.message;
+      if (isWeekSaid(day_said)) return listWeek(day_said, spot);
       const asked = dayForTool(ctx, readback, { day_said, next_said, weekday_said, date: after }, true);
       if (!asked.ok) return asked.text;
       // Against a web that predates the `location` shape on list-dates, this
@@ -671,9 +727,37 @@ export const makeCalendarTools = (ctx: ToolContext) => {
         return notKnown('list_available_dates', 'malformed', out.status);
       }
       outcomeEvents.done('list_available_dates');
-      return formatListDates(data as unknown as ListDatesResponse, readback);
+      return `${formatListDates(data as unknown as ListDatesResponse, readback)} ${AVAILABILITY_NOT_OPENING}`;
     },
   });
+
+  /**
+   * list_available_dates with a week: the tool resolves the range from the
+   * account's zone and asks the web for LIST_DATES_MAX dates from the range's
+   * first day. `after` is sent EXPLICITLY: it is inclusive, and without it the
+   * web starts TOMORROW, which would drop today from "this_week". The model's
+   * count, after and weekday_said are ignored: the answer is every open date
+   * of the week.
+   */
+  const listWeek = async (said: WeekSaid, spot: { location: string | null; id: string | null }): Promise<string> => {
+    let range: WeekRange;
+    try {
+      range = weekRange(said, ctx.now ? ctx.now() : new Date(), ctx.timeZone);
+    } catch {
+      return DAY_REPLIES.unreadable;
+    }
+    const out = await call('/api/calendar/list-dates', { ...placeBody(spot), count: LIST_DATES_MAX, after: range.start });
+    if (out.kind === 'not_known') return notKnown('list_available_dates', out.why, out.status);
+    if (out.kind === 'refused') {
+      return refusalOr('list_available_dates', formatListDates(out.body as unknown as ListDatesResponse, readback), out.status);
+    }
+    const data = asObject(out.body);
+    if (!data || data['error'] !== undefined || !isSuggestedDates(data['dates'])) {
+      return notKnown('list_available_dates', 'malformed', out.status);
+    }
+    outcomeEvents.done('list_available_dates');
+    return formatWeekDates(data as unknown as ListDatesResponse, range, readback, ctx.language, callLanguage());
+  };
 
   const checkAvailability = llm.tool({
     description:

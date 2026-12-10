@@ -6,7 +6,7 @@ process.env['INTERNAL_SECRET'] = 'test-secret';
 
 const { formatToolCall, scrubToolArgs, looksLikePhone, looksLikeEmail, TOOL_LOG_ALLOWLIST } =
   await import('../src/tool-log.js');
-const { makeCalendarTools, formatListDates, NEUTRAL_REFUSAL } = await import('../tools/calendar.js');
+const { makeCalendarTools, formatListDates, NEUTRAL_REFUSAL, AVAILABILITY_NOT_OPENING } = await import('../tools/calendar.js');
 const { makeOrdersTools } = await import('../tools/orders.js');
 const { makeBusinessTools } = await import('../tools/business.js');
 
@@ -328,12 +328,12 @@ await capture(async () => {
 // The tool reads every date back with its weekday (fr: no language given).
 assert.equal(
   out,
-  'Le mardi 24 novembre 2026 (2026-11-24) est ouvert à Jérusalem. Prochaines dates ouvertes à Jérusalem : mardi 24 novembre 2026 (2026-11-24).',
+  `Le mardi 24 novembre 2026 (2026-11-24) est ouvert à Jérusalem. Prochaines dates ouvertes à Jérusalem : mardi 24 novembre 2026 (2026-11-24). ${AVAILABILITY_NOT_OPENING}`,
 );
 nextResponse = base;
 await capture(async () => {
   out = await run(cal.list_available_dates, { day_said: 'none', next_said: false });
 });
-assert.equal(out, 'Prochaines dates ouvertes à Jérusalem : mardi 24 novembre 2026 (2026-11-24).');
+assert.equal(out, `Prochaines dates ouvertes à Jérusalem : mardi 24 novembre 2026 (2026-11-24). ${AVAILABILITY_NOT_OPENING}`);
 
 console.log('ALL TOOL-LOG TESTS PASSED');
