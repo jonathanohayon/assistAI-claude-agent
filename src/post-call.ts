@@ -197,8 +197,8 @@ export function redactForLog<T extends { connectorRoute?: string }>(payload: T):
  * @param toNumber   Numéro composé (SIP To), vide si web
  * @param userId     UserId du tenant — REQUIS pour les sessions web
  *                   (Phase 2) sinon `/api/calls/end` fallback sur
- *                   `resolveDefaultTenant` et leak cross-tenant (le call
- *                   de jonathanohayon1 atterrit chez patriciaelfassy1).
+ *                   `resolveDefaultTenant` et leak cross-tenant (the call
+ *                   lands on another account).
  * @param channel    Canal de l'appel SIP ('pstn' | 'whatsapp'). Pour les
  *                   appels WhatsApp, `/api/calls/end` envoie le recap client
  *                   en free-form dans le thread ouvert (fenêtre 24h) au lieu
