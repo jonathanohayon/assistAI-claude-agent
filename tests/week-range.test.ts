@@ -1,9 +1,26 @@
-// PROBE: list_available_dates has no notion of a week today.
-//  - day_said "next_week" / "this_week" are not accepted: the tool answers
-//    with the resend sentence and makes no web call;
-//  - a list call returns the model's `count` dates, not bounded to a week.
-// (Which start / count the model picks for the same sentence is MODEL
-// behaviour and cannot be unit-tested.)
+// list_available_dates with a WEEK: day_said "this_week" / "next_week" is
+// resolved by the tool from the account's zone (src/week-start.ts), never by
+// the model, and the answer is EVERY open date of that week.
+//
+// Covered, with a fake fetch, at fixed instants, under TZ=UTC and
+// TZ=Asia/Jerusalem process zones, for accounts in Asia/Jerusalem (week =
+// Sunday..Saturday) and Europe/Paris (week = Monday..Sunday):
+//  - each weekday Sunday..Saturday: the range sent (after = range start,
+//    count = LIST_DATES_MAX) and read back; next_week said on a Thursday /
+//    Friday = the coming week; this_week on the week's last day = today only;
+//  - 23:30 vs 00:30 local around midnight: the ACCOUNT's zone decides;
+//  - only the range's first day open → it is kept; this_week with only today
+//    open → today is kept (after = today is sent explicitly: without `after`
+//    the web starts tomorrow);
+//  - a web answer with 10 dates, some beyond the range end → only in-range kept;
+//  - an empty range → the explicit empty sentence; a NOT_KNOWN keeps the
+//    existing behaviour;
+//  - the range sentence verbatim in fr / en / he;
+//  - the model's count / after ignored for the two week values;
+//  - the old values unchanged ("mon" + next_said, explicit `after`).
+// What can't be unit-tested: that the model picks this_week / next_week for
+// the sentence (MODEL behaviour; before, the same sentence produced
+// different starts and counts on different calls).
 // Run with:  npx tsx tests/week-range.test.ts
 import assert from 'node:assert/strict';
 
@@ -11,60 +28,280 @@ import assert from 'node:assert/strict';
 process.env['APP_URL'] = 'http://web.invalid';
 process.env['INTERNAL_SECRET'] = 'mock';
 
-const { makeCalendarTools, DAY_REPLIES } = await import('../tools/calendar.js');
+const { makeCalendarTools, DAY_REPLIES, LIST_DAY_HINT, LIST_DATES_MAX, EMPTY_WEEK_SENTENCE } = await import(
+  '../tools/calendar.js'
+);
+const { weekStartOf, weekRange, WEEK_START_BY_ZONE, DEFAULT_WEEK_START } = await import('../src/week-start.js');
+const { LIST_DAY_SAID_VALUES } = await import('../src/resolve-day.js');
 
 type Sent = { url: string; body: string };
 let sent: Sent[] = [];
 let reply: unknown = {};
+let status = 200;
 globalThis.fetch = (async (url: string, init?: RequestInit) => {
   sent.push({ url, body: String(init?.body ?? '') });
-  return new Response(JSON.stringify(reply), { status: 200 });
+  return new Response(JSON.stringify(reply), { status });
 }) as typeof fetch;
 
 const realLog = console.log;
+const realError = console.error;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const run = async (tool: any, args: unknown): Promise<string> => {
   console.log = () => {};
+  console.error = () => {};
   try {
     return (await tool.execute(args, {})) as string;
   } finally {
     console.log = realLog;
+    console.error = realError;
   }
 };
 
-// Thursday 10 December 2026, 10:00 Jerusalem.
-const NOW = new Date('2026-12-10T08:00:00Z');
+const JLM = 'Asia/Jerusalem';
+const PARIS = 'Europe/Paris';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const cal: any = makeCalendarTools({
-  dialedPhone: '+15550000000',
-  tenantUserId: '',
-  features: { calendar: true, crm: false },
-  language: 'fr',
-  timeZone: 'Asia/Jerusalem',
-  now: () => NOW,
-});
-
+const toolsAt = (now: Date, timeZone: string, language = 'fr'): any =>
+  makeCalendarTools({
+    dialedPhone: '+15550000000',
+    tenantUserId: '',
+    features: { calendar: true, crm: false },
+    language,
+    timeZone,
+    now: () => now,
+  });
 const isoPlus = (iso: string, n: number) => {
   const d = new Date(`${iso}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 };
-const TEN = Array.from({ length: 10 }, (_, i) => ({ date: isoPlus('2026-12-13', i), weekday: 'x' }));
+const days = (from: string, n: number) => Array.from({ length: n }, (_, i) => ({ date: isoPlus(from, i), weekday: 'x' }));
+const bodyOf = (i = 0) => JSON.parse(sent[i]!.body) as Record<string, unknown>;
+const listed = (out: string) => [...out.matchAll(/\((\d{4}-\d{2}-\d{2})\)/g)].map((m) => m[1]);
 
-// "next_week" / "this_week": not accepted today.
-for (const day_said of ['next_week', 'this_week']) {
+// ── the week table: one place, Jerusalem → Sunday, anything else → Monday ──
+assert.deepEqual(WEEK_START_BY_ZONE, { 'Asia/Jerusalem': 'sun' });
+assert.equal(DEFAULT_WEEK_START, 'mon');
+assert.equal(weekStartOf(JLM), 'sun');
+assert.equal(weekStartOf(PARIS), 'mon');
+assert.equal(weekStartOf('America/New_York'), 'mon');
+assert.equal(weekStartOf(undefined), 'sun', 'absent zone → Asia/Jerusalem, as today');
+assert.equal(weekStartOf('Not/AZone'), 'sun', 'invalid zone → Asia/Jerusalem, as today');
+assert.deepEqual([...LIST_DAY_SAID_VALUES].slice(-2), ['this_week', 'next_week']);
+assert.equal(LIST_DATES_MAX, 10);
+
+const WEEKDAY_FR = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
+const dayFr = (iso: string) => `${WEEKDAY_FR[new Date(`${iso}T12:00:00Z`).getUTCDay()]} ${Number(iso.slice(8))}`;
+
+const ORIGINAL_TZ = process.env['TZ'];
+for (const processZone of ['UTC', 'Asia/Jerusalem']) {
+  process.env['TZ'] = processZone;
+  const label = `TZ=${processZone}`;
+
+  // ── every weekday, both accounts, both values ──
+  // Sun 6 … Sat 12 December 2026 at 10:00 local (08:00Z Jerusalem, 09:00Z Paris).
+  for (let d = 6; d <= 12; d++) {
+    const today = `2026-12-${String(d).padStart(2, '0')}`;
+    const EXPECT: Record<string, Record<string, [string, string]>> = {
+      // Jerusalem: Sunday 6 .. Saturday 12, then 13 .. 19.
+      [JLM]: { this_week: [today, '2026-12-12'], next_week: ['2026-12-13', '2026-12-19'] },
+      // Paris: Sunday 6 is the LAST day of Monday 30 Nov .. Sunday 6.
+      [PARIS]:
+        d === 6
+          ? { this_week: [today, today], next_week: ['2026-12-07', '2026-12-13'] }
+          : { this_week: [today, '2026-12-13'], next_week: ['2026-12-14', '2026-12-20'] },
+    };
+    for (const zone of [JLM, PARIS]) {
+      const now = new Date(Date.UTC(2026, 11, d, zone === JLM ? 8 : 9, 0));
+      const cal = toolsAt(now, zone);
+      for (const said of ['this_week', 'next_week'] as const) {
+        const [start, end] = EXPECT[zone]![said]!;
+        const tag = `${label} ${zone} ${today} ${said}`;
+        assert.deepEqual(weekRange(said, now, zone), { start, end }, tag);
+        sent = [];
+        status = 200;
+        reply = { location: null, dates: days(start, 10) };
+        const out = await run(cal.list_available_dates, { day_said: said, next_said: false });
+        assert.equal(sent.length, 1, tag);
+        assert.ok(sent[0]!.url.endsWith('/api/calendar/list-dates'), tag);
+        assert.deepEqual(bodyOf(), { location: null, count: 10, after: start }, `${tag}: body`);
+        // Every in-range date, nothing past the end.
+        const want = days(start, 10).map((x) => x.date).filter((x) => x <= end);
+        assert.deepEqual(listed(out), want, `${tag}: in-range dates`);
+        const head = start === end ? `Le ${dayFr(start)} décembre : ` : `Semaine du ${dayFr(start)} au ${dayFr(end)} décembre : `;
+        assert.ok(out.startsWith(head), `${tag}: ${out}`);
+      }
+    }
+  }
+  // Named edges of the matrix above.
+  {
+    const thu = new Date('2026-12-10T08:00:00Z');
+    const fri = new Date('2026-12-11T08:00:00Z');
+    assert.deepEqual(weekRange('next_week', thu, JLM), { start: '2026-12-13', end: '2026-12-19' }, 'Thursday → coming Sunday');
+    assert.deepEqual(weekRange('next_week', fri, JLM), { start: '2026-12-13', end: '2026-12-19' }, 'Friday → coming Sunday');
+    assert.deepEqual(weekRange('next_week', thu, PARIS), { start: '2026-12-14', end: '2026-12-20' }, 'Thursday → coming Monday');
+    assert.deepEqual(weekRange('next_week', fri, PARIS), { start: '2026-12-14', end: '2026-12-20' }, 'Friday → coming Monday');
+    assert.deepEqual(weekRange('this_week', new Date('2026-12-12T08:00:00Z'), JLM), { start: '2026-12-12', end: '2026-12-12' }, 'Saturday, Jerusalem: today only');
+    assert.deepEqual(weekRange('this_week', new Date('2026-12-13T09:00:00Z'), PARIS), { start: '2026-12-13', end: '2026-12-13' }, 'Sunday, Paris: today only');
+  }
+
+  // ── around local midnight: the ACCOUNT's zone decides ──
+  {
+    const CASES: [string, string, string, [string, string], [string, string]][] = [
+      // Jerusalem (UTC+2): Saturday 12, 23:30 local / Sunday 13, 00:30 local (still Saturday in UTC).
+      [JLM, '2026-12-12T21:30:00Z', 'Sat 23:30', ['2026-12-12', '2026-12-12'], ['2026-12-13', '2026-12-19']],
+      [JLM, '2026-12-12T22:30:00Z', 'Sun 00:30', ['2026-12-13', '2026-12-19'], ['2026-12-20', '2026-12-26']],
+      // Paris (UTC+1): Sunday 13, 23:30 local / Monday 14, 00:30 local (still Sunday in UTC).
+      [PARIS, '2026-12-13T22:30:00Z', 'Sun 23:30', ['2026-12-13', '2026-12-13'], ['2026-12-14', '2026-12-20']],
+      [PARIS, '2026-12-13T23:30:00Z', 'Mon 00:30', ['2026-12-14', '2026-12-20'], ['2026-12-21', '2026-12-27']],
+    ];
+    for (const [zone, instant, name, thisWeek, nextWeek] of CASES) {
+      const now = new Date(instant);
+      const cal = toolsAt(now, zone);
+      for (const [said, [start, end]] of [['this_week', thisWeek], ['next_week', nextWeek]] as const) {
+        sent = [];
+        reply = { location: null, dates: days(start, 10) };
+        await run(cal.list_available_dates, { day_said: said, next_said: false });
+        assert.equal(bodyOf().after, start, `${label} ${zone} ${name} ${said}: start`);
+        assert.deepEqual(weekRange(said, now, zone), { start, end }, `${label} ${zone} ${name} ${said}`);
+      }
+    }
+  }
+}
+if (ORIGINAL_TZ === undefined) delete process.env['TZ'];
+else process.env['TZ'] = ORIGINAL_TZ;
+
+const THU = new Date('2026-12-10T08:00:00Z'); // Thursday 10:00 Jerusalem
+
+// ── in-range filtering: a 10-date answer, some beyond the range end ──
+{
+  const cal = toolsAt(THU, JLM);
   sent = [];
-  const out = await run(cal.list_available_dates, { day_said, next_said: false });
-  assert.equal(out, DAY_REPLIES.resendList, `${day_said}: resend today`);
-  assert.equal(sent.length, 0, `${day_said}: no web call today`);
+  reply = { location: null, dates: [...days('2026-12-13', 3), ...days('2026-12-17', 7)] };
+  const out = await run(cal.list_available_dates, { day_said: 'next_week', next_said: false });
+  assert.deepEqual(listed(out), ['2026-12-13', '2026-12-14', '2026-12-15', '2026-12-17', '2026-12-18', '2026-12-19']);
+  for (const late of ['2026-12-20', '2026-12-21', '2026-12-22', '2026-12-23']) assert.ok(!out.includes(late), late);
 }
 
-// A list call returns `count` dates, not bounded to a week.
-sent = [];
-reply = { location: null, dates: TEN };
-const out = await run(cal.list_available_dates, { day_said: 'sun', next_said: false, count: 10 });
-assert.equal(JSON.parse(sent[0]!.body).count, 10);
-assert.equal(JSON.parse(sent[0]!.body).after, '2026-12-13');
-for (const d of TEN) assert.ok(out.includes(`(${d.date})`), `unbounded today: ${d.date} listed`);
+// ── the range's first day is the ONLY open day → kept (after is inclusive) ──
+{
+  const cal = toolsAt(THU, JLM);
+  sent = [];
+  reply = { location: null, dates: [{ date: '2026-12-13', weekday: 'dimanche' }, { date: '2026-12-27', weekday: 'dimanche' }] };
+  const out = await run(cal.list_available_dates, { day_said: 'next_week', next_said: false });
+  assert.equal(bodyOf().after, '2026-12-13');
+  assert.equal(out, 'Semaine du dimanche 13 au samedi 19 décembre : dimanche 13 décembre 2026 (2026-12-13).');
+}
 
-console.log('week-range probe: OK (today: no week values, list unbounded)');
+// ── this_week with only TODAY open → today kept; after = today is sent ──
+{
+  const cal = toolsAt(THU, JLM);
+  sent = [];
+  reply = { location: null, dates: [{ date: '2026-12-10', weekday: 'jeudi' }, { date: '2026-12-14', weekday: 'lundi' }] };
+  const out = await run(cal.list_available_dates, { day_said: 'this_week', next_said: false });
+  assert.deepEqual(bodyOf(), { location: null, count: 10, after: '2026-12-10' });
+  assert.equal(out, 'Semaine du jeudi 10 au samedi 12 décembre : jeudi 10 décembre 2026 (2026-12-10).');
+}
+
+// ── an empty range: said as such (DONE answers only) ──
+{
+  const cal = toolsAt(THU, JLM);
+  for (const dates of [[], days('2026-12-20', 10)]) {
+    sent = [];
+    reply = { location: null, dates };
+    const out = await run(cal.list_available_dates, { day_said: 'next_week', next_said: false });
+    assert.equal(out, `Semaine du dimanche 13 au samedi 19 décembre : ${EMPTY_WEEK_SENTENCE}`);
+    assert.equal(EMPTY_WEEK_SENTENCE, 'Aucun jour ouvert cette semaine-là.');
+  }
+  // A NOT_KNOWN (5xx, malformed) keeps the existing behaviour: the same text a "none" list gets.
+  for (const [st, body] of [[500, { error: 'boom' }], [200, { location: null }], [200, { dates: 'x' }]] as const) {
+    status = st;
+    reply = body;
+    const week = await run(toolsAt(THU, JLM).list_available_dates, { day_said: 'next_week', next_said: false });
+    const none = await run(toolsAt(THU, JLM).list_available_dates, { day_said: 'none', next_said: false });
+    assert.equal(week, none, `NOT_KNOWN ${st}`);
+    assert.ok(!week.includes(EMPTY_WEEK_SENTENCE));
+  }
+  status = 200;
+}
+
+// ── the range sentence verbatim, per language ──
+{
+  const two = { location: null, dates: [{ date: '2026-12-13', weekday: 'x' }, { date: '2026-12-15', weekday: 'x' }] };
+  const EXPECT: Record<string, string> = {
+    fr: 'Semaine du dimanche 13 au samedi 19 décembre : dimanche 13 décembre 2026 (2026-12-13), mardi 15 décembre 2026 (2026-12-15).',
+    en: 'Week from Sunday, December 13 to Saturday, December 19 : Sunday, December 13, 2026 (2026-12-13), Tuesday, December 15, 2026 (2026-12-15).',
+    he: 'שבוע מיום ראשון, 13 בדצמבר עד יום שבת, 19 בדצמבר : יום ראשון, 13 בדצמבר 2026 (2026-12-13), יום שלישי, 15 בדצמבר 2026 (2026-12-15).',
+  };
+  for (const [lang, want] of Object.entries(EXPECT)) {
+    reply = two;
+    assert.equal(await run(toolsAt(THU, JLM, lang).list_available_dates, { day_said: 'next_week', next_said: false }), want, lang);
+  }
+  // Month boundary, French "1er", a single day.
+  reply = { location: null, dates: [] };
+  assert.ok(
+    (await run(toolsAt(new Date('2026-11-26T09:00:00Z'), PARIS).list_available_dates, { day_said: 'next_week', next_said: false })).startsWith(
+      'Semaine du lundi 30 novembre au dimanche 6 décembre : ',
+    ),
+  );
+  assert.ok(
+    (await run(toolsAt(new Date('2026-12-01T08:00:00Z'), JLM).list_available_dates, { day_said: 'this_week', next_said: false })).startsWith(
+      'Semaine du mardi 1er au samedi 5 décembre : ',
+    ),
+  );
+  assert.equal(
+    await run(toolsAt(new Date('2026-12-12T08:00:00Z'), JLM).list_available_dates, { day_said: 'this_week', next_said: false }),
+    `Le samedi 12 décembre : ${EMPTY_WEEK_SENTENCE}`,
+  );
+  assert.ok(
+    (await run(toolsAt(new Date('2026-12-26T08:00:00Z'), JLM).list_available_dates, { day_said: 'next_week', next_said: false })).startsWith(
+      'Semaine du dimanche 27 décembre 2026 au samedi 2 janvier 2027 : ',
+    ),
+  );
+}
+
+// ── the model's count / after / weekday_said ignored for the two week values ──
+{
+  const cal = toolsAt(THU, JLM);
+  for (const extra of [{ count: 2 }, { count: 50 }, { count: null }, { after: '2026-12-24' }, { weekday_said: 'mon' }]) {
+    for (const [said, start] of [['this_week', '2026-12-10'], ['next_week', '2026-12-13']] as const) {
+      sent = [];
+      reply = { location: null, dates: days(start, 10) };
+      const out = await run(cal.list_available_dates, { day_said: said, next_said: false, ...extra });
+      assert.deepEqual(bodyOf(), { location: null, count: LIST_DATES_MAX, after: start }, `${said} ${JSON.stringify(extra)}`);
+      assert.equal(listed(out).length, said === 'this_week' ? 3 : 7, `${said} ${JSON.stringify(extra)}`);
+    }
+  }
+}
+
+// ── the old values unchanged ──
+{
+  const cal = toolsAt(THU, JLM);
+  // « à partir de lundi » : day_said "mon" (+ next_said), the model's count, the web's list as is.
+  sent = [];
+  reply = { location: null, dates: days('2026-12-14', 10) };
+  let out = await run(cal.list_available_dates, { day_said: 'mon', next_said: false, count: 10 });
+  assert.deepEqual(bodyOf(), { location: null, count: 10, after: '2026-12-14' });
+  assert.equal(listed(out).length, 10, 'not bounded to a week');
+  assert.ok(out.startsWith('Prochaines dates ouvertes : '));
+  sent = [];
+  out = await run(cal.list_available_dates, { day_said: 'mon', next_said: false });
+  assert.deepEqual(bodyOf(), { location: null, count: 3, after: '2026-12-14' }, 'default count 3');
+  // An explicit `after`.
+  sent = [];
+  reply = { location: null, dates: days('2026-12-24', 4), requested_date: '2026-12-24', requested_date_open: true };
+  out = await run(cal.list_available_dates, { day_said: 'explicit_date', next_said: false, after: '2026-12-24', count: 4 });
+  assert.deepEqual(bodyOf(), { location: null, count: 4, after: '2026-12-24' });
+  assert.ok(out.startsWith('Le jeudi 24 décembre 2026 (2026-12-24) est ouvert. Prochaines dates ouvertes : '), out);
+  assert.equal(listed(out).length, 5);
+  // A refused week value is still refused on the other tools (not in their day_said).
+  sent = [];
+  assert.equal(await run(cal.check_availability, { day_said: 'next_week', next_said: false }), DAY_REPLIES.resend);
+  assert.equal(sent.length, 0);
+}
+
+// ── the tool description names the two values ──
+assert.ok(LIST_DAY_HINT.includes('"this_week" si elle a dit « cette semaine »'));
+assert.ok(LIST_DAY_HINT.includes('"next_week" si elle a dit « la semaine prochaine »'));
+assert.ok(toolsAt(THU, JLM).list_available_dates.description.includes(LIST_DAY_HINT));
+
+console.log('week-range: OK');

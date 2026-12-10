@@ -241,6 +241,49 @@ export function spokenIsoDate(iso: unknown, language: unknown): string | null {
   return spokenDay(instant, daysAheadLanguage(language));
 }
 
+/** The words around a spoken date range, per language. */
+const RANGE_WORDS: Record<DaysAheadLanguage, { range: (a: string, b: string) => string; single: (d: string) => string }> = {
+  fr: { range: (a, b) => `Semaine du ${a} au ${b}`, single: (d) => `Le ${d}` },
+  en: { range: (a, b) => `Week from ${a} to ${b}`, single: (d) => `On ${d}` },
+  he: { range: (a, b) => `שבוע מ${a} עד ${b}`, single: (d) => `ב${d}` },
+};
+
+/**
+ * A range of ISO calendar dates in words, in the account language, with the
+ * same locale as the days-ahead list and Intl's own range formatting (no
+ * hand-written month names; the month / year is written once when shared):
+ * "Semaine du dimanche 13 au samedi 19 décembre",
+ * "Week from Sunday, December 13 to Saturday, December 19",
+ * "שבוע מיום ראשון, 13 בדצמבר עד יום שבת, 19 בדצמבר".
+ * One day (start = end): "Le samedi 12 décembre" / "On Saturday, December 12" /
+ * "ביום שבת, 12 בדצמבר". Read in UTC at noon (calendar days, no zone).
+ * Null for a date that is not real, an end before the start, or an Intl failure.
+ */
+export function spokenIsoRange(startIso: unknown, endIso: unknown, language: unknown): string | null {
+  try {
+    if (spokenIsoDate(startIso, language) === null || spokenIsoDate(endIso, language) === null) return null;
+    if ((endIso as string) < (startIso as string)) return null;
+    const noon = (iso: string) => new Date(`${iso}T12:00:00Z`);
+    const lang = daysAheadLanguage(language);
+    const fmt = new Intl.DateTimeFormat(DAYS_AHEAD_WORDS[lang].locale, {
+      timeZone: 'UTC',
+      weekday: 'long',
+      month: 'long',
+      day: 'numeric',
+    });
+    const parts = fmt.formatRangeToParts(noon(startIso as string), noon(endIso as string));
+    const fixed = parts.map((p) => (lang === 'fr' && p.type === 'day' && p.value === '1' ? { ...p, value: '1er' } : p));
+    // The range separator is the literal holding the dash (" – ").
+    const sep = fixed.findIndex((p) => p.type === 'literal' && /[–-]/.test(p.value));
+    if (startIso === endIso || sep < 0) return RANGE_WORDS[lang].single(fixed.map((p) => p.value).join(''));
+    const a = fixed.slice(0, sep).map((p) => p.value).join('');
+    const b = fixed.slice(sep + 1).map((p) => p.value).join('');
+    return RANGE_WORDS[lang].range(a, b);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The calendar date (`YYYY-MM-DD`) an instant falls on in the call's zone
  * (untrusted, see callTimeZone). Null for an unparseable instant.

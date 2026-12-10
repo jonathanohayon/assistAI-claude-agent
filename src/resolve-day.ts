@@ -58,8 +58,11 @@ export type DayCode = (typeof DAY_CODES)[number];
  */
 export const DAY_SAID_VALUES = [...DAY_CODES, 'explicit_date'] as const;
 export type DaySaid = (typeof DAY_SAID_VALUES)[number];
-/** list_available_dates also takes "none": the caller named no day (a search from today, or from `after`). */
-export const LIST_DAY_SAID_VALUES = [...DAY_SAID_VALUES, 'none'] as const;
+/** A WEEK the caller named ("cette semaine" / "la semaine prochaine"), list_available_dates only; resolved by src/week-start.ts. */
+export const WEEK_SAID_VALUES = ['this_week', 'next_week'] as const;
+export type WeekSaid = (typeof WEEK_SAID_VALUES)[number];
+/** list_available_dates also takes "none" (the caller named no day: a search from today, or from `after`) and a week. */
+export const LIST_DAY_SAID_VALUES = [...DAY_SAID_VALUES, 'none', ...WEEK_SAID_VALUES] as const;
 export type ListDaySaid = (typeof LIST_DAY_SAID_VALUES)[number];
 
 export const WEEKDAY_CODES = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] as const;
@@ -91,15 +94,15 @@ function noonOf(iso: string): Date | null {
   return d;
 }
 
-const addDays = (iso: string, n: number): string => {
+export const addDays = (iso: string, n: number): string => {
   const d = noonOf(iso)!;
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + n, 12)).toISOString().slice(0, 10);
 };
 
-const weekdayOf = (iso: string): WeekdayCode => WEEKDAY_CODES[noonOf(iso)!.getUTCDay()]!;
+export const weekdayOf = (iso: string): WeekdayCode => WEEKDAY_CODES[noonOf(iso)!.getUTCDay()]!;
 
 /** Local date + "HH:MM" of `now` in `zone`. */
-function localNow(now: Date, zone: string): { iso: string; hhmm: string } {
+export function localNow(now: Date, zone: string): { iso: string; hhmm: string } {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: zone,
     year: 'numeric',

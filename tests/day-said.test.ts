@@ -550,7 +550,7 @@ assert.equal(
     list_available_dates: { date: null, values: LIST_DAY_SAID_VALUES, extra: ['weekday_said'] },
   };
   assert.deepEqual([...DAY_SAID_VALUES], ['today', 'tomorrow', 'day_after_tomorrow', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun', 'explicit_date']);
-  assert.deepEqual([...LIST_DAY_SAID_VALUES], [...DAY_SAID_VALUES, 'none']);
+  assert.deepEqual([...LIST_DAY_SAID_VALUES], [...DAY_SAID_VALUES, 'none', 'this_week', 'next_week']);
   let seen = 0;
   for (const [k, places] of Object.entries(SETS)) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -581,7 +581,8 @@ assert.equal(
       // The description's FIRST sentence.
       const d = tools[name].description as string;
       assert.ok(d.startsWith(DAY_SAID_FIRST), `${k}/${name}: first sentence`);
-      assert.ok(!d.includes('`day`') && !d.includes('next_week'), `${k}/${name}: no #83 wording`);
+      // "next_week" (quoted) is list_available_dates' day_said VALUE (tests/week-range.test.ts), not #83's parameter.
+      assert.ok(!d.includes('`day`') && !d.replaceAll('"next_week"', '').includes('next_week'), `${k}/${name}: no #83 wording`);
       if (name === 'list_available_dates') assert.ok(d.includes(LIST_DAY_HINT));
       else if (name === 'reschedule_appointment') assert.ok(d.includes(DAY_HINT.replace('`date`', '`new_date`')));
       else assert.ok(d.includes(DAY_HINT));

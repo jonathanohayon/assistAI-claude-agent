@@ -319,27 +319,29 @@ assert.equal(new Set(recorded).size, 1, 'url + headers + body identical for ever
 // Changed on purpose again with feat/day-said-required (required day_said /
 // next_said, optional weekday_said, day / next_week removed, DAY_SAID_FIRST):
 // tests/day-said.test.ts checks those schemas against main's.
+// list_available_dates changed on purpose with feat/next-week-range (day_said
+// gains this_week / next_week, LIST_DAY_HINT names them): tests/week-range.test.ts.
 
 const PINS: Record<string, string> = {
   'none/book_appointment': 'eb5b3646b6f49c236ccdddf0c707c5c82dd50c71ef0a0f6b5cbbb8ba6a9a939d',
   'none/cancel_appointment': 'ae43204b0c8e8da4b25bf3693ae1ba6780fe76877428326b24de0eaf00fcda4f',
   'none/check_availability': '3b5be0f65e3056210c955dccaecb6341cb39e7d2111f461433250734a5f44546',
   'none/find_appointment': '10426a500b033da9e7c757c0c41770aea27a8befba121c114d9d502397394989',
-  'none/list_available_dates': 'e95469f4b335fc782ea6fd3e4531d4982535e94bb46cbb311d532c071bf50cc4',
+  'none/list_available_dates': '71a41cc8f3721674d007a16e6a16382365e204bfdde972ec9af6fb414067cb07',
   'none/reschedule_appointment': '244627f5e4a8e6a7a2d48e436a70e7522048105462fb0e8e5745605ca458056c',
   'none/save_contact': '9dad5231e3eaf1571a84b54e3814956bc126bb081ce19bed26e9891ab318a41c',
   'one/book_appointment': 'dfa072088bcd7785e59df60fc4acbbe25bd1dbdabd3fb2f10486968564e7e3cf',
   'one/cancel_appointment': 'ae43204b0c8e8da4b25bf3693ae1ba6780fe76877428326b24de0eaf00fcda4f',
   'one/check_availability': '5f748024964b46458bb739710e365e82c6310471e9db9817969da07b240788c0',
   'one/find_appointment': '10426a500b033da9e7c757c0c41770aea27a8befba121c114d9d502397394989',
-  'one/list_available_dates': '10e0b3f9022f90801ca0d5bb3ec392130e8b0f55a19b5d040d74e69ad197892f',
+  'one/list_available_dates': 'e151ff60f043decc1fdb1c5b08a51be7600424ae27fe47350530db645a66cb70',
   'one/reschedule_appointment': 'f4a54b9285e1a32cfdb5dcb917d492d3627bc80951109fe33745a2992635d68b',
   'one/save_contact': '9dad5231e3eaf1571a84b54e3814956bc126bb081ce19bed26e9891ab318a41c',
   'two/book_appointment': '3f96978f576fa24dc3bbecde0aa4a5ea342d52333402646cec2cbc4e7c44773c',
   'two/cancel_appointment': 'ae43204b0c8e8da4b25bf3693ae1ba6780fe76877428326b24de0eaf00fcda4f',
   'two/check_availability': 'e0bc7f2fa76ad8a10d0af4e225a6010d573fd2d14aa2a0f0ee49c3f51584d98d',
   'two/find_appointment': '10426a500b033da9e7c757c0c41770aea27a8befba121c114d9d502397394989',
-  'two/list_available_dates': 'f9994eab73eb2b2d9fdec555b445ab765d3f8523be59dd304fa2b85bbcba935b',
+  'two/list_available_dates': '70c6bcc0ef23d87b50080c84824cfd5a889fa9603ee22243ed12038bc6083de2',
   'two/reschedule_appointment': '0f3f09ff54dc935ccf165a10a24c9fed6ba33daa50d5b57931c288ab198f49d8',
   'two/save_contact': '9dad5231e3eaf1571a84b54e3814956bc126bb081ce19bed26e9891ab318a41c',
 };
