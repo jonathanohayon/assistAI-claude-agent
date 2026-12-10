@@ -114,6 +114,17 @@ export const TOOL_SENTENCES = {
     en: "I couldn't record your order.",
     he: 'לא הצלחתי לרשום את ההזמנה שלכם.',
   },
+  TRANSFER: {
+    fr: "Je n'ai pas réussi à vous mettre en relation.",
+    en: "I wasn't able to put you through.",
+    he: 'לא הצלחתי להעביר את השיחה.',
+  },
+  /** Said BEFORE the REFER (src/transfer-flow.ts): an attempt, not a claim. */
+  TRANSFER_ANNOUNCE: {
+    fr: "Je vous mets en relation avec l'équipe, un instant.",
+    en: "I'm putting you through to the team, one moment.",
+    he: 'אעביר אתכם לצוות, רגע אחד.',
+  },
   NEXT_WITH_CHANNEL: {
     fr: "Je transmets votre demande à l'équipe, qui vous rappellera.",
     en: "I'll pass your request on to the team, and they'll call you back.",

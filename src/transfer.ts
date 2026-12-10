@@ -9,6 +9,7 @@
 import { SipClient } from 'livekit-server-sdk';
 
 import { sipFromOf } from './origin.js';
+import { TRANSFER_RINGING_TIMEOUT_S } from './transfer-flow.js';
 
 export type TransferResult = { ok: true } | { ok: false; error: string };
 
@@ -56,7 +57,7 @@ export async function transferCall(args: {
       args.roomName,
       args.participantIdentity,
       transferTarget(args.transferNumber),
-      { playDialtone: true },
+      { playDialtone: true, ringingTimeout: TRANSFER_RINGING_TIMEOUT_S },
     );
     return { ok: true };
   } catch (e) {

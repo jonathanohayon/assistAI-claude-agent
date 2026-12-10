@@ -60,7 +60,7 @@ import { readStoredVoice } from './src/voice-contract.js';
 import { reportUsage, usageCallId } from './src/usage-report.js';
 import { classifyRealtimeError, createFatalGate, geminiErrorCode } from './src/realtime-errors.js';
 import { fetchConfig, isFallbackConfig } from './src/config-fetcher.js';
-import { ownerChannelBlock, ownerChannelLogLine, ownerChannelServed } from './src/owner-channel.js';
+import { canPromiseOwnerRecap, ownerChannelBlock, ownerChannelLogLine, ownerChannelServed } from './src/owner-channel.js';
 import { makeUnconfirmedWrites, withUnconfirmedWrites, type UnconfirmedWrites } from './src/unconfirmed-writes.js';
 import { ConfigRefusedError } from './src/config-refusal.js';
 import { deleteRoom } from './src/hangup.js';
@@ -81,6 +81,7 @@ import { startHeartbeat } from './src/heartbeat.js';
 import { buildPerCallContext, buildSessionInstructions, callTimeZone, withClosingLanguageRule } from './src/per-call-context.js';
 import { clientProfileLine } from './src/client-profile.js';
 import { findSipCallerIdentity, transferCall, transferEligible } from './src/transfer.js';
+import { makeTransferFlow } from './src/transfer-flow.js';
 import {
   DEFAULT_VOICE_PROFILE,
   mapGemini,
@@ -788,6 +789,10 @@ export default defineAgent<ProcessUserData>({
      */
     const callerLanguage = (): string =>
       callerLanguageOf([...transcript].reverse().find((t) => t.role === 'user')?.text, cfg.primaryLanguage);
+    // THE one predicate for any promise to pass a message on (transfer, the
+    // per-call block, the [owner-channel] line): canDeliverOwnerRecap when
+    // served, else hasOwnerChannel; never true by default.
+    const promiseOwnerRecap = canPromiseOwnerRecap(cfg.canDeliverOwnerRecap, cfg.hasOwnerChannel);
     /** T5c "lead": the caller's last final transcript, awaited when still in flight. */
     const callerTurns = createCallerTurnTracker();
     /** T5c: the session is closed or closing; a finishing turn says nothing. */
@@ -1386,18 +1391,17 @@ export default defineAgent<ProcessUserData>({
     // ── Call transfer (PSTN only) ──────────────────────────────────────
     // Tool first, announcement after: the Realtime SDK drops a tool call
     // that comes in the same response as filler speech, so the model calls
-    // transfer_call, then announces; the REFER starts once that announcement
-    // has played (8 s cap). No number or a failed REFER -> the model apologises
-    // and offers to take a message.
+    // transfer_call, which returns the FIXED announcement; the REFER starts
+    // once it has played (8 s cap) and runs under our own cap
+    // (TRANSFER_REFER_TIMEOUT_MS). No number, a failed or capped REFER → the
+    // fixed TRANSFER sentence + the next step by the one predicate
+    // (src/transfer-flow.ts, src/owner-channel.ts canPromiseOwnerRecap).
     const isPstnCall = origin.kind === 'sip' && origin.channel === 'pstn';
     const canTransfer = transferEligible({
       originKind: origin.kind,
       channel: origin.kind === 'sip' ? origin.channel : undefined,
       transferNumber: cfg.transferNumber,
     });
-    let transferState: { attempted: boolean; ok?: boolean; error?: string; reason?: string } = {
-      attempted: false,
-    };
     const waitForAnnouncement = (capMs: number) =>
       new Promise<void>((resolve) => {
         let spoke = false;
@@ -1413,54 +1417,26 @@ export default defineAgent<ProcessUserData>({
         const cap = setTimeout(done, capMs);
         session.on(voice.AgentSessionEventTypes.AgentStateChanged, onState);
       });
+    const transferFlow = makeTransferFlow({
+      canTransfer,
+      getLanguage: callerLanguage,
+      canPromiseRecap: promiseOwnerRecap,
+      findIdentity: () => findSipCallerIdentity(ctx.room.remoteParticipants.values()),
+      waitForAnnouncement,
+      refer: (identity) =>
+        transferCall({
+          roomName: ctx.room.name ?? '',
+          participantIdentity: identity,
+          transferNumber: cfg.transferNumber ?? '',
+        }),
+      say: (instructions) => session.generateReply({ instructions }),
+      log: (message, level, metadata) => remoteLog('agent', 'call_transfer', message, level, metadata),
+    });
     const transferCallTool = llm.tool({
       ...TRANSFER_CALL_SPEC,
       execute: async ({ reason }) => {
         logToolCall('transfer_call', { reason });
-        const why = (reason ?? 'caller_asked_for_person').trim() || 'caller_asked_for_person';
-        if (transferState.attempted) return 'A transfer is already in progress. Say nothing more.';
-        if (!canTransfer) {
-          transferState = { attempted: true, ok: false, error: 'no_transfer_number', reason: why };
-          void remoteLog('agent', 'call_transfer', 'Transfer requested but no transfer number is set', 'info', {
-            ok: false,
-            error: 'no_transfer_number',
-            reason: why,
-          });
-          return "No one can take the call right now. Tell the caller, in one short sentence in their language, that the team isn't available by phone at the moment, and offer to take a message (name, number, reason).";
-        }
-        const identity = findSipCallerIdentity(ctx.room.remoteParticipants.values());
-        transferState = { attempted: true, reason: why };
-        void (async () => {
-          await waitForAnnouncement(8_000);
-          const r = identity
-            ? await transferCall({
-                roomName: ctx.room.name ?? '',
-                participantIdentity: identity,
-                transferNumber: cfg.transferNumber ?? '',
-              })
-            : ({ ok: false, error: 'no_sip_participant' } as const);
-          transferState = r.ok
-            ? { attempted: true, ok: true, reason: why }
-            : { attempted: true, ok: false, error: r.error, reason: why };
-          void remoteLog(
-            'agent',
-            'call_transfer',
-            r.ok ? 'Call transferred to the business' : `Call transfer failed: ${r.error}`,
-            r.ok ? 'info' : 'warn',
-            { ok: r.ok, reason: why, ...(r.ok ? {} : { error: r.error }) },
-          );
-          if (!r.ok) {
-            try {
-              await session.generateReply({
-                instructions:
-                  "The transfer didn't go through. Apologise in one short sentence in the caller's language, say the person isn't available right now, and offer to take a message (name, number, reason).",
-              });
-            } catch {
-              /* best-effort */
-            }
-          }
-        })();
-        return 'Transfer scheduled. Now tell the caller, in ONE short sentence in their language, that you are transferring them to someone from the team. Say nothing else after that.';
+        return transferFlow.execute(reason);
       },
     });
 
@@ -1803,18 +1779,26 @@ export default defineAgent<ProcessUserData>({
     if (cfg.timeZone) console.log(`[call] time zone: ${callTimeZone(cfg.timeZone)}`);
     // Loyalty v1: one line on a known caller ('' otherwise → unchanged).
     const loyaltyLine = clientProfileLine(cfg.clientProfile ?? null, cfg.timeZone);
-    // No owner recap channel (hasOwnerChannel false or absent) → the agent
-    // never offers to pass a message on; '' otherwise (src/owner-channel.ts).
+    // The one predicate says no (canPromiseOwnerRecap) → the agent never
+    // offers to pass a message on; '' otherwise (src/owner-channel.ts).
     const ownerBlock = ownerChannelBlock({
       originKind: origin.kind,
       hasOwnerChannel: cfg.hasOwnerChannel,
+      canDeliverOwnerRecap: cfg.canDeliverOwnerRecap,
     });
     const PER_CALL_CONTEXT = [basePerCallContext, loyaltyLine, ownerBlock].filter(Boolean).join('\n\n');
     {
-      const line = ownerChannelLogLine({ originKind: origin.kind, hasOwnerChannel: cfg.hasOwnerChannel, block: ownerBlock });
+      const line = ownerChannelLogLine({
+        originKind: origin.kind,
+        hasOwnerChannel: cfg.hasOwnerChannel,
+        canDeliverOwnerRecap: cfg.canDeliverOwnerRecap,
+        block: ownerBlock,
+      });
       console.log(line);
       void remoteLog('agent', 'owner_channel', line, 'info', {
         has: ownerChannelServed(cfg.hasOwnerChannel),
+        deliver: ownerChannelServed(cfg.canDeliverOwnerRecap),
+        promise: promiseOwnerRecap,
         origin: origin.kind,
         block: ownerBlock ? 'added' : 'none',
       });
@@ -1862,9 +1846,10 @@ export default defineAgent<ProcessUserData>({
             webhook: toolEndpoint,
             getCallId: () => currentCallId() ?? 'call',
             ...(clientAgentLead ? { reach: clientAgentReach } : {}),
-            // #64's owner-channel rule for the "no answer" text: without a
-            // channel, never offer a message.
+            // The one predicate (canPromiseOwnerRecap) for the "no answer"
+            // text: unless the recap can carry it, never offer a message.
             hasOwnerChannel: cfg.hasOwnerChannel,
+            canDeliverOwnerRecap: cfg.canDeliverOwnerRecap,
             // The same language as "voice", never an "en" default.
             getLanguage: callerLanguage,
             getCallerSaid: async () => {
@@ -2138,7 +2123,7 @@ export default defineAgent<ProcessUserData>({
         },
         engine,
         // Call transfer to the business (PSTN), if the agent attempted one.
-        ...(transferState.attempted ? { transfer: transferState } : {}),
+        ...(transferFlow.state().attempted ? { transfer: transferFlow.state() } : {}),
         // Routing context for filtering in /dashboard/logs
         fromNumber,
         toNumber,
