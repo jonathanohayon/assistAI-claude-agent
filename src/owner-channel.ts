@@ -54,3 +54,15 @@ export function ownerChannelServed(raw: unknown): 'true' | 'false' | 'absent' | 
 export function ownerChannelLogLine(input: { originKind: OwnerChannelOrigin; hasOwnerChannel: unknown; block: string }): string {
   return `[owner-channel] has=${ownerChannelServed(input.hasOwnerChannel)} origin=${input.originKind} block=${input.block ? 'added' : 'none'}`;
 }
+
+/**
+ * Whether a NOT_KNOWN write may say NEXT-WITH-CHANNEL ("I'll pass your request
+ * on"): the web's `canDeliverOwnerRecap` (computed by the same function the
+ * recap sender calls) decides when served as a boolean; when it is ABSENT
+ * (roll-out: an older web) it falls back to today's hasOwnerChannel reading
+ * (only a literal true). Never true by default.
+ */
+export function canPromiseOwnerRecap(canDeliverOwnerRecap: unknown, hasOwnerChannel: unknown): boolean {
+  if (typeof canDeliverOwnerRecap === 'boolean') return canDeliverOwnerRecap;
+  return ownerChannelOf(hasOwnerChannel);
+}

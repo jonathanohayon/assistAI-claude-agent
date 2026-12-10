@@ -105,6 +105,13 @@ export interface FetchedConfig {
    */
   hasOwnerChannel?: boolean;
   /**
+   * The web can deliver the owner recap's "to check" line for this account
+   * (same function as the recap sender). Kept only when served as a boolean;
+   * absent → no key: a NOT_KNOWN write then falls back to hasOwnerChannel
+   * (src/owner-channel.ts canPromiseOwnerRecap).
+   */
+  canDeliverOwnerRecap?: boolean;
+  /**
    * A2b: the caller is the account's owner or a platform admin (web, inbound
    * payload). Set only when the web served a literal true; absent = false:
    * a provider refusal then plays the neutral message (src/refusal-message.ts).

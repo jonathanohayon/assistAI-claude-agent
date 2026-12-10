@@ -1,7 +1,7 @@
 import { llm } from '@livekit/agents';
 import { z } from 'zod';
 
-import { ownerChannelOf } from '../src/owner-channel.js';
+import { canPromiseOwnerRecap } from '../src/owner-channel.js';
 import {
   asObject,
   makeToolOutcomeEvents,
@@ -12,6 +12,8 @@ import {
   type ToolEventSink,
 } from '../src/tool-outcome.js';
 import { logToolCall } from '../src/tool-log.js';
+import { DEFAULT_TIME_ZONE } from '../src/per-call-context.js';
+import { makeUnconfirmedWrites, type UnconfirmedWrites } from '../src/unconfirmed-writes.js';
 
 /**
  * Tool `record_order` — enregistre une commande/réservation dictée par le
@@ -30,6 +32,10 @@ export interface OrdersToolContext {
   getCallerPhone?: () => string;
   /** The served hasOwnerChannel (only a literal true counts: src/owner-channel.ts). */
   hasOwnerChannel?: unknown;
+  /** The served canDeliverOwnerRecap (see tools/calendar.ts ToolContext). */
+  canDeliverOwnerRecap?: unknown;
+  /** THIS call's log of NOT_KNOWN writes, shared with the calendar tools. Absent → a private one. */
+  unconfirmedWrites?: UnconfirmedWrites;
   /** Live getter of the call's language (agent.ts callerLanguage). Absent → `language`. */
   getLanguage?: () => string;
   /** The account's primary language (fallback of getLanguage). */
@@ -42,6 +48,8 @@ export interface OrdersToolContext {
 export const makeOrdersTools = (ctx: OrdersToolContext) => {
   /** The `tool_outcome` events of THIS call (first DONE per family × access is per call). */
   const outcomeEvents = makeToolOutcomeEvents(ctx.sendEvent ?? (() => undefined));
+  /** The NOT_KNOWN writes of THIS call (an order has no date / time / event). */
+  const unconfirmed = ctx.unconfirmedWrites ?? makeUnconfirmedWrites(DEFAULT_TIME_ZONE);
   const recordOrder = llm.tool({
     description:
       "Enregistre une commande ou une réservation que le client passe au téléphone (produit/service, quantité, détails). À appeler dès que le client confirme ce qu'il veut commander/réserver. Le numéro de l'appelant est rempli automatiquement ; le nom et les autres champs sont optionnels — n'invente rien, ne renseigne que ce que le client a réellement dit. Suis ta persona pour savoir quelles infos demander (ex. le nom).",
@@ -73,11 +81,14 @@ export const makeOrdersTools = (ctx: OrdersToolContext) => {
       }
       const phone = ctx.getCallerPhone?.() || '';
       const notKnown = (why: NotKnownKind, status?: number): string => {
+        // One entry per distinct order in this call: the same order again
+        // adds nothing. The key stays in memory, it is never sent.
+        unconfirmed.record('order', JSON.stringify([item, quantity ?? null, description ?? null, name ?? null, center ?? null]));
         console.log(notKnownLogLine('record_order', why, status));
         outcomeEvents.notKnown('record_order', why);
         return notKnownText('record_order', {
           language: ctx.getLanguage ? ctx.getLanguage() : ctx.language,
-          hasOwnerChannel: ownerChannelOf(ctx.hasOwnerChannel),
+          hasOwnerChannel: canPromiseOwnerRecap(ctx.canDeliverOwnerRecap, ctx.hasOwnerChannel),
         });
       };
       // The orders route has no refusal the caller can act on: any non-2xx is
