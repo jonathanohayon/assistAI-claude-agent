@@ -5,7 +5,7 @@ import { withExplicitDay } from './helpers/day-said.js';
 process.env['APP_URL'] = 'http://web.invalid';
 process.env['INTERNAL_SECRET'] = 'test-secret';
 
-const { makeCalendarTools, parseReasoned4xx, formatRefusal, NEUTRAL_REFUSAL, SPEAKABLE_REFUSALS } = await import(
+const { makeCalendarTools, parseReasoned4xx, formatRefusal, NEUTRAL_REFUSAL, SPEAKABLE_REFUSALS, AVAILABILITY_NOT_OPENING } = await import(
   '../tools/calendar.js'
 );
 const { notKnownText } = await import('../src/tool-outcome.js');
@@ -358,7 +358,7 @@ assert.equal(await run(cal.save_contact, { name: 'Mock Client' }), 'Contact enre
 answer(200, { center: 'ashdod', label: 'Ashdod', dates: [{ date: '2026-12-07', weekday: 'lundi' }] });
 assert.equal(
   await run(cal.list_available_dates, {}),
-  'Prochaines dates ouvertes à Ashdod : lundi 7 décembre 2026 (2026-12-07).',
+  `Prochaines dates ouvertes à Ashdod : lundi 7 décembre 2026 (2026-12-07). ${AVAILABILITY_NOT_OPENING}`,
 );
 
 // ---- auto-save failed on the web (a 4xx that is not allow-listed) is logged without personal data ----

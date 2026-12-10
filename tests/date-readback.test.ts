@@ -22,7 +22,7 @@ process.env['APP_URL'] = 'http://web.invalid';
 process.env['INTERNAL_SECRET'] = 'mock';
 
 const { llm } = await import('@livekit/agents');
-const { makeCalendarTools, formatListDates, CONFIRM_DAY_BEFORE_BOOKING } = await import('../tools/calendar.js');
+const { makeCalendarTools, formatListDates, CONFIRM_DAY_BEFORE_BOOKING, AVAILABILITY_NOT_OPENING } = await import('../tools/calendar.js');
 const { makeDateReadback, readBackIn } = await import('../src/date-readback.js');
 const { renderDaysAhead, spokenIsoDate } = await import('../src/per-call-context.js');
 
@@ -137,12 +137,12 @@ async function core(processZone: string): Promise<void> {
     reply = { location: null, dates: [{ date: TUE, weekday: 'mardi' }, { date: WED, weekday: 'mercredi' }] };
     assert.equal(
       await run(cal.list_available_dates, {}),
-      `Prochaines dates ouvertes : ${SPOKEN[lang][TUE]} (${TUE}), ${SPOKEN[lang][WED]} (${WED}).`,
+      `Prochaines dates ouvertes : ${SPOKEN[lang][TUE]} (${TUE}), ${SPOKEN[lang][WED]} (${WED}). ${AVAILABILITY_NOT_OPENING}`,
     );
     reply = { location: null, dates: [{ date: WED, weekday: 'mercredi' }], requested_date: TUE, requested_date_open: false };
     assert.equal(
       await run(cal.list_available_dates, { after: TUE }),
-      `Le ${SPOKEN[lang][TUE]} (${TUE}) n'est pas ouvert. Prochaines dates ouvertes : ${SPOKEN[lang][WED]} (${WED}).`,
+      `Le ${SPOKEN[lang][TUE]} (${TUE}) n'est pas ouvert. Prochaines dates ouvertes : ${SPOKEN[lang][WED]} (${WED}). ${AVAILABILITY_NOT_OPENING}`,
     );
 
     // book_appointment: the confirmation names the weekday + date.
@@ -244,7 +244,7 @@ assert.equal(readBackIn('no date here', makeDateReadback('fr', JERUSALEM), [WED]
     reply = { date: WED, location: null, available_slots: [] };
     assert.equal(await run(cal.check_availability, { date: WED }), `Aucun créneau disponible le ${WED}.`);
     reply = { location: null, dates: [{ date: WED, weekday: 'mercredi' }], requested_date: WED, requested_date_open: true };
-    assert.equal(await run(cal.list_available_dates, { after: WED }), `Le ${WED} est ouvert. Prochaines dates ouvertes : mercredi ${WED}.`);
+    assert.equal(await run(cal.list_available_dates, { after: WED }), `Le ${WED} est ouvert. Prochaines dates ouvertes : mercredi ${WED}. ${AVAILABILITY_NOT_OPENING}`);
     reply = { success: true, summary: `RDV confirmé le ${WED} à 10:00 pour Mock Client à Mock Place A` };
     assert.equal(
       await run(cal.book_appointment, { name: 'Mock Client', date: WED, time: '10:00' }),

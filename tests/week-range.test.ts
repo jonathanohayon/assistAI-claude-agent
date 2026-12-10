@@ -28,9 +28,13 @@ import assert from 'node:assert/strict';
 process.env['APP_URL'] = 'http://web.invalid';
 process.env['INTERNAL_SECRET'] = 'mock';
 
-const { makeCalendarTools, DAY_REPLIES, LIST_DAY_HINT, LIST_DATES_MAX, EMPTY_WEEK_SENTENCE } = await import(
+const { makeCalendarTools, DAY_REPLIES, LIST_DAY_HINT, LIST_DATES_MAX, AVAILABILITY_NOT_OPENING } = await import(
   '../tools/calendar.js'
 );
+const { WEEK_WORDS, FAITHFUL_TRANSLATION } = await import('../src/tool-outcome.js');
+const { DAYS_AHEAD_WORDS } = await import('../src/per-call-context.js');
+const EMPTY_FR = 'Aucun jour disponible cette semaine-là.';
+const RULE = ` ${AVAILABILITY_NOT_OPENING}`;
 const { weekStartOf, weekRange, WEEK_START_BY_ZONE, DEFAULT_WEEK_START } = await import('../src/week-start.js');
 const { LIST_DAY_SAID_VALUES } = await import('../src/resolve-day.js');
 
@@ -60,12 +64,13 @@ const run = async (tool: any, args: unknown): Promise<string> => {
 const JLM = 'Asia/Jerusalem';
 const PARIS = 'Europe/Paris';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-const toolsAt = (now: Date, timeZone: string, language = 'fr'): any =>
+const toolsAt = (now: Date, timeZone: string, language = 'fr', getLanguage?: () => string): any =>
   makeCalendarTools({
     dialedPhone: '+15550000000',
     tenantUserId: '',
     features: { calendar: true, crm: false },
     language,
+    ...(getLanguage ? { getLanguage } : {}),
     timeZone,
     now: () => now,
   });
@@ -190,7 +195,7 @@ const THU = new Date('2026-12-10T08:00:00Z'); // Thursday 10:00 Jerusalem
   reply = { location: null, dates: [{ date: '2026-12-13', weekday: 'dimanche' }, { date: '2026-12-27', weekday: 'dimanche' }] };
   const out = await run(cal.list_available_dates, { day_said: 'next_week', next_said: false });
   assert.equal(bodyOf().after, '2026-12-13');
-  assert.equal(out, 'Semaine du dimanche 13 au samedi 19 décembre : dimanche 13 décembre 2026 (2026-12-13).');
+  assert.equal(out, `Semaine du dimanche 13 au samedi 19 décembre : dimanche 13 décembre 2026 (2026-12-13).${RULE}`);
 }
 
 // ── this_week with only TODAY open → today kept; after = today is sent ──
@@ -200,7 +205,7 @@ const THU = new Date('2026-12-10T08:00:00Z'); // Thursday 10:00 Jerusalem
   reply = { location: null, dates: [{ date: '2026-12-10', weekday: 'jeudi' }, { date: '2026-12-14', weekday: 'lundi' }] };
   const out = await run(cal.list_available_dates, { day_said: 'this_week', next_said: false });
   assert.deepEqual(bodyOf(), { location: null, count: 10, after: '2026-12-10' });
-  assert.equal(out, 'Semaine du jeudi 10 au samedi 12 décembre : jeudi 10 décembre 2026 (2026-12-10).');
+  assert.equal(out, `Semaine du jeudi 10 au samedi 12 décembre : jeudi 10 décembre 2026 (2026-12-10).${RULE}`);
 }
 
 // ── an empty range: said as such (DONE answers only) ──
@@ -210,8 +215,7 @@ const THU = new Date('2026-12-10T08:00:00Z'); // Thursday 10:00 Jerusalem
     sent = [];
     reply = { location: null, dates };
     const out = await run(cal.list_available_dates, { day_said: 'next_week', next_said: false });
-    assert.equal(out, `Semaine du dimanche 13 au samedi 19 décembre : ${EMPTY_WEEK_SENTENCE}`);
-    assert.equal(EMPTY_WEEK_SENTENCE, 'Aucun jour ouvert cette semaine-là.');
+    assert.equal(out, `Semaine du dimanche 13 au samedi 19 décembre : ${EMPTY_FR}${RULE}`);
   }
   // A NOT_KNOWN (5xx, malformed) keeps the existing behaviour: the same text a "none" list gets.
   for (const [st, body] of [[500, { error: 'boom' }], [200, { location: null }], [200, { dates: 'x' }]] as const) {
@@ -220,24 +224,77 @@ const THU = new Date('2026-12-10T08:00:00Z'); // Thursday 10:00 Jerusalem
     const week = await run(toolsAt(THU, JLM).list_available_dates, { day_said: 'next_week', next_said: false });
     const none = await run(toolsAt(THU, JLM).list_available_dates, { day_said: 'none', next_said: false });
     assert.equal(week, none, `NOT_KNOWN ${st}`);
-    assert.ok(!week.includes(EMPTY_WEEK_SENTENCE));
+    assert.ok(!week.includes(EMPTY_FR) && !week.includes(AVAILABILITY_NOT_OPENING), 'NOT_KNOWN: no empty sentence, no availability rule');
   }
   status = 200;
 }
 
-// ── the range sentence verbatim, per language ──
+// ── the range head, the empty sentence and the availability rule, verbatim per language ──
 {
+  assert.equal(
+    AVAILABILITY_NOT_OPENING,
+    'These are the days WITH AVAILABILITY. Do not say the business is closed on the other days: a day not listed may be open and fully booked.',
+  );
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(WEEK_WORDS).map(([k, w]) => [k, w.empty])),
+    { fr: EMPTY_FR, en: 'No available days that week.', he: 'אין ימים פנויים באותו שבוע.' },
+  );
   const two = { location: null, dates: [{ date: '2026-12-13', weekday: 'x' }, { date: '2026-12-15', weekday: 'x' }] };
-  const EXPECT: Record<string, string> = {
-    fr: 'Semaine du dimanche 13 au samedi 19 décembre : dimanche 13 décembre 2026 (2026-12-13), mardi 15 décembre 2026 (2026-12-15).',
-    en: 'Week from Sunday, December 13 to Saturday, December 19 : Sunday, December 13, 2026 (2026-12-13), Tuesday, December 15, 2026 (2026-12-15).',
-    he: 'שבוע מיום ראשון, 13 בדצמבר עד יום שבת, 19 בדצמבר : יום ראשון, 13 בדצמבר 2026 (2026-12-13), יום שלישי, 15 בדצמבר 2026 (2026-12-15).',
+  const LISTED: Record<string, string> = {
+    fr: 'dimanche 13 décembre 2026 (2026-12-13), mardi 15 décembre 2026 (2026-12-15).',
+    en: 'Sunday, December 13, 2026 (2026-12-13), Tuesday, December 15, 2026 (2026-12-15).',
+    he: 'יום ראשון, 13 בדצמבר 2026 (2026-12-13), יום שלישי, 15 בדצמבר 2026 (2026-12-15).',
   };
-  for (const [lang, want] of Object.entries(EXPECT)) {
+  const HEAD: Record<string, string> = {
+    fr: 'Semaine du dimanche 13 au samedi 19 décembre : ',
+    en: 'Week from Sunday, December 13 to Saturday, December 19: ',
+    he: 'שבוע מיום ראשון, 13 בדצמבר, עד יום שבת, 19 בדצמבר: ',
+  };
+  const EMPTY: Record<string, string> = { fr: EMPTY_FR, en: 'No available days that week.', he: 'אין ימים פנויים באותו שבוע.' };
+  const SINGLE: Record<string, string> = { fr: 'Le samedi 12 décembre : ', en: 'On Saturday, December 12: ', he: 'ביום שבת, 12 בדצמבר: ' };
+  for (const lang of ['fr', 'en', 'he']) {
     reply = two;
-    assert.equal(await run(toolsAt(THU, JLM, lang).list_available_dates, { day_said: 'next_week', next_said: false }), want, lang);
+    assert.equal(
+      await run(toolsAt(THU, JLM, lang).list_available_dates, { day_said: 'next_week', next_said: false }),
+      `${HEAD[lang]}${LISTED[lang]}${RULE}`,
+      `${lang}: range + dates`,
+    );
+    reply = { location: null, dates: [] };
+    assert.equal(
+      await run(toolsAt(THU, JLM, lang).list_available_dates, { day_said: 'next_week', next_said: false }),
+      `${HEAD[lang]}${EMPTY[lang]}${RULE}`,
+      `${lang}: empty`,
+    );
+    // One day: this_week on the week's last day.
+    assert.equal(
+      await run(toolsAt(new Date('2026-12-12T08:00:00Z'), JLM, lang).list_available_dates, { day_said: 'this_week', next_said: false }),
+      `${SINGLE[lang]}${EMPTY[lang]}${RULE}`,
+      `${lang}: one day`,
+    );
+    // The plain list carries the availability rule too (with dates, and empty).
+    reply = two;
+    assert.ok((await run(toolsAt(THU, JLM, lang).list_available_dates, { day_said: 'none', next_said: false })).endsWith(RULE), `${lang}: plain list`);
+    reply = { location: null, dates: [] };
+    assert.ok((await run(toolsAt(THU, JLM, lang).list_available_dates, { day_said: 'none', next_said: false })).endsWith(RULE), `${lang}: plain empty`);
   }
-  // Month boundary, French "1er", a single day.
+  // Any other language → the EN head + EN sentence + the rule + the faithful line.
+  reply = { location: null, dates: [] };
+  assert.equal(
+    await run(toolsAt(THU, JLM, 'ru').list_available_dates, { day_said: 'next_week', next_said: false }),
+    `${HEAD['en']}${EMPTY['en']}${RULE} ${FAITHFUL_TRANSLATION}`,
+  );
+  // The language source: the SAME live getter as the NOT_KNOWN sentences (cfg language says fr, the getter says en).
+  assert.ok(
+    (await run(toolsAt(THU, JLM, 'fr', () => 'en').list_available_dates, { day_said: 'next_week', next_said: false })).startsWith(HEAD['en']!),
+    'week words follow getLanguage()',
+  );
+  status = 500;
+  assert.ok(
+    (await run(toolsAt(THU, JLM, 'fr', () => 'en').list_available_dates, { day_said: 'next_week', next_said: false })).includes("I can't check the calendar right now."),
+    'NOT_KNOWN follows the same getter',
+  );
+  status = 200;
+  // Month boundary, French "1er", a year boundary.
   reply = { location: null, dates: [] };
   assert.ok(
     (await run(toolsAt(new Date('2026-11-26T09:00:00Z'), PARIS).list_available_dates, { day_said: 'next_week', next_said: false })).startsWith(
@@ -249,15 +306,38 @@ const THU = new Date('2026-12-10T08:00:00Z'); // Thursday 10:00 Jerusalem
       'Semaine du mardi 1er au samedi 5 décembre : ',
     ),
   );
-  assert.equal(
-    await run(toolsAt(new Date('2026-12-12T08:00:00Z'), JLM).list_available_dates, { day_said: 'this_week', next_said: false }),
-    `Le samedi 12 décembre : ${EMPTY_WEEK_SENTENCE}`,
-  );
   assert.ok(
     (await run(toolsAt(new Date('2026-12-26T08:00:00Z'), JLM).list_available_dates, { day_said: 'next_week', next_said: false })).startsWith(
       'Semaine du dimanche 27 décembre 2026 au samedi 2 janvier 2027 : ',
     ),
   );
+  assert.ok(
+    (await run(toolsAt(new Date('2026-11-26T09:00:00Z'), PARIS, 'en').list_available_dates, { day_said: 'next_week', next_said: false })).startsWith(
+      'Week from Monday, November 30 to Sunday, December 6: ',
+    ),
+  );
+  assert.ok(
+    (await run(toolsAt(new Date('2026-12-26T08:00:00Z'), JLM, 'en').list_available_dates, { day_said: 'next_week', next_said: false })).startsWith(
+      'Week from Sunday, December 27, 2026 to Saturday, January 2, 2027: ',
+    ),
+  );
+}
+
+// ── ONE formatter: the head's date pieces and the listed dates move together ──
+// Swapping the read-back's locale changes BOTH; a head with its own locale /
+// Intl options would keep its old form here and fail.
+{
+  const saved = DAYS_AHEAD_WORDS.en.locale;
+  try {
+    DAYS_AHEAD_WORDS.en.locale = 'en-GB';
+    reply = { location: null, dates: [{ date: '2026-12-13', weekday: 'x' }] };
+    assert.equal(
+      await run(toolsAt(THU, JLM, 'en').list_available_dates, { day_said: 'next_week', next_said: false }),
+      `Week from Sunday 13 December to Saturday 19 December: Sunday, 13 December 2026 (2026-12-13).${RULE}`,
+    );
+  } finally {
+    DAYS_AHEAD_WORDS.en.locale = saved;
+  }
 }
 
 // ── the model's count / after / weekday_said ignored for the two week values ──

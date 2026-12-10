@@ -17,11 +17,14 @@ import { scrubLogExcerpt } from '../src/log-excerpt.js';
 import { canPromiseOwnerRecap } from '../src/owner-channel.js';
 import {
   asObject,
+  FAITHFUL_TRANSLATION,
   makeNotKnownIntents,
   makeToolOutcomeEvents,
   notKnownLogLine,
   notKnownText,
+  toolLanguage,
   webOutcome,
+  WEEK_WORDS,
   type NotKnownKind,
   type NotKnownTool,
   type ToolEventSink,
@@ -449,18 +452,35 @@ export const formatListDates = (data: ListDatesResponse, readback: DateReadback 
  */
 export const LIST_DATES_MAX = 10;
 
-/** Said, after the range, when a week range holds no open date. */
-export const EMPTY_WEEK_SENTENCE = 'Aucun jour ouvert cette semaine-là.';
+/**
+ * Appended to EVERY DONE answer of list_available_dates (plain list, week
+ * range, empty included). The web lists a date only when it has at least one
+ * free slot, so a missing day may be closed OR fully booked: the tool cannot
+ * tell, and the model must not turn "no availability" into "closed".
+ */
+export const AVAILABILITY_NOT_OPENING =
+  'These are the days WITH AVAILABILITY. Do not say the business is closed on the other days: a day not listed may be open and fully booked.';
 
-/** A week range in words, in the call's language (the ISO dates if it cannot be). */
-export const weekWords = (range: WeekRange, language: unknown): string =>
-  spokenIsoRange(range.start, range.end, language) ?? `Semaine du ${range.start} au ${range.end}`;
+/**
+ * A week range in words, by the tool-outcome language rule (toolLanguage:
+ * fr / en / he; any other language → the en words). The ISO dates when the
+ * range cannot be spoken.
+ */
+export const weekWords = (range: WeekRange, language: unknown): string => {
+  const lang = toolLanguage(language) ?? 'en';
+  const w = WEEK_WORDS[lang];
+  const spoken = spokenIsoRange(range.start, range.end, lang);
+  if (spoken === null) return range.start === range.end ? w.single(range.start) : w.range(range.start, range.end);
+  return 'single' in spoken ? w.single(spoken.single) : w.range(spoken.start, spoken.end);
+};
 
 /**
  * Tool output for list_available_dates with a week (this_week / next_week),
  * on a well-formed DONE answer: the range in words ONCE, then every open date
  * of the range (dates after its end, or before its start, are dropped), or
- * EMPTY_WEEK_SENTENCE when none is left.
+ * the empty sentence when none is left. Head, separator and empty sentence
+ * follow the tool-outcome language rule (WEEK_WORDS); any other language →
+ * the en words plus FAITHFUL_TRANSLATION. The dates keep the call's read-back.
  */
 export const formatWeekDates = (
   data: ListDatesResponse,
@@ -468,10 +488,13 @@ export const formatWeekDates = (
   readback: DateReadback = NO_READBACK,
   language: unknown = 'fr',
 ): string => {
+  const lang = toolLanguage(language);
+  const w = WEEK_WORDS[lang ?? 'en'];
   const inRange = (data.dates ?? []).filter((d) => d.date >= range.start && d.date <= range.end);
   const place = data.label || (typeof data.location === 'string' ? data.location : '');
-  const head = `${weekWords(range, language)}${place ? ` à ${place}` : ''}`;
-  return inRange.length === 0 ? `${head} : ${EMPTY_WEEK_SENTENCE}` : `${head} : ${formatSuggested(inRange, readback)}.`;
+  const head = `${weekWords(range, language)}${place ? w.at(place) : ''}${w.colon}`;
+  const text = inRange.length === 0 ? `${head}${w.empty}` : `${head}${formatSuggested(inRange, readback)}.`;
+  return lang === null ? `${text} ${AVAILABILITY_NOT_OPENING} ${FAITHFUL_TRANSLATION}` : `${text} ${AVAILABILITY_NOT_OPENING}`;
 };
 
 /**
@@ -648,12 +671,14 @@ export const makeCalendarTools = (ctx: ToolContext) => {
 
   /** The instruction for a NOT_KNOWN outcome, logged with its kind (no body). */
   /** The `tool_outcome` events of THIS call (first DONE per family × access is per call). */
+  /** The caller's language for every fixed tool sentence (NOT_KNOWN, week words): the live getter, else cfg's. */
+  const callLanguage = (): unknown => (ctx.getLanguage ? ctx.getLanguage() : ctx.language);
   const outcomeEvents = makeToolOutcomeEvents(ctx.sendEvent ?? (() => undefined));
   const notKnown = (tool: NotKnownTool, why: NotKnownKind | 'repeat', status?: number): string => {
     console.log(notKnownLogLine(tool, why, status));
     outcomeEvents.notKnown(tool, why);
     return notKnownText(tool, {
-      language: ctx.getLanguage ? ctx.getLanguage() : ctx.language,
+      language: callLanguage(),
       hasOwnerChannel: canPromiseOwnerRecap(ctx.canDeliverOwnerRecap, ctx.hasOwnerChannel),
     });
   };
@@ -711,7 +736,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
         return notKnown('list_available_dates', 'malformed', out.status);
       }
       outcomeEvents.done('list_available_dates');
-      return formatListDates(data as unknown as ListDatesResponse, readback);
+      return `${formatListDates(data as unknown as ListDatesResponse, readback)} ${AVAILABILITY_NOT_OPENING}`;
     },
   });
 
@@ -740,7 +765,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       return notKnown('list_available_dates', 'malformed', out.status);
     }
     outcomeEvents.done('list_available_dates');
-    return formatWeekDates(data as unknown as ListDatesResponse, range, readback, ctx.language);
+    return formatWeekDates(data as unknown as ListDatesResponse, range, readback, callLanguage());
   };
 
   const checkAvailability = llm.tool({

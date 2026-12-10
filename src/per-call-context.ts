@@ -170,7 +170,8 @@ Le numéro de la personne qui appelle = \`${localFromNumber}\` (format local, ce
 /** The languages the days-ahead list is rendered in; anything else → fr. */
 export type DaysAheadLanguage = 'fr' | 'he' | 'en';
 
-const DAYS_AHEAD_WORDS: Record<
+/** Exported for the test proving the read-back and the week head share one formatter; never mutated in code. */
+export const DAYS_AHEAD_WORDS: Record<
   DaysAheadLanguage,
   { locale: string; today: string; tomorrow: string; header: (timeZone: string) => string; rule: string }
 > = {
@@ -211,17 +212,28 @@ export function daysAheadLanguage(raw: unknown): DaysAheadLanguage {
  * before (14:00 or 15:00 there), so the output is unchanged.
  */
 function spokenDay(instant: Date, lang: DaysAheadLanguage): string {
-  const parts = new Intl.DateTimeFormat(DAYS_AHEAD_WORDS[lang].locale, {
+  return spokenParts(spokenDayFormat(lang, true).formatToParts(instant), lang).join('');
+}
+
+/**
+ * THE day formatter of the read-back and the days-ahead list: locale from
+ * DAYS_AHEAD_WORDS, long weekday / month, numeric day, read in UTC. `withYear`
+ * false is the week head's form (src/per-call-context.ts spokenIsoRange: Intl
+ * still writes the years when a range crosses one).
+ */
+function spokenDayFormat(lang: DaysAheadLanguage, withYear: boolean): Intl.DateTimeFormat {
+  return new Intl.DateTimeFormat(DAYS_AHEAD_WORDS[lang].locale, {
     timeZone: 'UTC',
     weekday: 'long',
-    year: 'numeric',
+    ...(withYear ? { year: 'numeric' as const } : {}),
     month: 'long',
     day: 'numeric',
-  }).formatToParts(instant);
-  // French ordinal for the first of the month: "1er décembre".
-  return parts
-    .map((p) => (lang === 'fr' && p.type === 'day' && p.value === '1' ? '1er' : p.value))
-    .join('');
+  });
+}
+
+/** The parts' text, with the French ordinal for the first of the month ("1er décembre"). */
+function spokenParts(parts: Intl.DateTimeFormatPart[], lang: DaysAheadLanguage): string[] {
+  return parts.map((p) => (lang === 'fr' && p.type === 'day' && p.value === '1' ? '1er' : p.value));
 }
 
 /**
@@ -241,44 +253,35 @@ export function spokenIsoDate(iso: unknown, language: unknown): string | null {
   return spokenDay(instant, daysAheadLanguage(language));
 }
 
-/** The words around a spoken date range, per language. */
-const RANGE_WORDS: Record<DaysAheadLanguage, { range: (a: string, b: string) => string; single: (d: string) => string }> = {
-  fr: { range: (a, b) => `Semaine du ${a} au ${b}`, single: (d) => `Le ${d}` },
-  en: { range: (a, b) => `Week from ${a} to ${b}`, single: (d) => `On ${d}` },
-  he: { range: (a, b) => `שבוע מ${a} עד ${b}`, single: (d) => `ב${d}` },
-};
-
 /**
- * A range of ISO calendar dates in words, in the account language, with the
- * same locale as the days-ahead list and Intl's own range formatting (no
- * hand-written month names; the month / year is written once when shared):
- * "Semaine du dimanche 13 au samedi 19 décembre",
- * "Week from Sunday, December 13 to Saturday, December 19",
- * "שבוע מיום ראשון, 13 בדצמבר עד יום שבת, 19 בדצמבר".
- * One day (start = end): "Le samedi 12 décembre" / "On Saturday, December 12" /
- * "ביום שבת, 12 בדצמבר". Read in UTC at noon (calendar days, no zone).
- * Null for a date that is not real, an end before the start, or an Intl failure.
+ * A range of ISO calendar dates as its two spoken ends, from THE SAME
+ * formatter as the read-back of each date (spokenDayFormat, without the year)
+ * through Intl's range formatting, which writes a shared month once and the
+ * years only when the range crosses one:
+ * fr { start: "dimanche 13", end: "samedi 19 décembre" },
+ * en { start: "Sunday, December 13", end: "Saturday, December 19" },
+ * he { start: "יום ראשון, 13 בדצמבר", end: "יום שבת, 19 בדצמבר" }.
+ * One day (start = end): { single: "samedi 12 décembre" }. The words AROUND
+ * them (and the language rule) are src/tool-outcome.ts WEEK_WORDS. Calendar
+ * days (noon UTC, read in UTC). Null for a date that is not real, an end
+ * before the start, or an Intl failure.
  */
-export function spokenIsoRange(startIso: unknown, endIso: unknown, language: unknown): string | null {
+export function spokenIsoRange(
+  startIso: unknown,
+  endIso: unknown,
+  language: unknown,
+): { start: string; end: string } | { single: string } | null {
   try {
     if (spokenIsoDate(startIso, language) === null || spokenIsoDate(endIso, language) === null) return null;
     if ((endIso as string) < (startIso as string)) return null;
     const noon = (iso: string) => new Date(`${iso}T12:00:00Z`);
     const lang = daysAheadLanguage(language);
-    const fmt = new Intl.DateTimeFormat(DAYS_AHEAD_WORDS[lang].locale, {
-      timeZone: 'UTC',
-      weekday: 'long',
-      month: 'long',
-      day: 'numeric',
-    });
-    const parts = fmt.formatRangeToParts(noon(startIso as string), noon(endIso as string));
-    const fixed = parts.map((p) => (lang === 'fr' && p.type === 'day' && p.value === '1' ? { ...p, value: '1er' } : p));
+    const parts = spokenDayFormat(lang, false).formatRangeToParts(noon(startIso as string), noon(endIso as string));
+    const text = spokenParts(parts, lang);
     // The range separator is the literal holding the dash (" – ").
-    const sep = fixed.findIndex((p) => p.type === 'literal' && /[–-]/.test(p.value));
-    if (startIso === endIso || sep < 0) return RANGE_WORDS[lang].single(fixed.map((p) => p.value).join(''));
-    const a = fixed.slice(0, sep).map((p) => p.value).join('');
-    const b = fixed.slice(sep + 1).map((p) => p.value).join('');
-    return RANGE_WORDS[lang].range(a, b);
+    const sep = parts.findIndex((p) => p.type === 'literal' && /[–-]/.test(p.value));
+    if (startIso === endIso || sep < 0) return { single: text.join('') };
+    return { start: text.slice(0, sep).join(''), end: text.slice(sep + 1).join('') };
   } catch {
     return null;
   }
