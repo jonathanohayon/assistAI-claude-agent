@@ -254,6 +254,52 @@ export function spokenIsoDate(iso: unknown, language: unknown): string | null {
 }
 
 /**
+ * The words around a week range in list_available_dates' answer. The head is
+ * DATA, like the listed dates: it is in the READ-BACK's language
+ * (daysAheadLanguage: fr / en / he, anything else → fr, as the dates), never
+ * in the caller's. The sentences said verbatim (the empty ones) are
+ * src/tool-outcome.ts TOOL_SENTENCES, in the caller's language.
+ */
+const WEEK_HEAD_WORDS: Record<
+  DaysAheadLanguage,
+  { range: (a: string, b: string) => string; single: (d: string) => string; at: (place: string) => string; colon: string }
+> = {
+  fr: { range: (a, b) => `Semaine du ${a} au ${b}`, single: (d) => `Le ${d}`, at: (p) => ` à ${p}`, colon: ' : ' },
+  en: { range: (a, b) => `Week from ${a} to ${b}`, single: (d) => `On ${d}`, at: (p) => ` at ${p}`, colon: ': ' },
+  he: { range: (a, b) => `שבוע מ${a}, עד ${b}`, single: (d) => `ב${d}`, at: (p) => ` ${hebrewIn(p)}`, colon: ': ' },
+};
+
+/**
+ * Hebrew "in <place>": a name starting with a Hebrew letter (U+05D0..U+05EA)
+ * takes the prefix joined ("בירושלים"); any other first character (Latin,
+ * digit, ...) takes "ב-" with the ASCII hyphen-minus U+002D, not the maqaf
+ * ("ב-Tel Aviv Center", "ב-24 Herzl").
+ */
+export function hebrewIn(place: string): string {
+  const first = place.codePointAt(0) ?? 0;
+  return first >= 0x05d0 && first <= 0x05ea ? `ב${place}` : `ב-${place}`;
+}
+
+/**
+ * The head of a week answer: the range in words (dates from spokenIsoRange,
+ * the read-back's formatter), the place, the separator, all in the read-back
+ * language. The ISO dates when the range cannot be spoken.
+ */
+export function spokenWeekHead(startIso: string, endIso: string, language: unknown, place: string): string {
+  const w = WEEK_HEAD_WORDS[daysAheadLanguage(language)];
+  const spoken = spokenIsoRange(startIso, endIso, language);
+  const words =
+    spoken === null
+      ? startIso === endIso
+        ? w.single(startIso)
+        : w.range(startIso, endIso)
+      : 'single' in spoken
+        ? w.single(spoken.single)
+        : w.range(spoken.start, spoken.end);
+  return `${words}${place ? w.at(place) : ''}${w.colon}`;
+}
+
+/**
  * A range of ISO calendar dates as its two spoken ends, from THE SAME
  * formatter as the read-back of each date (spokenDayFormat, without the year)
  * through Intl's range formatting, which writes a shared month once and the
@@ -262,7 +308,7 @@ export function spokenIsoDate(iso: unknown, language: unknown): string | null {
  * en { start: "Sunday, December 13", end: "Saturday, December 19" },
  * he { start: "יום ראשון, 13 בדצמבר", end: "יום שבת, 19 בדצמבר" }.
  * One day (start = end): { single: "samedi 12 décembre" }. The words AROUND
- * them (and the language rule) are src/tool-outcome.ts WEEK_WORDS. Calendar
+ * them are WEEK_HEAD_WORDS (spokenWeekHead). Calendar
  * days (noon UTC, read in UTC). Null for a date that is not real, an end
  * before the start, or an Intl failure.
  */

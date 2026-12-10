@@ -135,48 +135,19 @@ export const TOOL_SENTENCES = {
     en: 'Please call back a little later.',
     he: 'אתם מוזמנים להתקשר שוב קצת מאוחר יותר.',
   },
+  /** list_available_dates, a week range with no available day (said verbatim, caller's language). */
+  EMPTY_WEEK: {
+    fr: 'Aucun jour disponible cette semaine-là.',
+    en: 'No available days that week.',
+    he: 'אין ימים פנויים באותו שבוע.',
+  },
+  /** The same for a one-day range (this_week said on the week's last day). */
+  EMPTY_DAY: {
+    fr: 'Aucune disponibilité ce jour-là.',
+    en: 'No availability that day.',
+    he: 'אין זמינות באותו יום.',
+  },
 } as const satisfies Record<string, Record<ToolLanguage, string>>;
-
-/**
- * list_available_dates with a week (this_week / next_week): the words around
- * the range (its dates come from src/per-call-context.ts spokenIsoRange, the read-back's own formatter), the
- * place, the separator before the dates, and the sentence for a week with no
- * open day. Here, next to TOOL_SENTENCES, so the SAME language rule applies
- * (toolLanguage: fr / en / he, any other language → the en words plus
- * FAITHFUL_TRANSLATION) and every fixed caller-facing wording sits in one module.
- */
-export const WEEK_WORDS: Record<
-  ToolLanguage,
-  {
-    range: (start: string, end: string) => string;
-    single: (day: string) => string;
-    at: (place: string) => string;
-    colon: string;
-    empty: string;
-  }
-> = {
-  fr: {
-    range: (a, b) => `Semaine du ${a} au ${b}`,
-    single: (d) => `Le ${d}`,
-    at: (p) => ` à ${p}`,
-    colon: ' : ',
-    empty: 'Aucun jour disponible cette semaine-là.',
-  },
-  en: {
-    range: (a, b) => `Week from ${a} to ${b}`,
-    single: (d) => `On ${d}`,
-    at: (p) => ` at ${p}`,
-    colon: ': ',
-    empty: 'No available days that week.',
-  },
-  he: {
-    range: (a, b) => `שבוע מ${a}, עד ${b}`,
-    single: (d) => `ב${d}`,
-    at: (p) => ` ב-${p}`,
-    colon: ': ',
-    empty: 'אין ימים פנויים באותו שבוע.',
-  },
-};
 
 /** Added after the English sentences when the call is in another language. */
 export const FAITHFUL_TRANSLATION = 'Say this, faithfully, in the language you are speaking; add nothing.';

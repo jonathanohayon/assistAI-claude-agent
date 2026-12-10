@@ -2,7 +2,7 @@ import { llm } from '@livekit/agents';
 import { z } from 'zod';
 
 import { dayRef, makeDateReadback, NO_READBACK, readBackIn, type DateReadback } from '../src/date-readback.js';
-import { callTimeZone, spokenIsoRange } from '../src/per-call-context.js';
+import { callTimeZone, spokenWeekHead } from '../src/per-call-context.js';
 import {
   DAY_SAID_VALUES,
   LIST_DAY_SAID_VALUES,
@@ -23,8 +23,8 @@ import {
   notKnownLogLine,
   notKnownText,
   toolLanguage,
+  TOOL_SENTENCES,
   webOutcome,
-  WEEK_WORDS,
   type NotKnownKind,
   type NotKnownTool,
   type ToolEventSink,
@@ -462,39 +462,30 @@ export const AVAILABILITY_NOT_OPENING =
   'These are the days WITH AVAILABILITY. Do not say the business is closed on the other days: a day not listed may be open and fully booked.';
 
 /**
- * A week range in words, by the tool-outcome language rule (toolLanguage:
- * fr / en / he; any other language → the en words). The ISO dates when the
- * range cannot be spoken.
- */
-export const weekWords = (range: WeekRange, language: unknown): string => {
-  const lang = toolLanguage(language) ?? 'en';
-  const w = WEEK_WORDS[lang];
-  const spoken = spokenIsoRange(range.start, range.end, lang);
-  if (spoken === null) return range.start === range.end ? w.single(range.start) : w.range(range.start, range.end);
-  return 'single' in spoken ? w.single(spoken.single) : w.range(spoken.start, spoken.end);
-};
-
-/**
  * Tool output for list_available_dates with a week (this_week / next_week),
- * on a well-formed DONE answer: the range in words ONCE, then every open date
- * of the range (dates after its end, or before its start, are dropped), or
- * the empty sentence when none is left. Head, separator and empty sentence
- * follow the tool-outcome language rule (WEEK_WORDS); any other language →
- * the en words plus FAITHFUL_TRANSLATION. The dates keep the call's read-back.
+ * on a well-formed DONE answer: the range in words ONCE, then every available
+ * date of the range (dates after its end, or before its start, are dropped),
+ * or the empty sentence when none is left; then AVAILABILITY_NOT_OPENING.
+ *  - The head is DATA, like the listed dates: the READ-BACK's language
+ *    (`readbackLanguage`, the one the dates are read back in).
+ *  - The empty sentence is SAID verbatim: the CALLER's language by the
+ *    tool-outcome rule (toolLanguage; any other language → the en sentence
+ *    plus FAITHFUL_TRANSLATION). A one-day range takes EMPTY_DAY.
  */
 export const formatWeekDates = (
   data: ListDatesResponse,
   range: WeekRange,
   readback: DateReadback = NO_READBACK,
-  language: unknown = 'fr',
+  readbackLanguage: unknown = 'fr',
+  callerLanguage: unknown = 'fr',
 ): string => {
-  const lang = toolLanguage(language);
-  const w = WEEK_WORDS[lang ?? 'en'];
   const inRange = (data.dates ?? []).filter((d) => d.date >= range.start && d.date <= range.end);
   const place = data.label || (typeof data.location === 'string' ? data.location : '');
-  const head = `${weekWords(range, language)}${place ? w.at(place) : ''}${w.colon}`;
-  const text = inRange.length === 0 ? `${head}${w.empty}` : `${head}${formatSuggested(inRange, readback)}.`;
-  return lang === null ? `${text} ${AVAILABILITY_NOT_OPENING} ${FAITHFUL_TRANSLATION}` : `${text} ${AVAILABILITY_NOT_OPENING}`;
+  const head = spokenWeekHead(range.start, range.end, readbackLanguage, place);
+  if (inRange.length > 0) return `${head}${formatSuggested(inRange, readback)}. ${AVAILABILITY_NOT_OPENING}`;
+  const lang = toolLanguage(callerLanguage);
+  const empty = TOOL_SENTENCES[range.start === range.end ? 'EMPTY_DAY' : 'EMPTY_WEEK'][lang ?? 'en'];
+  return `${head}${empty} ${AVAILABILITY_NOT_OPENING}${lang === null ? ` ${FAITHFUL_TRANSLATION}` : ''}`;
 };
 
 /**
@@ -765,7 +756,7 @@ export const makeCalendarTools = (ctx: ToolContext) => {
       return notKnown('list_available_dates', 'malformed', out.status);
     }
     outcomeEvents.done('list_available_dates');
-    return formatWeekDates(data as unknown as ListDatesResponse, range, readback, callLanguage());
+    return formatWeekDates(data as unknown as ListDatesResponse, range, readback, ctx.language, callLanguage());
   };
 
   const checkAvailability = llm.tool({
