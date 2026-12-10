@@ -201,3 +201,89 @@ export const makeNotKnownIntents = () => {
     add: (tool: NotKnownTool, intent: string): void => void seen.add(`${tool}\u0000${intent}`),
   };
 };
+
+// ---- the `tool_outcome` remote event ----
+
+/** The tool's family and access, as the event names them. */
+export type ToolFamily = 'calendar' | 'contacts' | 'orders';
+export type ToolAccess = 'read' | 'write';
+
+export const TOOL_FAMILY: Record<NotKnownTool, { family: ToolFamily; access: ToolAccess }> = {
+  check_availability: { family: 'calendar', access: 'read' },
+  list_available_dates: { family: 'calendar', access: 'read' },
+  find_appointment: { family: 'calendar', access: 'read' },
+  book_appointment: { family: 'calendar', access: 'write' },
+  cancel_appointment: { family: 'calendar', access: 'write' },
+  reschedule_appointment: { family: 'calendar', access: 'write' },
+  save_contact: { family: 'contacts', access: 'write' },
+  record_order: { family: 'orders', access: 'write' },
+};
+
+/** The closed set of kinds a not_known event may carry. */
+export const TOOL_EVENT_KINDS = ['thrown', 'timeout', 'abort', '5xx', '401', '4xx', 'malformed', 'repeat'] as const;
+export type ToolEventKind = (typeof TOOL_EVENT_KINDS)[number];
+
+/** Any value outside the closed set is reported as 'thrown'. */
+export const toolEventKind = (why: unknown): ToolEventKind =>
+  (TOOL_EVENT_KINDS as readonly unknown[]).includes(why) ? (why as ToolEventKind) : 'thrown';
+
+/** The metadata of one event: these keys only, no caller data. */
+export type ToolOutcomeMetadata = {
+  family: ToolFamily;
+  access: ToolAccess;
+  outcome: 'not_known' | 'done';
+  kind?: ToolEventKind;
+};
+
+/** The remote-log signature (src/remote-log.ts remoteLog); tests pass a stub. */
+export type ToolEventSink = (
+  source: string,
+  event: string,
+  message: string,
+  level: 'info' | 'warn',
+  metadata: Record<string, unknown>,
+) => unknown;
+
+/**
+ * Per-call reporter of the `tool_outcome` event: every NOT_KNOWN, and the
+ * first DONE of each family × access in the call (at most one read-done and
+ * one write-done per family: the web clears a write incident only on a done
+ * write, so a done read must not use up the call's done event). One instance per call (built with
+ * the call's tools), never module-global. REFUSED sends nothing.
+ *
+ * Fire-and-forget: the sink is never awaited, a synchronous throw and a
+ * rejection are swallowed, so a failing or hanging sink cannot change or
+ * delay what the tool returns. The message is fixed English text; the
+ * metadata holds the family, access, outcome and kind only.
+ */
+export const makeToolOutcomeEvents = (send: ToolEventSink) => {
+  const doneSeen = new Set<`${ToolFamily}:${ToolAccess}`>();
+  const fire = (message: string, level: 'info' | 'warn', metadata: ToolOutcomeMetadata): void => {
+    try {
+      const p = send('agent', 'tool_outcome', message, level, metadata);
+      if (p && typeof (p as PromiseLike<unknown>).then === 'function') {
+        (p as PromiseLike<unknown>).then(undefined, () => undefined);
+      }
+    } catch {
+      // best-effort: the event never affects the tool
+    }
+  };
+  return {
+    notKnown: (tool: NotKnownTool, why: unknown): void => {
+      const { family, access } = TOOL_FAMILY[tool];
+      fire(`${family} ${access} tool: outcome not known`, 'warn', {
+        family,
+        access,
+        outcome: 'not_known',
+        kind: toolEventKind(why),
+      });
+    },
+    done: (tool: NotKnownTool): void => {
+      const { family, access } = TOOL_FAMILY[tool];
+      if (doneSeen.has(`${family}:${access}`)) return;
+      doneSeen.add(`${family}:${access}`);
+      fire(`${family} ${access} tool: done (first in this call)`, 'info', { family, access, outcome: 'done' });
+    },
+  };
+};
+export type ToolOutcomeEvents = ReturnType<typeof makeToolOutcomeEvents>;

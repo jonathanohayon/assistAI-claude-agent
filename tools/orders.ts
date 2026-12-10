@@ -2,7 +2,15 @@ import { llm } from '@livekit/agents';
 import { z } from 'zod';
 
 import { ownerChannelOf } from '../src/owner-channel.js';
-import { asObject, notKnownLogLine, notKnownText, webOutcome, type NotKnownKind } from '../src/tool-outcome.js';
+import {
+  asObject,
+  makeToolOutcomeEvents,
+  notKnownLogLine,
+  notKnownText,
+  webOutcome,
+  type NotKnownKind,
+  type ToolEventSink,
+} from '../src/tool-outcome.js';
 import { logToolCall } from '../src/tool-log.js';
 
 /**
@@ -26,9 +34,14 @@ export interface OrdersToolContext {
   getLanguage?: () => string;
   /** The account's primary language (fallback of getLanguage). */
   language?: unknown;
+  /** Where the `tool_outcome` events go: agent.ts passes remoteLog (tests a
+   *  stub). Absent → no event (a suite that counts web requests is unchanged). */
+  sendEvent?: ToolEventSink;
 }
 
 export const makeOrdersTools = (ctx: OrdersToolContext) => {
+  /** The `tool_outcome` events of THIS call (first DONE per family × access is per call). */
+  const outcomeEvents = makeToolOutcomeEvents(ctx.sendEvent ?? (() => undefined));
   const recordOrder = llm.tool({
     description:
       "Enregistre une commande ou une réservation que le client passe au téléphone (produit/service, quantité, détails). À appeler dès que le client confirme ce qu'il veut commander/réserver. Le numéro de l'appelant est rempli automatiquement ; le nom et les autres champs sont optionnels — n'invente rien, ne renseigne que ce que le client a réellement dit. Suis ta persona pour savoir quelles infos demander (ex. le nom).",
@@ -61,6 +74,7 @@ export const makeOrdersTools = (ctx: OrdersToolContext) => {
       const phone = ctx.getCallerPhone?.() || '';
       const notKnown = (why: NotKnownKind, status?: number): string => {
         console.log(notKnownLogLine('record_order', why, status));
+        outcomeEvents.notKnown('record_order', why);
         return notKnownText('record_order', {
           language: ctx.getLanguage ? ctx.getLanguage() : ctx.language,
           hasOwnerChannel: ownerChannelOf(ctx.hasOwnerChannel),
@@ -83,6 +97,7 @@ export const makeOrdersTools = (ctx: OrdersToolContext) => {
       if (out.kind !== 'answer') return notKnown(out.kind === 'not_known' ? out.why : '4xx', out.status);
       // DONE only on the route's explicit `success: true`.
       if (asObject(out.body)?.['success'] !== true) return notKnown('malformed', out.status);
+      outcomeEvents.done('record_order');
       return 'Commande enregistrée.';
     },
   });

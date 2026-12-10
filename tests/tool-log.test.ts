@@ -6,7 +6,7 @@ process.env['INTERNAL_SECRET'] = 'test-secret';
 
 const { formatToolCall, scrubToolArgs, looksLikePhone, looksLikeEmail, TOOL_LOG_ALLOWLIST } =
   await import('../src/tool-log.js');
-const { makeCalendarTools, formatListDates } = await import('../tools/calendar.js');
+const { makeCalendarTools, formatListDates, NEUTRAL_REFUSAL } = await import('../tools/calendar.js');
 const { makeOrdersTools } = await import('../tools/orders.js');
 const { makeBusinessTools } = await import('../tools/business.js');
 
@@ -295,7 +295,7 @@ assert.equal(formatListDates({ ...base, dates: [] }), 'Aucune date trouvée pour
   const seen: string[] = [];
   console.log = (...a: unknown[]) => void seen.push(a.map(String).join(' '));
   try {
-    assert.equal(formatListDates({ ...base, error: 'boom' }), 'Impossible pour le moment.');
+    assert.equal(formatListDates({ ...base, error: 'boom' }), NEUTRAL_REFUSAL);
   } finally {
     console.log = realLog;
   }

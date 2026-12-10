@@ -140,8 +140,8 @@ answer(400, INVALID);
 assert.equal(await run(cal.reschedule_appointment, RESCHEDULE_ARGS), `Impossible : ${INVALID.error}`);
 // ---- refusals the caller cannot act on → the tool's NOT_KNOWN instruction ----
 
-const NEUTRAL = 'Impossible pour le moment.';
-assert.equal(NEUTRAL_REFUSAL, NEUTRAL);
+// The formatters' neutral result is an internal sentinel, not a sentence.
+assert.equal(NEUTRAL_REFUSAL, '[[neutral-refusal]]');
 
 answer(400, { error: 'date requise (YYYY-MM-DD)' });
 // An empty date no longer reaches the web (day_said = explicit_date needs a
@@ -302,7 +302,7 @@ for (const n of NUMBERS) {
   }
 }
 // formatRefusal itself never speaks a digit run either
-assert.equal(formatRefusal({ error: 'x', message: 'appeler le 0501234567' }), NEUTRAL);
+assert.equal(formatRefusal({ error: 'x', message: 'appeler le 0501234567' }), NEUTRAL_REFUSAL);
 
 // ---- 401 / 500 / non-JSON 400 / JSON 400 without `error` → NOT_KNOWN, never thrown ----
 
