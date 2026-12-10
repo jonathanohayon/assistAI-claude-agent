@@ -235,6 +235,9 @@ const THU = new Date('2026-12-10T08:00:00Z'); // Thursday 10:00 Jerusalem
     AVAILABILITY_NOT_OPENING,
     'These are the days WITH AVAILABILITY. Do not say the business is closed on the other days: a day not listed may be open and fully booked.',
   );
+// PROBE (today): the instruction does not yet tell the model to keep it to itself.
+assert.ok(!AVAILABILITY_NOT_OPENING.includes('Do not explain this to the caller'), 'probe: no silence clause today');
+
   const EMPTY_WEEK = { fr: EMPTY_FR, en: 'No available days that week.', he: 'אין ימים פנויים באותו שבוע.' };
   const EMPTY_DAY = { fr: 'Aucune disponibilité ce jour-là.', en: 'No availability that day.', he: 'אין זמינות באותו יום.' };
   assert.deepEqual(TOOL_SENTENCES.EMPTY_WEEK, EMPTY_WEEK);
