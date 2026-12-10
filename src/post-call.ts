@@ -99,7 +99,8 @@ export async function postCampaignResult(
   if (!res) {
     console.error(
       '[post-call] PERTE DE DONNÉES — payload pour recovery manuelle:',
-      JSON.stringify(payload),
+      // Counts only for the transcript: no caller or agent speech in logs.
+      JSON.stringify(recoveryDumpForLog(payload)),
     );
     return;
   }
@@ -163,6 +164,26 @@ export function buildCallEndPayload(p: {
 /** The /api/calls/end body every call starts from. */
 export type CallEndPayloadBase = ReturnType<typeof buildCallEndPayload>;
 
+/**
+ * The payload as the recovery dump may print it: no caller or agent speech.
+ * The transcript becomes counts only (entries per role); every other field
+ * is kept, with the connector token masked (redactForLog).
+ */
+export function recoveryDumpForLog<T extends { transcript: TranscriptEntry[]; connectorRoute?: string }>(
+  payload: T,
+): Omit<T, 'transcript'> & { transcript: { redacted: true; entries: number; user: number; assistant: number } } {
+  const t = payload.transcript;
+  return {
+    ...redactForLog(payload),
+    transcript: {
+      redacted: true,
+      entries: t.length,
+      user: t.filter((e) => e.role === 'user').length,
+      assistant: t.filter((e) => e.role === 'assistant').length,
+    },
+  };
+}
+
 /** The payload as it may be logged: the opaque connector token is masked. */
 export function redactForLog<T extends { connectorRoute?: string }>(payload: T): T {
   return payload.connectorRoute ? { ...payload, connectorRoute: '[redacted]' } : payload;
@@ -223,8 +244,9 @@ export async function postCallEnd(
   if (!res) {
     console.error(
       '[post-call] PERTE DE DONNÉES — payload pour recovery manuelle:',
-      // The connector token is never logged, even in the recovery dump.
-      JSON.stringify(redactForLog(payload)),
+      // Neither the connector token nor any speech is logged, even in the
+      // recovery dump (the transcript is reduced to counts).
+      JSON.stringify(recoveryDumpForLog(payload)),
     );
     return;
   }

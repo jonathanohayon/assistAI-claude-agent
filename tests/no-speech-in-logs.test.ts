@@ -2,8 +2,8 @@
 // and the post-call recovery dumps are driven with a PLANTED sentence while
 // every console method is captured.
 //
-// PROBE commit: these cases pin TODAY's behaviour (the planted words DO reach
-// the console); the fix commit flips them.
+// The first commit of this file probed the old behaviour (the planted words
+// DID reach the console); the fix flipped every case below.
 //
 // Mock web only: fetch is replaced, no real host, no real key, no real number.
 import assert from 'node:assert/strict';
@@ -49,15 +49,16 @@ function leaks(out: string, planted: string): boolean {
   return false;
 }
 
-test('lang_sniff: today the line carries the caller words (probe)', async () => {
+test('lang_sniff: one line per turn with language and length, no caller words', async () => {
   const lines = await capture(() => {
     logLangSniff(PLANTED_USER);
     logLangSniff(PLANTED_HE);
   });
   assert.equal(lines.length, 2, 'one line per turn');
-  assert.ok(lines.every((l) => l.startsWith('[lang_sniff] user turn: ')));
-  assert.ok(leaks(lines[0]!, PLANTED_USER), 'probe: the latin turn is printed today');
-  assert.ok(leaks(lines[1]!, PLANTED_HE), 'probe: the hebrew turn is printed today');
+  assert.equal(lines[0], `[lang_sniff] user turn: lat | ${PLANTED_USER.length} chars`);
+  assert.equal(lines[1], `[lang_sniff] user turn: he | ${PLANTED_HE.length} chars`);
+  assert.ok(!leaks(lines[0]!, PLANTED_USER), 'no slice of the latin turn');
+  assert.ok(!leaks(lines[1]!, PLANTED_HE), 'no slice of the hebrew turn');
 });
 
 // The web answers 500 on every attempt: the recovery dump path runs.
@@ -68,20 +69,28 @@ const TRANSCRIPT = [
   { role: 'assistant' as const, text: PLANTED_AGENT },
 ];
 
-test('call end recovery dump: today it prints the transcript (probe)', async () => {
-  const lines = await capture(() => postCallEnd(TRANSCRIPT, '+15550000001', '+15550000002', undefined, 'pstn', 30));
+test('call end recovery dump: transcript counts only, no speech', async () => {
+  const lines = await capture(() =>
+    postCallEnd(TRANSCRIPT, '+15550000001', '+15550000002', undefined, 'pstn', 30, undefined, {
+      connectorRoute: 'route-token-mock',
+    }),
+  );
   const out = lines.join('\n');
-  assert.ok(out.includes('[post-call]'), 'the recovery dump ran');
-  assert.ok(leaks(out, PLANTED_USER), 'probe: caller words printed today');
-  assert.ok(leaks(out, PLANTED_AGENT), 'probe: agent words printed today');
+  assert.ok(out.includes('[post-call]'), 'the recovery dump still runs');
+  assert.ok(out.includes('"transcript":{"redacted":true,"entries":2,"user":1,"assistant":1}'), 'counts kept');
+  assert.ok(!out.includes('route-token-mock'), 'connector token still masked');
+  assert.ok(!leaks(out, PLANTED_USER), 'no caller words');
+  assert.ok(!leaks(out, PLANTED_AGENT), 'no agent words');
 });
 
-test('campaign result recovery dump: today it prints the transcript (probe)', async () => {
+test('campaign result recovery dump: transcript counts only, no speech', async () => {
   const lines = await capture(() => postCampaignResult('camp-mock-1', 'contact-mock-1', TRANSCRIPT, 30));
   const out = lines.join('\n');
-  assert.ok(out.includes('[post-call]'), 'the recovery dump ran');
-  assert.ok(leaks(out, PLANTED_USER), 'probe: caller words printed today');
-  assert.ok(leaks(out, PLANTED_AGENT), 'probe: agent words printed today');
+  assert.ok(out.includes('[post-call]'), 'the recovery dump still runs');
+  assert.ok(out.includes('"transcript":{"redacted":true,"entries":2,"user":1,"assistant":1}'), 'counts kept');
+  assert.ok(out.includes('"campaignId":"camp-mock-1"'), 'ids kept for recovery');
+  assert.ok(!leaks(out, PLANTED_USER), 'no caller words');
+  assert.ok(!leaks(out, PLANTED_AGENT), 'no agent words');
 });
 
 test('agent.ts logs the user turn only through logLangSniff, once', () => {
