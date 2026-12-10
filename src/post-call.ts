@@ -21,6 +21,8 @@ import { currentCallId } from './session-context.js';
 import type { UnconfirmedWrite } from './unconfirmed-writes.js';
 import { buildVoiceTestEndPayload, type VoiceTestSession } from './voice-test.js';
 import { webPost } from './web-api.js';
+import { maskPhoneLike, maskPhoneTail } from './console-scrub.js';
+import { remoteLog } from './remote-log.js';
 
 /** Délais avant chaque tentative : immédiat, +1s, +4s. */
 const RETRY_DELAYS_MS = [0, 1_000, 4_000];
@@ -39,7 +41,8 @@ async function fetchWithRetry(
   label: string,
   path: string,
   payload: unknown,
-): Promise<Response | null> {
+): Promise<{ res: Response | null; attempts: number; lastFailure: 'thrown' | '5xx' }> {
+  let lastFailure: 'thrown' | '5xx' = 'thrown';
   for (let attempt = 0; attempt < RETRY_DELAYS_MS.length; attempt++) {
     const delay = RETRY_DELAYS_MS[attempt] ?? 0;
     if (delay > 0) await sleep(delay);
@@ -47,17 +50,55 @@ async function fetchWithRetry(
       const res = await webPost(path, payload, {
         timeoutMs: POST_CALL_TIMEOUT_MS,
       });
-      if (res.status < 500) return res;
+      if (res.status < 500) return { res, attempts: attempt + 1, lastFailure };
+      lastFailure = '5xx';
+      await res.body?.cancel().catch(() => {});
       console.warn(
         `${label} ${path} → HTTP ${res.status} (tentative ${attempt + 1}/${RETRY_DELAYS_MS.length})`,
       );
     } catch (e) {
+      lastFailure = 'thrown';
       console.warn(
-        `${label} ${path} failed (tentative ${attempt + 1}/${RETRY_DELAYS_MS.length}): ${(e as Error).message}`,
+        `${label} ${path} failed (tentative ${attempt + 1}/${RETRY_DELAYS_MS.length}): ${maskPhoneLike((e as Error).message)}`,
       );
     }
   }
-  return null;
+  return { res: null, attempts: RETRY_DELAYS_MS.length, lastFailure };
+}
+
+/** Why a call-end was not delivered: the last attempt's failure. */
+export type CallEndFailure = '5xx' | '4xx' | 'thrown';
+
+/**
+ * The `call_end_not_delivered` event: metadata EXACTLY
+ * `{ lastFailure, attempts, unconfirmedWrites }` (unconfirmedWrites = the count).
+ * No number, no name, no speech.
+ */
+export function callEndNotDeliveredEvent(p: { lastFailure: CallEndFailure; attempts: number; unconfirmedWrites: number }): {
+  message: string;
+  metadata: { lastFailure: CallEndFailure; attempts: number; unconfirmedWrites: number };
+} {
+  return {
+    message: `call-end not delivered after ${p.attempts} attempts; ${p.unconfirmedWrites} unconfirmed writes in it`,
+    metadata: { lastFailure: p.lastFailure, attempts: p.attempts, unconfirmedWrites: p.unconfirmedWrites },
+  };
+}
+
+/**
+ * Reports a lost call-end as a remote event. Fire-and-forget: never throws,
+ * never waits (the web may be fully down too: the event is then lost, the
+ * console dump stays).
+ */
+export function reportCallEndNotDelivered(
+  p: { lastFailure: CallEndFailure; attempts: number; unconfirmedWrites: number },
+  send: typeof remoteLog = remoteLog,
+): void {
+  try {
+    const e = callEndNotDeliveredEvent(p);
+    void Promise.resolve(send('agent', 'call_end_not_delivered', e.message, 'error', e.metadata)).catch(() => {});
+  } catch {
+    // Reporting must never break the call end.
+  }
 }
 
 /**
@@ -91,7 +132,7 @@ export async function postCampaignResult(
     transcript,
     durationSeconds,
   };
-  const res = await fetchWithRetry(
+  const { res } = await fetchWithRetry(
     '[campaign]',
     '/api/agent/campaign-result',
     payload,
@@ -165,16 +206,37 @@ export function buildCallEndPayload(p: {
 export type CallEndPayloadBase = ReturnType<typeof buildCallEndPayload>;
 
 /**
- * The payload as the recovery dump may print it: no caller or agent speech.
- * The transcript becomes counts only (entries per role); every other field
- * is kept, with the connector token masked (redactForLog).
+ * The payload as the recovery dump may print it: no caller or agent speech,
+ * no caller number in full. The transcript becomes counts only (entries per
+ * role); fromNumber keeps its last 4 digits ("…1234"); unconfirmedWrites keep
+ * tool / outcome / date / time / eventId only; every other field is kept,
+ * with the connector token masked (redactForLog).
  */
-export function recoveryDumpForLog<T extends { transcript: TranscriptEntry[]; connectorRoute?: string }>(
+export function recoveryDumpForLog<
+  T extends {
+    transcript: TranscriptEntry[];
+    connectorRoute?: string;
+    fromNumber?: string;
+    unconfirmedWrites?: UnconfirmedWrite[];
+  },
+>(
   payload: T,
 ): Omit<T, 'transcript'> & { transcript: { redacted: true; entries: number; user: number; assistant: number } } {
   const t = payload.transcript;
   return {
     ...redactForLog(payload),
+    ...(payload.fromNumber !== undefined ? { fromNumber: maskPhoneTail(payload.fromNumber) as string } : {}),
+    ...(payload.unconfirmedWrites
+      ? {
+          unconfirmedWrites: payload.unconfirmedWrites.map((w) => ({
+            tool: w.tool,
+            outcome: w.outcome,
+            ...(w.date !== undefined ? { date: w.date } : {}),
+            ...(w.time !== undefined ? { time: w.time } : {}),
+            ...(w.eventId !== undefined ? { eventId: w.eventId } : {}),
+          })),
+        }
+      : {}),
     transcript: {
       redacted: true,
       entries: t.length,
@@ -240,16 +302,31 @@ export async function postCallEnd(
     ...(engine ? { engine } : {}),
     ...(extras ? { extras } : {}),
   });
-  const res = await fetchWithRetry('[recap]', '/api/calls/end', payload);
-  if (!res) {
-    console.error(
-      '[post-call] PERTE DE DONNÉES — payload pour recovery manuelle:',
-      // Neither the connector token nor any speech is logged, even in the
-      // recovery dump (the transcript is reduced to counts).
-      JSON.stringify(recoveryDumpForLog(payload)),
-    );
+  const { res, attempts, lastFailure } = await fetchWithRetry('[recap]', '/api/calls/end', payload);
+  // Lost call-end: after the retries (5xx / thrown), or refused at once (4xx,
+  // not retried: replaying an invalid payload changes nothing).
+  const lost: CallEndFailure | null = !res ? lastFailure : res.status >= 400 ? '4xx' : null;
+  if (lost) {
+    try {
+      console.error(
+        '[post-call] PERTE DE DONNÉES — payload pour recovery manuelle:',
+        // Neither the connector token nor any speech nor the caller's full
+        // number is logged, even in the recovery dump.
+        JSON.stringify(recoveryDumpForLog(payload)),
+      );
+    } catch {
+      // A console failure never stops the report below.
+    }
+    reportCallEndNotDelivered({
+      lastFailure: lost,
+      attempts,
+      unconfirmedWrites: payload.unconfirmedWrites?.length ?? 0,
+    });
+    await res?.body?.cancel().catch(() => {});
+    if (res) console.log(`[recap] /api/calls/end → ${res.status} call=${payload.callId ?? 'none'}`);
     return;
   }
+  if (!res) return;
   // Status + callId only: the response body carries the tenant's id and
   // e-mail in clear, so it is never logged.
   await res.body?.cancel().catch(() => {});
@@ -287,7 +364,7 @@ export async function postVoiceTestEnd(
       }),
       voiceTest,
     );
-    const res = await fetchWithRetry('[voice_test]', '/api/calls/end', payload);
+    const { res } = await fetchWithRetry('[voice_test]', '/api/calls/end', payload);
     if (!res) {
       console.error(`[voice_test] test end not delivered call=${payload.callId ?? 'none'} durationSeconds=${payload.durationSeconds ?? '?'}`);
       return;

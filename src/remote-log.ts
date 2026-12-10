@@ -17,6 +17,7 @@
 
 
 import { REMOTE_LOG_TIMEOUT_MS } from './constants.js';
+import { consoleMirrorArgs } from './console-scrub.js';
 import { currentSession } from './session-context.js';
 import { webPost } from './web-api.js';
 
@@ -52,9 +53,14 @@ export async function remoteLog(
   // Call id → the web ties this event (e.g. call_transfer) to its call.
   if (ctx?.callId && finalMetadata['callId'] === undefined) finalMetadata['callId'] = ctx.callId;
 
-  // Toujours mirror localement pour qu'on voie les logs même si l'API
-  // distante est down. Format compact pour lisibilité dans Railway logs.
-  console.log(`[${source}:${event}]`, message, finalMetadata);
+  // Always mirrored locally so the logs exist even when the web is down. The
+  // console copy is SCRUBBED (no caller number, room name or caller name:
+  // src/console-scrub.ts); the POSTED event below stays unchanged.
+  try {
+    console.log(...consoleMirrorArgs(source, event, message, finalMetadata));
+  } catch {
+    // A console failure never stops the event.
+  }
 
   // Guard local : sans APP_URL/INTERNAL_SECRET on skip silencieusement
   // (le mirror stdout au-dessus suffit) au lieu de laisser webPost throw.

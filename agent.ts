@@ -54,6 +54,7 @@ import {
 } from './src/realtime-provider.js';
 import type { RealtimeProvider } from './src/realtime-provider.js';
 import { chooseSessionVoice, logSessionVoice } from './src/voice-resolution.js';
+import { callEndedEvent, callStartedEvent, connectPhasesEvent, originLabel } from './src/call-events.js';
 import { configLoadedLog } from './src/config-loaded-log.js';
 import { readStoredVoice } from './src/voice-contract.js';
 import { reportUsage, usageCallId } from './src/usage-report.js';
@@ -136,6 +137,7 @@ import {
   runClientAgentVoiceTurn,
   selectBrainPlan,
   urlHost,
+  urlOrigin,
 } from './src/brain-mode.js';
 import { makeOrdersTools } from './tools/orders.js';
 import { END_CALL_SPEC, TRANSFER_CALL_SPEC } from './tools/call-control.js';
@@ -207,13 +209,11 @@ export default defineAgent<ProcessUserData>({
       serverUrl: ctx.room.serverUrl ?? null,
       remoteParticipantCount: ctx.room.remoteParticipants.size,
     };
-    void remoteLog(
-      'latency',
-      'connect_phases',
-      `Connect breakdown · ${Object.entries(connectPhases).map(([k,v]) => `${k}=${v}ms`).join(' · ')} · room=${roomDiag.name}`,
-      'info',
-      { phases: connectPhases, totalMs: tConnectDone - phaseT0, room: roomDiag },
-    );
+    {
+      // Posted unchanged; the console mirror shows the call id, not the room name.
+      const e = connectPhasesEvent(connectPhases, tConnectDone - phaseT0, roomDiag);
+      void remoteLog('latency', 'connect_phases', e.message, 'info', e.metadata);
+    }
 
     // Résout l'origine (SIP Twilio ou Web LiveTest) AVANT le fetch config.
     // Les attributes/metadata arrivent un beat après `connect()` — on
@@ -260,20 +260,12 @@ export default defineAgent<ProcessUserData>({
         if (isCallee(p)) campaignProgress.ended();
       });
     }
-    const originLabel =
-      origin.kind === 'sip'
-        ? `${origin.channel === 'whatsapp' ? 'WA' : 'SIP'} ${origin.calledNumber}`
-        : origin.kind === 'web'
-          ? `Web user ${origin.userId}`
-          : '(origine inconnue)';
     // fire-and-forget : ne jamais bloquer le chemin d'appel sur la télémétrie
-    void remoteLog(
-      'agent',
-      'call_started',
-      `Session démarrée — ${originLabel}`,
-      'info',
-      { origin, roomName: ctx.room.name },
-    );
+    {
+      // Posted unchanged; the console mirror shows the call id, not the room name.
+      const e = callStartedEvent(origin, ctx.room.name);
+      void remoteLog('agent', 'call_started', e.message, 'info', e.metadata);
+    }
 
     let cfg: Awaited<ReturnType<typeof fetchConfig>>;
     try {
@@ -289,7 +281,7 @@ export default defineAgent<ProcessUserData>({
       await remoteLog(
         'agent',
         'call_refused',
-        `Appel refusé (${e.reason}) — ${originLabel}`,
+        `Appel refusé (${e.reason}) — ${originLabel(origin)}`,
         'error',
         { reason: e.reason, origin },
       );
@@ -326,7 +318,7 @@ export default defineAgent<ProcessUserData>({
     if (clientAgentVoice) {
       console.log(`[client_agent] voice mode → ${urlHost(agentWebhook!.url)}`);
     } else if (webhookMode) {
-      console.log(`[webhook_agent] mode actif → ${agentWebhook!.url}`);
+      console.log(`[webhook_agent] mode actif → ${urlOrigin(agentWebhook!.url)}`);
     }
     if (overridesLegacyWebhook) {
       // Ids only: the hashed call id, never a url, a secret or the room name.
@@ -2183,18 +2175,12 @@ export default defineAgent<ProcessUserData>({
         userId: origin.kind === 'web' ? origin.userId : undefined,
         toNumber: toNumber || undefined,
       });
-      await remoteLog(
-        'agent',
-        'call_ended',
-        `Appel terminé · ${transcript.length} entries · from=${fromNumber || '?'} to=${toNumber || '?'}`,
-        'info',
-        {
-          transcriptEntries: transcript.length,
-          fromNumber,
-          toNumber,
-          engine,
-        },
-      );
+      {
+        // Posted unchanged (the web stores the caller number); the console
+        // mirror masks it to its last 4 digits (src/console-scrub.ts).
+        const e = callEndedEvent({ transcriptEntries: transcript.length, fromNumber, toNumber, engine });
+        await remoteLog('agent', 'call_ended', e.message, 'info', e.metadata);
+      }
       await triggerRecap();
     }
   },
