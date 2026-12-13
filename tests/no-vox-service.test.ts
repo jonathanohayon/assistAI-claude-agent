@@ -5,7 +5,9 @@
 //    voice_test, outbound_test, campaign, unknown) and every web answer
 //    (rich 200, 200 without instructions, 404, 500, network error), returns the
 //    SAME config, and requests the SAME web URLs, as main did with
-//    TAMARAVOX_URL unset (fixtures/no-vox-config-main.json, captured on main).
+//    TAMARAVOX_URL unset (fixtures/no-vox-config-main.json, captured on main),
+//    except ONE declared transform: the worker's own default model (fallback,
+//    or a web answer without `model`) is the offered latest, not the marker.
 // 2. With TAMARAVOX_URL and TAMARAVOX_WORKER_SECRET set, not one request leaves
 //    for that host and the config equals the unset case.
 // 3. No source file reads TAMARAVOX_* or posts to /api/v1/turns anymore.
@@ -105,8 +107,30 @@ if (CAPTURE) {
 const main = JSON.parse(readFileSync(FIXTURE, 'utf8')) as { cases: typeof unset };
 assert.equal(Object.keys(main.cases).length, CASES.length * ANSWERS.length, 'every case captured on main');
 assert.deepEqual(Object.keys(unset).sort(), Object.keys(main.cases).sort(), 'same case set as main');
+// ONE declared transform of main's captured fixture (the fixture itself stays
+// untouched): where the worker's OWN default model is served (every fallback
+// answer, and the mock "rich" answer, which carries no `model`, unlike the
+// web), main served the default marker as-is; this branch serves the
+// catalogue's offered latest (src/default-realtime-model.ts). Outbound
+// origins refuse instead of falling back: only their "rich" case moves.
+// Every other byte, and every request, is identical to main.
+const { LEGACY_DEFAULT_OPENAI_MODEL, resolveOpenaiModel } = await import('tamara-voice/catalogue');
+const OFFERED = resolveOpenaiModel(undefined);
+assert.notEqual(OFFERED, LEGACY_DEFAULT_OPENAI_MODEL, 'the catalogue offers a model newer than the marker');
+const OWN_DEFAULT_CASES = new Set<string>([
+  ...['sip', 'sip+caller', 'web', 'voice_test', 'unknown'].flatMap((o) => ANSWERS.map((a) => `${o}|${a}`)),
+  'outbound_test|rich',
+  'campaign|rich',
+]);
+assert.equal(OWN_DEFAULT_CASES.size, 27, 'the declared cases');
+const expectedFromMain = (key: string, mainConfig: string): string => {
+  if (!OWN_DEFAULT_CASES.has(key)) return mainConfig;
+  const c = JSON.parse(mainConfig) as { model?: unknown };
+  assert.equal(c.model, LEGACY_DEFAULT_OPENAI_MODEL, `${key}: main served the marker as-is`);
+  return JSON.stringify({ ...c, model: OFFERED });
+};
 for (const [key, m] of Object.entries(main.cases)) {
-  assert.equal(unset[key]!.config, m.config, `${key}: config byte-identical to main`);
+  assert.equal(unset[key]!.config, expectedFromMain(key, m.config), `${key}: config = main's, model transform only on the declared cases`);
   assert.deepEqual(unset[key]!.requests, m.requests, `${key}: same requests as main`);
 }
 
