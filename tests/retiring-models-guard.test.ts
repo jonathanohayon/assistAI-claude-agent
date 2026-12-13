@@ -1,0 +1,138 @@
+// Guard: no OpenAI model id on its supplier's retirement list is typed as a
+// string literal in the worker's runtime code (agent.ts, config.ts, src/,
+// tools/). A default must come from tamara-voice's resolver, never from a
+// literal that outlives its model. Comments are not code: they may name ids.
+//
+// The table carries each id's shutdown date (OpenAI deprecations page). This
+// test needs no clock: every listed id is forbidden as a literal TODAY. The
+// dates are there so the weekly frozen-clock run can later be stricter, e.g.
+// fail when an ALLOWED exception below is still present past its id's
+// shutdown (compare Date.parse(shutdown) with the frozen now).
+// Run with:  npx tsx tests/retiring-models-guard.test.ts
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import ts from 'typescript';
+
+/** OpenAI model ids being retired, with their shutdown dates (YYYY-MM-DD). */
+export const RETIRING_OPENAI_MODELS: ReadonlyArray<{ id: string; shutdown: string }> = [
+  { id: 'gpt-realtime', shutdown: '2027-01-20' },
+  { id: 'gpt-realtime-2', shutdown: '2027-06-01' },
+  { id: 'whisper-1', shutdown: '2027-02-26' },
+  { id: 'gpt-4o-transcribe', shutdown: '2027-02-26' },
+  { id: 'gpt-4o-mini-transcribe', shutdown: '2027-02-26' },
+  { id: 'gpt-4o-mini-transcribe-2025-12-15', shutdown: '2027-02-26' },
+  { id: 'gpt-4o-transcribe-diarize', shutdown: '2027-02-26' },
+];
+
+/**
+ * Explicit exceptions, each pinned to a file, an id and an exact count (a
+ * second occurrence fails). The default marker itself is never typed in the
+ * worker: it is read as tamara-voice's LEGACY_DEFAULT_OPENAI_MODEL.
+ */
+const ALLOWED: ReadonlyArray<{ file: string; id: string; count: number; reason: string }> = [
+  {
+    file: 'src/pricing.ts',
+    id: 'gpt-realtime-2',
+    count: 1,
+    reason: 'rate row: prices a call on that id (an explicit stored choice) until its shutdown; not a default',
+  },
+];
+
+export interface LiteralHit {
+  id: string;
+  line: number;
+}
+
+/** Every string literal (and JSX text) in `source` exactly equal to a listed id. Comments are ignored. */
+export function findRetiringLiterals(source: string, ids: readonly string[], fileName = 'x.ts'): LiteralHit[] {
+  const set = new Set(ids);
+  const kind = fileName.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const sf = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, kind);
+  const hits: LiteralHit[] = [];
+  const visit = (node: ts.Node): void => {
+    let text: string | undefined;
+    if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) text = node.text;
+    else if (ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node)) text = node.text;
+    else if (ts.isJsxText(node)) text = node.text.trim();
+    if (text !== undefined && set.has(text)) {
+      hits.push({ id: text, line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1 });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return hits;
+}
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const IDS = RETIRING_OPENAI_MODELS.map((m) => m.id);
+
+function runtimeFiles(): string[] {
+  const out: string[] = [join(ROOT, 'agent.ts'), join(ROOT, 'config.ts')];
+  const walk = (dir: string): void => {
+    for (const name of readdirSync(dir)) {
+      const p = join(dir, name);
+      if (statSync(p).isDirectory()) walk(p);
+      else if (/\.(ts|tsx|mts|js|mjs)$/.test(name) && !name.endsWith('.d.ts')) out.push(p);
+    }
+  };
+  walk(join(ROOT, 'src'));
+  walk(join(ROOT, 'tools'));
+  return out;
+}
+
+test('the table is well formed: unique ids, valid dates', () => {
+  assert.equal(new Set(IDS).size, IDS.length);
+  for (const m of RETIRING_OPENAI_MODELS) {
+    assert.match(m.shutdown, /^\d{4}-\d{2}-\d{2}$/, m.id);
+    assert.ok(!Number.isNaN(Date.parse(m.shutdown)), m.id);
+  }
+});
+
+test('sensor: the scan finds a planted literal and ignores comments and longer ids', () => {
+  const planted = [
+    "// a comment naming 'gpt-realtime' is fine",
+    '/* whisper-1 in a block comment too */',
+    "const ok = 'gpt-realtime-2.1';",
+    "const bad = process.env.X ?? 'gpt-realtime';",
+    'const t = `whisper-1`;',
+    'const obj = { model: "gpt-4o-transcribe" };',
+  ].join('\n');
+  const hits = findRetiringLiterals(planted, IDS);
+  assert.deepEqual(hits, [
+    { id: 'gpt-realtime', line: 4 },
+    { id: 'whisper-1', line: 5 },
+    { id: 'gpt-4o-transcribe', line: 6 },
+  ]);
+  assert.deepEqual(findRetiringLiterals("const x = 'gpt-realtime-2.1'; // gpt-realtime", IDS), []);
+  assert.deepEqual(findRetiringLiterals('const el = <span> gpt-realtime-2 </span>;', IDS, 'x.tsx'), [
+    { id: 'gpt-realtime-2', line: 1 },
+  ]);
+});
+
+test('no retiring OpenAI model id is a literal in the runtime code (except the pinned exceptions)', () => {
+  const files = runtimeFiles();
+  assert.ok(files.length > 10, 'the scan sees the runtime files');
+  const offenders: string[] = [];
+  const allowedSeen = new Map<string, number>();
+  for (const file of files) {
+    const rel = relative(ROOT, file).split('\\').join('/');
+    for (const hit of findRetiringLiterals(readFileSync(file, 'utf8'), IDS, file)) {
+      const rule = ALLOWED.find((a) => a.file === rel && a.id === hit.id);
+      if (rule) {
+        const key = `${rel}|${hit.id}`;
+        allowedSeen.set(key, (allowedSeen.get(key) ?? 0) + 1);
+        continue;
+      }
+      offenders.push(`${rel}:${hit.line} '${hit.id}'`);
+    }
+  }
+  assert.deepEqual(offenders, [], `retiring model ids typed in runtime code:\n${offenders.join('\n')}`);
+  for (const a of ALLOWED) {
+    const n = allowedSeen.get(`${a.file}|${a.id}`) ?? 0;
+    assert.ok(n <= a.count, `${a.file}: '${a.id}' appears ${n} times, ${a.count} allowed (${a.reason})`);
+  }
+});

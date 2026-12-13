@@ -15,6 +15,8 @@
  * À ajuster ici si OpenAI publie/modifie les tarifs (un seul endroit).
  */
 
+import { LEGACY_DEFAULT_OPENAI_MODEL } from 'tamara-voice/catalogue';
+
 export interface RealtimeRates {
   audioIn: number;
   audioOut: number;
@@ -37,7 +39,10 @@ export const RATES: Readonly<Record<string, Readonly<RealtimeRates>>> = {
   'gpt-realtime-mini': { audioIn: 10, audioOut: 20, textIn: 0.6, textOut: 2.4, cachedIn: 0.3 },
 };
 
-const DEFAULT_RATES = RATES['gpt-realtime-2']!;
+// The rate for an id without a row: the legacy default marker's row (same
+// rates as the offered latest). Read through tamara-voice's constant, never a
+// typed id (tests/retiring-models-guard.test.ts).
+const DEFAULT_RATES = RATES[LEGACY_DEFAULT_OPENAI_MODEL]!;
 
 export interface TokenBuckets {
   inAudio: number; // total tokens audio en input (cached inclus)

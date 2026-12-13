@@ -2,14 +2,19 @@
 // every persona comes from the tenant's config (/api/agent/config); the
 // fallback when it can't be loaded is neutral (src/fallback-persona.ts).
 
+import { resolveDefaultRealtimeModel } from './src/default-realtime-model.js';
+
+/**
+ * The default model's provenance (env / catalogue / legacy fallback), read by
+ * agent.ts to log a degraded default once (src/default-realtime-model.ts).
+ */
+export const DEFAULT_REALTIME_MODEL = resolveDefaultRealtimeModel();
+
 export const REALTIME_CONFIG = {
-  // 'gpt-realtime' (sans suffixe) n'existe PAS dans le catalog OpenAI — utilisé
-  // jusqu'au 12/05/26, ça crashait la session dès que /api/agent/config était
-  // injoignable (worker → fallback defaultConfig → ce modèle inexistant →
-  // model_not_found unhandled error → no voice).
-  // Modèles dispo confirmés via /v1/models : gpt-realtime-2 (latest premium),
-  // gpt-realtime-mini (low-cost), gpt-realtime-1.5.
-  model: process.env['REALTIME_MODEL'] ?? 'gpt-realtime-2',
+  // REALTIME_MODEL when set; otherwise tamara-voice's offered latest OpenAI
+  // model (resolveOpenaiModel), never a model id typed here: OpenAI retires
+  // ids on dated shutdowns and a literal default would outlive its model.
+  model: DEFAULT_REALTIME_MODEL.model,
   voice: process.env['REALTIME_VOICE'] ?? 'marin',
   // gpt-realtime-whisper : modèle de transcription dédié au Realtime API
   // (meilleur multilingue HE/FR/EN que whisper-1, tuned pour faible latence
