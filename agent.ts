@@ -32,9 +32,11 @@ import { audioEnhancement } from '@livekit/plugins-ai-coustics';
 import { RoomEvent } from '@livekit/rtc-node';
 
 import {
+  DEFAULT_REALTIME_MODEL,
   REALTIME_CONFIG,
   resolveAgentName,
 } from './config.js';
+import { reportDefaultModelFallback } from './src/default-realtime-model.js';
 import {
   callAgentWebhook,
   stallLine,
@@ -344,6 +346,8 @@ export default defineAgent<ProcessUserData>({
       'info',
       configLoaded.metadata,
     );
+    // Once per process: the default model fell back (catalogue resolver failed).
+    reportDefaultModelFallback(DEFAULT_REALTIME_MODEL, remoteLog);
 
     // Accueil instantané : on lance le fetch de l'opener pré-généré DÈS
     // maintenant (en parallèle du reste du setup) pour qu'il soit prêt à
