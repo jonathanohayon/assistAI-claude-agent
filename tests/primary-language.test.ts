@@ -222,11 +222,23 @@ const PL_INPUTS: Array<[string, unknown]> = [
   ['empty', ''], ['FR', 'FR'], [' fr', ' fr'], ['he-IL', 'he-IL'], ['null', null], ['n0', 0], ['n1', 1],
   ['true', true], ['obj', {}], ['arr', ['fr']],
 ];
+const CAPTURE_PL = process.env['CAPTURE_PRIMARY_LANGUAGE_FIXTURE'] === '1';
+const { LEGACY_DEFAULT_OPENAI_MODEL, resolveOpenaiModel } = await import('tamara-voice/catalogue');
+const OFFERED = resolveOpenaiModel(undefined);
+assert.notEqual(OFFERED, LEGACY_DEFAULT_OPENAI_MODEL, 'the catalogue offers a model newer than the marker');
+assert.equal('model' in BASE, false, 'the mock payload carries no model (so the worker default is served)');
 const served: Record<string, string> = {};
 for (const origin of PL_ORIGINS) {
   for (const [name, value] of PL_INPUTS) {
     const cfg = await load(value, origin as never);
-    served[`${origin.kind}|${name}`] = createHash('sha256').update(JSON.stringify(cfg)).digest('hex');
+    // ONE declared transform (the fixture stays untouched): the mock payload
+    // (BASE) carries no `model`, so every case serves the worker's OWN default
+    // model. Main served the default marker as-is; this branch serves the
+    // catalogue's offered latest (src/default-realtime-model.ts). Undo exactly
+    // that one leaf before hashing; every other byte must equal main's.
+    assert.equal(cfg.model, OFFERED, `${origin.kind}|${name}: the worker's default = the offered latest`);
+    const asMain = CAPTURE_PL ? cfg : { ...cfg, model: LEGACY_DEFAULT_OPENAI_MODEL };
+    served[`${origin.kind}|${name}`] = createHash('sha256').update(JSON.stringify(asMain)).digest('hex');
   }
 }
 if (process.env['CAPTURE_PRIMARY_LANGUAGE_FIXTURE'] === '1') {
@@ -235,7 +247,7 @@ if (process.env['CAPTURE_PRIMARY_LANGUAGE_FIXTURE'] === '1') {
 } else {
   const plMain = JSON.parse(readFileSync(PL_FIXTURE, 'utf8')) as { cases: Record<string, string> };
   assert.deepEqual(Object.keys(served).sort(), Object.keys(plMain.cases).sort(), 'same case set as main');
-  for (const [key, hash] of Object.entries(plMain.cases)) assert.equal(served[key], hash, `${key}: served config identical to main`);
+  for (const [key, hash] of Object.entries(plMain.cases)) assert.equal(served[key], hash, `${key}: served config = main's, model transform only`);
   assert.equal(Object.keys(plMain.cases).length, PL_ORIGINS.length * PL_INPUTS.length);
 }
 
