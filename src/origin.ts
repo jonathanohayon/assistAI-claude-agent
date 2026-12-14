@@ -13,6 +13,7 @@
 import type { JobContext } from '@livekit/agents';
 
 import { ORIGIN_DETECTION_TIMEOUT_MS } from './constants.js';
+import { isVoiceTestMaxSeconds } from './voice-test.js';
 import type { CallChannel, ProcessUserData, SessionOrigin } from './types.js';
 
 /**
@@ -122,17 +123,23 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
  * metadata the web sets INSIDE OUR LiveKit access token (the anchor is our
  * LiveKit token, verified by the LiveKit server at join; the worker verifies
  * nothing itself and the metadata carries no HMAC):
- *   `{ "source": "voice_test", "userId": "<uuid>", "connectorId"?: "<uuid>", "profile"?: {…} }`
+ *   `{ "source": "voice_test", "userId": "<uuid>", "connectorId"?: "<uuid>", "profile"?: {…}, "maxSeconds"?: <int> }`
  * Anything else (no metadata, not JSON, another source, a missing or
  * non-uuid userId, a connectorId present but not a uuid) → null, and the
  * detection continues exactly as before. Never throws.
  * `profile` is opaque to the worker: kept verbatim only when it is a plain
  * JSON object (anything else is dropped, the session stays a test); the
  * worker forwards it to the web's session-config and never interprets it.
+ * `maxSeconds` (the session's cap, decided by the web at mint: the vox voice
+ * try) is kept ONLY as an integer in [VOICE_TEST_MIN_SECONDS,
+ * VOICE_TEST_MAX_SECONDS]; absent or anything else is dropped, so the session
+ * keeps the 2-minute cap (never longer). It is read from this signed token
+ * metadata only, which the participant cannot update (canUpdateOwnMetadata
+ * false in the web's grant).
  */
 export function voiceTestOf(
   p: { metadata?: string },
-): { userId: string; connectorId?: string; profile?: Record<string, unknown> } | null {
+): { userId: string; connectorId?: string; profile?: Record<string, unknown>; maxSeconds?: number } | null {
   if (!p.metadata) return null;
   try {
     const parsed = JSON.parse(p.metadata) as {
@@ -140,6 +147,7 @@ export function voiceTestOf(
       userId?: unknown;
       connectorId?: unknown;
       profile?: unknown;
+      maxSeconds?: unknown;
     } | null;
     if (!parsed || typeof parsed !== 'object' || parsed.source !== 'voice_test') return null;
     if (typeof parsed.userId !== 'string' || !UUID_RE.test(parsed.userId)) return null;
@@ -153,6 +161,7 @@ export function voiceTestOf(
       userId: parsed.userId,
       ...(parsed.connectorId !== undefined ? { connectorId: parsed.connectorId } : {}),
       ...(isPlainObject(parsed.profile) ? { profile: parsed.profile } : {}),
+      ...(isVoiceTestMaxSeconds(parsed.maxSeconds) ? { maxSeconds: parsed.maxSeconds } : {}),
     };
   } catch {
     // not JSON → not a test session

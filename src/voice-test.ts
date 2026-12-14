@@ -31,6 +31,18 @@ import type { CallChannel, SessionOrigin, TranscriptEntry } from './types.js';
 /** A test session ends by itself after this long (design: « 2 minutes »). */
 export const VOICE_TEST_MAX_DURATION_MS = 120_000;
 
+/**
+ * The bounds of a minted `maxSeconds` (the vox voice try asks for 60): an
+ * integer in [10, 120]. Never above the 2-minute cap; anything else is ignored
+ * (the session keeps VOICE_TEST_MAX_DURATION_MS).
+ */
+export const VOICE_TEST_MIN_SECONDS = 10;
+export const VOICE_TEST_MAX_SECONDS = VOICE_TEST_MAX_DURATION_MS / 1000;
+
+export function isVoiceTestMaxSeconds(v: unknown): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v >= VOICE_TEST_MIN_SECONDS && v <= VOICE_TEST_MAX_SECONDS;
+}
+
 /** The origin every other part of the call sees: never `voice_test`. */
 export type CallOrigin = Exclude<SessionOrigin, { kind: 'voice_test' }>;
 
@@ -39,6 +51,8 @@ export interface VoiceTestSession {
   connectorId?: string;
   /** Opaque: forwarded to the web's session-config, never interpreted here. */
   profile?: Record<string, unknown>;
+  /** The session's cap in seconds, minted by the web (isVoiceTestMaxSeconds). */
+  maxSeconds?: number;
 }
 
 /** Cap on the forwarded JSON `{ connectorId?, profile }`, in UTF-8 bytes, before encoding. */
@@ -91,6 +105,7 @@ export function splitVoiceTest(detected: SessionOrigin): {
       userId: detected.userId,
       ...(detected.connectorId ? { connectorId: detected.connectorId } : {}),
       ...(detected.profile ? { profile: detected.profile } : {}),
+      ...(isVoiceTestMaxSeconds(detected.maxSeconds) ? { maxSeconds: detected.maxSeconds } : {}),
     };
     return { origin, voiceTest };
   } catch {
@@ -99,10 +114,15 @@ export function splitVoiceTest(detected: SessionOrigin): {
   }
 }
 
-/** The max duration this session runs with: capped at 2 minutes for a test. */
+/**
+ * The max duration this session runs with: capped at 2 minutes for a test,
+ * or at the test's minted `maxSeconds` when it is valid (re-checked here: an
+ * invalid value can never lengthen the session).
+ */
 export function sessionMaxDurationMs(baseMs: number, voiceTest: VoiceTestSession | null): number {
   if (!voiceTest) return baseMs;
-  return Math.min(baseMs, VOICE_TEST_MAX_DURATION_MS);
+  const testCap = isVoiceTestMaxSeconds(voiceTest.maxSeconds) ? voiceTest.maxSeconds * 1000 : VOICE_TEST_MAX_DURATION_MS;
+  return Math.min(baseMs, VOICE_TEST_MAX_DURATION_MS, testCap);
 }
 
 /** The watchdog's test (same comparison as before: strictly past the cap). */

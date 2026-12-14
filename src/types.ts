@@ -235,14 +235,16 @@ export type SessionOrigin =
   // The voice module's test microphone (src/voice-test.ts): detected ONLY from
   // the participant metadata the web sets inside our LiveKit access token
   // (verified by the LiveKit server at join, no HMAC) { source:'voice_test', userId,
-  // connectorId?, profile? }. Runs as the tenant's web call; ends with a marked
-  // test end (no recap, no transcript) and a 2-minute cap. `profile` is opaque
+  // connectorId?, profile?, maxSeconds? }. Runs as the tenant's web call; ends
+  // with a marked test end (no recap, no transcript) and a 2-minute cap, or the
+  // shorter `maxSeconds` the web minted (src/voice-test.ts). `profile` is opaque
   // (forwarded to the web's session-config, never interpreted here).
   | {
       kind: 'voice_test';
       userId: string;
       connectorId?: string;
       profile?: Record<string, unknown>;
+      maxSeconds?: number;
     }
   | { kind: 'unknown' };
 
