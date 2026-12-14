@@ -1362,8 +1362,9 @@ export default defineAgent<ProcessUserData>({
     // Tool execution counts as activity — calendar lookups can take seconds.
     session.on(voice.AgentSessionEventTypes.FunctionToolsExecuted, resetActivity);
 
-    // A voice_test ends by itself at 2 minutes (no closing line: the browser
-    // shows the end); every other call keeps the profile's cap.
+    // A voice_test ends by itself at 2 minutes, or at its minted maxSeconds
+    // (no closing line: the browser shows the end); every other call keeps
+    // the profile's cap.
     const maxDurationMs = sessionMaxDurationMs(sessionMapped.maxDurationMs, voiceTest);
     const silenceWatcher = setInterval(() => {
       if (closing) return;

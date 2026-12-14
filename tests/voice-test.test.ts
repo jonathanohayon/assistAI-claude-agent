@@ -17,6 +17,9 @@ import {
   sessionMaxDurationMs,
   splitVoiceTest,
   VOICE_TEST_MAX_DURATION_MS,
+  VOICE_TEST_MAX_SECONDS,
+  VOICE_TEST_MIN_SECONDS,
+  type VoiceTestSession,
 } from '../src/voice-test.js';
 
 const USER = '11111111-2222-4333-8444-555555555555';
@@ -226,6 +229,74 @@ function ctxWith(metadata: string | undefined, roomName = 'room-mock') {
   assert.equal(maxDurationReached(120_001, sessionMaxDurationMs(base, null)), false);
   assert.equal(maxDurationReached(base + 1, sessionMaxDurationMs(base, null)), true);
   ok('the 120 s cap for a test; a web call unchanged');
+}
+
+// ── 4. A minted shorter cap (maxSeconds, the vox voice try) ────────────────
+// Read from the signed token metadata only; absent / invalid = 120 s, never
+// longer. The same table runs against a MUTANT that lets a longer value
+// through: it must go red (the table sees a presence).
+{
+  type Parse = (p: { metadata?: string }) => ReturnType<typeof voiceTestOf>;
+  type Cap = (base: number, vt: VoiceTestSession | null) => number;
+  const base = 10 * 60_000;
+  const metaWith = (extra: Record<string, unknown>) => JSON.stringify({ source: 'voice_test', userId: USER, ...extra });
+  // [label, metadata extra, expected cap in ms]
+  const TABLE: Array<[string, Record<string, unknown>, number]> = [
+    ['absent', {}, 120_000],
+    ['60', { maxSeconds: 60 }, 60_000],
+    ['10 (the floor)', { maxSeconds: 10 }, 10_000],
+    ['120 (the ceiling)', { maxSeconds: 120 }, 120_000],
+    ['9 (below the floor)', { maxSeconds: 9 }, 120_000],
+    ['121 (above the ceiling)', { maxSeconds: 121 }, 120_000],
+    ['600', { maxSeconds: 600 }, 120_000],
+    ['60.5', { maxSeconds: 60.5 }, 120_000],
+    ['"60" (a string)', { maxSeconds: '60' }, 120_000],
+    ['null', { maxSeconds: null }, 120_000],
+    ['NaN-ish (a boolean)', { maxSeconds: true }, 120_000],
+    ['inside the profile only', { profile: { maxSeconds: 60 } }, 120_000],
+  ];
+  const failures = (parse: Parse, cap: Cap): string[] => {
+    const out: string[] = [];
+    for (const [label, extra, want] of TABLE) {
+      const vt = parse({ metadata: metaWith(extra) });
+      if (!vt) {
+        out.push(`${label}: not a test`);
+        continue;
+      }
+      const got = cap(base, { userId: vt.userId, ...(vt.maxSeconds !== undefined ? { maxSeconds: vt.maxSeconds } : {}) });
+      if (got !== want) out.push(`${label}: ${got} ms, want ${want}`);
+    }
+    return out;
+  };
+  assert.deepEqual(failures(voiceTestOf, sessionMaxDurationMs), [], 'the real parse + cap');
+  // MUTANT: a parse that passes any number through and a cap without the 120 s ceiling.
+  const mutantParse: Parse = (p) => {
+    const m = JSON.parse(p.metadata ?? 'null') as { userId: string; maxSeconds?: unknown };
+    return { userId: m.userId, ...(typeof m.maxSeconds === 'number' ? { maxSeconds: m.maxSeconds } : {}) };
+  };
+  const mutantCap: Cap = (b, vt) => (vt?.maxSeconds ? Math.min(b, vt.maxSeconds * 1000) : Math.min(b, VOICE_TEST_MAX_DURATION_MS));
+  const red = failures(mutantParse, mutantCap);
+  assert.ok(red.some((f) => f.startsWith('121')) && red.some((f) => f.startsWith('600')), `the mutant goes red on longer values: ${red.join('; ')}`);
+  // The cap also re-checks: an invalid value reaching sessionMaxDurationMs never lengthens the session.
+  for (const bad of [121, 600, 9, 60.5]) {
+    assert.equal(sessionMaxDurationMs(base, { userId: USER, maxSeconds: bad }), 120_000, `cap re-check ${bad}`);
+  }
+  // Carried through the detection and the split (the session the watchdog reads).
+  const detected = await detectOrigin(ctxWith(metaWith({ maxSeconds: 60 })), 50);
+  assert.deepEqual(detected, { kind: 'voice_test', userId: USER, maxSeconds: 60 });
+  const { voiceTest } = splitVoiceTest(detected);
+  assert.deepEqual(voiceTest, { userId: USER, maxSeconds: 60 });
+  // The worker's OWN clock, the same stop as the 120 s one (maxDurationReached).
+  const capped = sessionMaxDurationMs(base, voiceTest);
+  assert.equal(maxDurationReached(60_000, capped), false);
+  assert.equal(maxDurationReached(60_001, capped), true, 'a 60 s try ends past 60 s');
+  // Presence control: the signed-in mic test (no maxSeconds) still runs past 60 s, to 120 s.
+  const micTest = splitVoiceTest(await detectOrigin(ctxWith(metaWith({})), 50)).voiceTest;
+  assert.equal(maxDurationReached(60_001, sessionMaxDurationMs(base, micTest)), false, 'the mic test is NOT cut at 60 s');
+  assert.equal(sessionMaxDurationMs(base, micTest), 120_000);
+  assert.equal(VOICE_TEST_MIN_SECONDS, 10);
+  assert.equal(VOICE_TEST_MAX_SECONDS, 120);
+  ok('maxSeconds: 60 honoured; absent / invalid = 120 s, never longer; the mutant goes red; the mic test unchanged');
 }
 
 await new Promise<void>((r) => server.close(() => r()));
