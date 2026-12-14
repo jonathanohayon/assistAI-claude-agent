@@ -3,11 +3,11 @@
 // tools/). A default must come from tamara-voice's resolver, never from a
 // literal that outlives its model. Comments are not code: they may name ids.
 //
-// The table carries each id's shutdown date (OpenAI deprecations page). This
-// test needs no clock: every listed id is forbidden as a literal TODAY. The
-// dates are there so the weekly frozen-clock run can later be stricter, e.g.
-// fail when an ALLOWED exception below is still present past its id's
-// shutdown (compare Date.parse(shutdown) with the frozen now).
+// The table carries each id's shutdown date (OpenAI deprecations page). Every
+// listed id is forbidden as a literal TODAY, except the pinned ALLOWED
+// exceptions. The TRIPWIRE makes each exception dated: an exception still
+// present on or after its id's shutdown day fails (expiredExceptions, with
+// the process clock; the frozen-clock runs shift it).
 // Run with:  npx tsx tests/retiring-models-guard.test.ts
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -26,6 +26,13 @@ export const RETIRING_OPENAI_MODELS: ReadonlyArray<{ id: string; shutdown: strin
   { id: 'gpt-4o-mini-transcribe', shutdown: '2027-02-26' },
   { id: 'gpt-4o-mini-transcribe-2025-12-15', shutdown: '2027-02-26' },
   { id: 'gpt-4o-transcribe-diarize', shutdown: '2027-02-26' },
+  // Text-to-speech (/v1/audio/speech): shutdown Jan 6, 2027 (notice Oct 1,
+  // 2026); OpenAI names gpt-realtime-2.1-mini as the replacement.
+  { id: 'tts-1', shutdown: '2027-01-06' },
+  { id: 'tts-1-hd', shutdown: '2027-01-06' },
+  { id: 'gpt-4o-mini-tts', shutdown: '2027-01-06' },
+  { id: 'gpt-4o-mini-tts-2025-03-20', shutdown: '2027-01-06' },
+  { id: 'gpt-4o-mini-tts-2025-12-15', shutdown: '2027-01-06' },
 ];
 
 /**
@@ -39,6 +46,14 @@ const ALLOWED: ReadonlyArray<{ file: string; id: string; count: number; reason: 
     id: 'gpt-realtime-2',
     count: 1,
     reason: 'rate row: prices a call on that id (an explicit stored choice) until its shutdown; not a default',
+  },
+  {
+    file: 'src/tts/openai.ts',
+    id: 'gpt-4o-mini-tts',
+    count: 1,
+    reason:
+      'DATED (2026-12-14): the fallback OpenAI TTS default (used only with no ElevenLabs key, or TTS_ENGINE=openai). ' +
+      'Shuts down 2027-01-06; OpenAI names a REALTIME model as the replacement, so the swap is a design question. Remove when decided.',
   },
 ];
 
@@ -65,6 +80,23 @@ export function findRetiringLiterals(source: string, ids: readonly string[], fil
   };
   visit(sf);
   return hits;
+}
+
+/**
+ * The ALLOWED exceptions whose id's shutdown day has come (at `now`): each one
+ * must be gone by then. Pure; the dates are UTC midnight of the shutdown day.
+ */
+export function expiredExceptions(
+  allowed: ReadonlyArray<{ file: string; id: string }>,
+  table: ReadonlyArray<{ id: string; shutdown: string }>,
+  now: number,
+): string[] {
+  const out: string[] = [];
+  for (const a of allowed) {
+    const m = table.find((t) => t.id === a.id);
+    if (m && now >= Date.parse(`${m.shutdown}T00:00:00Z`)) out.push(`${a.file} "${a.id}" (shutdown ${m.shutdown})`);
+  }
+  return out;
 }
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -135,4 +167,19 @@ test('no retiring OpenAI model id is a literal in the runtime code (except the p
     const n = allowedSeen.get(`${a.file}|${a.id}`) ?? 0;
     assert.ok(n <= a.count, `${a.file}: '${a.id}' appears ${n} times, ${a.count} allowed (${a.reason})`);
   }
+});
+
+test('tripwire: an exception past its id\'s shutdown day fails (fixed instants, then today)', () => {
+  const table = [{ id: 'mock-model', shutdown: '2027-01-06' }];
+  const allowed = [{ file: 'src/mock.ts', id: 'mock-model' }];
+  // Sensor: the day before → nothing; the shutdown day itself and after → the exception.
+  assert.deepEqual(expiredExceptions(allowed, table, Date.parse('2027-01-05T23:59:59Z')), []);
+  assert.deepEqual(expiredExceptions(allowed, table, Date.parse('2027-01-06T00:00:00Z')), ['src/mock.ts "mock-model" (shutdown 2027-01-06)']);
+  assert.deepEqual(expiredExceptions(allowed, table, Date.parse('2027-03-01T00:00:00Z')).length, 1);
+  // An exception for an id not in the table never trips.
+  assert.deepEqual(expiredExceptions([{ file: 'x.ts', id: 'other' }], table, Date.parse('2030-01-01T00:00:00Z')), []);
+  // Every real exception names an id of the table (else it could never trip).
+  for (const a of ALLOWED) assert.ok(RETIRING_OPENAI_MODELS.some((m) => m.id === a.id), `${a.file}: ${a.id} is in the table`);
+  // TODAY: no exception is past its id's shutdown.
+  assert.deepEqual(expiredExceptions(ALLOWED, RETIRING_OPENAI_MODELS, Date.now()), [], 'an exception outlived its model: remove it');
 });
