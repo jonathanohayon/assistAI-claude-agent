@@ -18,14 +18,18 @@ export {
   DEFAULT_GEMINI_LIVE_MODEL,
   DEFAULT_GEMINI_MALE_VOICE,
   DEFAULT_GEMINI_VOICE,
+  DEFAULT_GPT_LIVE_MODEL,
   DEFAULT_GROK_VOICE_MODEL,
   GEMINI_VOICES,
+  GPT_LIVE_VOICES,
   GROK_VOICES,
   OPENAI_TO_GEMINI_VOICE,
+  OPENAI_TO_GPT_LIVE_VOICE,
   OPENAI_TO_GROK_VOICE,
 } from 'tamara-voice/catalogue';
 export {
   geminiLiveOptions,
+  gptLiveOptions,
   grokOptions,
   openaiReasoning,
   providerLanguageWarning,
