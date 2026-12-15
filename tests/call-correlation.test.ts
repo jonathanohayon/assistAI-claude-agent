@@ -174,6 +174,14 @@ async function main() {
 
   // ── B. room name ──────────────────────────────────────────────────────
   assert.ok(ROOM.includes(DIGITS), 'presence: the planted number IS in the room name given to the code');
+  // The builders themselves (first layer; remoteLog's posted copy is the second).
+  {
+    const room = { sid: 'RM_mockRoom1', name: ROOM, serverUrl: 'wss://lk.invalid', remoteParticipantCount: 1 };
+    const built = [connectPhasesEvent({ jobEntry: 0 }, 1, room), callStartedEvent(origin, ROOM), callEndedEvent({ transcriptEntries: 1, fromNumber: NUMBER, toNumber: BUSINESS, engine: {} })];
+    noNumber(JSON.stringify(built.slice(0, 2)), 'connect_phases / call_started as built');
+    noNumber(built[2]!.message, 'call_ended message as built');
+    assert.equal(built[2]!.metadata['fromNumber'], NUMBER, 'call_ended metadata keeps fromNumber (the web hashes it at ingestion)');
+  }
   consoleLines.length = 0;
   posted.length = 0;
   await runWithSession({ origin, ...ids }, async () => {
