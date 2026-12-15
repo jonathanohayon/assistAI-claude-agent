@@ -158,6 +158,8 @@ export interface CallEndExtras {
   connectorRoute?: string;
   /** This call's NOT_KNOWN writes (src/unconfirmed-writes.ts). undefined / empty → key omitted. */
   unconfirmedWrites?: UnconfirmedWrite[];
+  /** #671: a call GPT-Live served (src/gpt-live.ts). undefined → key omitted. */
+  recapCallerOnly?: true;
 }
 
 /** The /api/calls/end body. Pure, so the exact JSON can be pinned in tests. */
@@ -199,6 +201,8 @@ export function buildCallEndPayload(p: {
     ...(p.extras?.unconfirmedWrites && p.extras.unconfirmedWrites.length > 0
       ? { unconfirmedWrites: p.extras.unconfirmedWrites }
       : {}),
+    // #671: GPT-Live only, so every other call sends exactly the payload it sent before.
+    ...(p.extras?.recapCallerOnly ? { recapCallerOnly: true as const } : {}),
   };
 }
 

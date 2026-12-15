@@ -20,10 +20,13 @@
  */
 import {
   GEMINI_VOICES,
+  GPT_LIVE_VOICES,
   GROK_VOICES,
   OPENAI_TO_GEMINI_VOICE,
+  OPENAI_TO_GPT_LIVE_VOICE,
   OPENAI_TO_GROK_VOICE,
   geminiLiveOptions,
+  gptLiveOptions,
   grokOptions,
 } from './realtime-provider.js';
 import type { RealtimeProvider } from './realtime-provider.js';
@@ -62,6 +65,10 @@ export function legacySessionVoice(
       ...grokOptions(cfg, env),
       ...(profile.voiceOverrides.xai ? { voice: profile.voiceOverrides.xai } : {}),
     }.voice;
+  }
+  // #671 GPT-Live: its own override, else the account's OpenAI voice mapped (marin / cedar kept, others by gender).
+  if (provider === 'openai_live') {
+    return profile.voiceOverrides.openai_live ?? gptLiveOptions(cfg, env).voice;
   }
   return profile.voiceOverrides.openai ?? cfg.voice;
 }
@@ -102,6 +109,15 @@ export function resolveSessionVoice(
     return {
       voice,
       source: engineSource(tenantVoice, GROK_VOICES, env['GROK_VOICE']?.trim(), OPENAI_TO_GROK_VOICE),
+    };
+  }
+  if (provider === 'openai_live') {
+    if (overrides.openai_live) return { voice: overrides.openai_live, source: 'override' };
+    const voice = gptLiveOptions(cfg, env).voice;
+    const tenantVoice = cfg.voice?.trim().toLowerCase() ?? '';
+    return {
+      voice,
+      source: engineSource(tenantVoice, GPT_LIVE_VOICES, env['GPT_LIVE_VOICE']?.trim(), OPENAI_TO_GPT_LIVE_VOICE),
     };
   }
   const override = overrides.openai;

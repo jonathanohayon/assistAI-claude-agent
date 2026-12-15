@@ -92,8 +92,15 @@ const DEFAULT_GEMINI_RATES = GEMINI_RATES['gemini-3.8-live']!;
  * $0.08 / min"). grok-voice-latest is an alias of 3.0.
  */
 export const XAI_USD_PER_MINUTE = 0.08;
+/** OpenAI GPT-Live (gpt-live-1.1), $ / active minute: OpenAI's pricing page (read 2026-12-14). Backend tokens apart. */
+export const GPT_LIVE_USD_PER_MINUTE = 0.05;
 
-export type CallPricing = 'tokens' | 'per_minute';
+/**
+ * per_minute_floor: GPT-Live (#671): its published per-minute price only; the
+ * backend model's tokens are billed separately by OpenAI and NOT counted here
+ * (no published rate read for it yet), so the figure is a LOWER bound.
+ */
+export type CallPricing = 'tokens' | 'per_minute' | 'per_minute_floor';
 
 /**
  * Cost of one call for any engine. OpenAI: unchanged (token rates above).
@@ -101,12 +108,16 @@ export type CallPricing = 'tokens' | 'per_minute';
  * (the plugin reports no tokens for Grok).
  */
 export function computeCallCostUsd(args: {
-  provider: 'openai' | 'gemini' | 'xai';
+  provider: 'openai' | 'gemini' | 'xai' | 'openai_live';
   model: string;
   tokens: TokenBuckets;
   sessionSeconds: number;
 }): { costUsd: number; pricing: CallPricing } {
   const { provider, model, tokens, sessionSeconds } = args;
+  if (provider === 'openai_live') {
+    const minutes = Math.max(0, sessionSeconds) / 60;
+    return { costUsd: round6(minutes * GPT_LIVE_USD_PER_MINUTE), pricing: 'per_minute_floor' };
+  }
   if (provider === 'xai') {
     const minutes = Math.max(0, sessionSeconds) / 60;
     return { costUsd: round6(minutes * XAI_USD_PER_MINUTE), pricing: 'per_minute' };

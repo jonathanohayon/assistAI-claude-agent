@@ -44,7 +44,7 @@ export type OwnerKind = (typeof OWNER_KINDS)[number];
 /** The providers that have their own owner recordings (every RealtimeProvider). */
 export const REFUSAL_PROVIDERS = ['openai', 'xai', 'gemini'] as const satisfies readonly RealtimeProvider[];
 /** How the recordings name each provider (our field, never the provider's text). */
-export const PROVIDER_LABEL: Record<RealtimeProvider, string> = { openai: 'OpenAI', xai: 'xAI', gemini: 'Gemini' };
+export const PROVIDER_LABEL: Record<RealtimeProvider, string> = { openai: 'OpenAI', xai: 'xAI', gemini: 'Gemini', openai_live: 'OpenAI' };
 /** #67's reasons that mean "no credit left" (xAI blocks the team when it runs out). */
 export const CREDIT_REASONS: ReadonlySet<RefusalReason> = new Set(['credits', 'team_blocked']);
 
@@ -64,7 +64,8 @@ export function refusalAudioFile(language: RefusalLanguage): string {
 
 /** An owner recording: owner.{generic|credits}.{provider}.{language}.wav */
 export function ownerRefusalAudioFile(kind: OwnerKind, provider: RealtimeProvider, language: RefusalLanguage): string {
-  return `owner.${kind}.${provider}.${language}.wav`;
+  // #671: GPT-Live bills the same OpenAI account: its refusals say what OpenAI's say (OpenAI's files).
+  return `owner.${kind}.${provider === 'openai_live' ? 'openai' : provider}.${language}.wav`;
 }
 
 /** Every committed recording: the 3 neutral + the 18 owner ones. */
