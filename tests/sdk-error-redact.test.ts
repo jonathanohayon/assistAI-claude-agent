@@ -131,7 +131,7 @@ async function main() {
   // `cause` nested away from any error key, and an error deep in an array
   out = await one(() => log().warn({ details: { attempt: 2, cause: { message: `timeout for ${PLANTED_CAUSE}` } }, steps: [{ error: `x ${PLANTED}` }] }, 'variant nested'));
   assert.ok(!out.includes(PLANTED_CAUSE) && !out.includes(PLANTED), `nested cause / array error gone: ${out}`);
-  assert.match(out, /"details":\{"attempt":2,"cause":\{"name":"Error"\}\}/, 'the nested cause → its name; its siblings kept');
+  assert.ok(!out.includes('"details"') && !out.includes('"steps"') && /"sdk_dropped":\d+/.test(out), 'deny by default (commit 2): the nested objects go whole');
   ok('variants: string error, Error with a cause, err key, a nested cause, an error in an array → name only');
 
   // ── 1b. A long stack SPLIT across 3 writes ────────────────────────────
@@ -172,9 +172,9 @@ async function main() {
   assert.equal(parsed['speech_id'], 'sp_9');
   assert.deepEqual(parsed['pii_dropped'], ['message']);
   assert.ok(!out.includes(PLANTED));
-  const plain = '{"level":30,"time":1,"msg":"no error here","speech_id":"sp_1","error.type":"ZodError"}\n';
-  assert.equal(stripPiiFromLine(plain), plain, 'an SDK line with no error and no pii: the same string');
-  ok('an SDK line without an error: only today\'s pii drop applies');
+  const plain = '{"level":30,"time":1,"msg":"exception occurred while executing tool","speech_id":"sp_1","error.type":"ZodError"}\n';
+  assert.equal(stripPiiFromLine(plain), plain, 'an SDK line with allowed keys only, no error, no pii: the same string');
+  ok('an SDK line without an error: today\'s pii drop applies; allowed keys pass as they are');
 
   const ours = format(...consoleMirrorArgs('agent', 'tool_error', 'lookup failed', { error: 'Error: upstream 503', tool: 'lookup_client' })) + '\n';
   process.stdout.write(ours);
