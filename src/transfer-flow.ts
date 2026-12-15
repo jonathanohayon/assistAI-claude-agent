@@ -18,6 +18,7 @@
  * Logs and events: closed codes and the reason only, never caller data.
  */
 
+import { reasonToken, TRANSFER_REASONS } from './tool-log.js';
 import type { TransferResult } from './transfer.js';
 import { FAITHFUL_TRANSLATION, TOOL_SENTENCES, toolLanguage } from './tool-outcome.js';
 
@@ -160,7 +161,8 @@ export function makeTransferFlow(deps: TransferFlowDeps) {
   const failedLine = () => transferFailedText(deps.getLanguage(), deps.canPromiseRecap);
 
   const execute = (reason: string | null | undefined): string => {
-    const why = (reason ?? 'caller_asked_for_person').trim() || 'caller_asked_for_person';
+    // A closed token (src/tool-log.ts reasonToken): the model's free text never reaches call_transfer.
+    const why = reasonToken(reason, TRANSFER_REASONS, 'caller_asked_for_person');
     if (state.attempted) return TRANSFER_ALREADY_IN_PROGRESS;
     if (!deps.canTransfer) {
       state = { attempted: true, ok: false, error: 'no_transfer_number', reason: why };
