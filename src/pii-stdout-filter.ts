@@ -51,23 +51,76 @@ export function stripPiiFromChunk(chunk: string): string {
 
 const INSTALLED = Symbol.for('tamara.piiStdoutFilter');
 
-/** Wraps `stream.write` once (idempotent). Fail-open: a filter error writes the chunk as is would be a leak, so it writes nothing for that chunk instead. */
+/** How long a partial JSON line is held waiting for its newline before it is flushed (ms). */
+export const PARTIAL_LINE_FLUSH_MS = 200;
+
+/**
+ * The write chunks as complete lines. A JSON line can arrive SPLIT across
+ * writes (a large argument, a Buffer boundary): a trailing partial that
+ * starts like a JSON object (`{`) is HELD until its newline, so the whole
+ * line is filtered. Any other partial passes at once (our own console
+ * writes, progress text). A held partial that never completes is flushed
+ * after PARTIAL_LINE_FLUSH_MS, filtered as a line, and DROPPED if it still
+ * mentions lk.pii. (unparseable: a partial pii field never passes).
+ */
+export function createLineFilter(emit: (text: string) => void, schedule: (fn: () => void, ms: number) => unknown = setTimeout, cancel: (t: unknown) => void = (t) => clearTimeout(t as NodeJS.Timeout)) {
+  let pending = '';
+  let timer: unknown = null;
+  const flushPending = () => {
+    timer = null;
+    if (!pending) return;
+    const line = pending;
+    pending = '';
+    const out = stripPiiFromLine(line);
+    if (out === line && line.includes(PII_PREFIX)) return; // unparseable with pii: never passes
+    emit(out);
+  };
+  return {
+    write(text: string): void {
+      if (timer !== null) {
+        cancel(timer);
+        timer = null;
+      }
+      const all = pending + text;
+      pending = '';
+      const lastNl = all.lastIndexOf('\n');
+      const complete = lastNl >= 0 ? all.slice(0, lastNl + 1) : '';
+      const tail = lastNl >= 0 ? all.slice(lastNl + 1) : all;
+      let out = complete ? stripPiiFromChunk(complete) : '';
+      if (tail) {
+        if (tail.trimStart().startsWith('{')) {
+          pending = tail;
+          timer = schedule(flushPending, PARTIAL_LINE_FLUSH_MS);
+        } else {
+          out += tail;
+        }
+      }
+      if (out) emit(out);
+    },
+    flush: flushPending,
+  };
+}
+
+/** Wraps `stream.write` once (idempotent). A filter error writes nothing for that chunk (never the raw chunk). */
 export function installPiiStdoutFilter(stream: NodeJS.WriteStream = process.stdout): void {
   const s = stream as NodeJS.WriteStream & { [INSTALLED]?: true };
   if (s[INSTALLED]) return;
   s[INSTALLED] = true;
   const original = s.write.bind(s) as (...args: unknown[]) => boolean;
+  const lines = createLineFilter((text) => {
+    original(text);
+  });
   s.write = ((chunk: unknown, ...rest: unknown[]) => {
-    let out: unknown = chunk;
     try {
-      if (typeof chunk === 'string') out = stripPiiFromChunk(chunk);
-      else if (chunk instanceof Uint8Array) {
-        const text = Buffer.from(chunk).toString('utf8');
-        if (text.includes(PII_PREFIX)) out = stripPiiFromChunk(text);
-      }
+      const text = typeof chunk === 'string' ? chunk : chunk instanceof Uint8Array ? Buffer.from(chunk).toString('utf8') : String(chunk);
+      lines.write(text);
     } catch {
-      out = '';
+      // nothing written for this chunk
     }
-    return original(out, ...rest);
+    // The write callback, when given, still runs (the data is handled).
+    const cb = rest.find((r) => typeof r === 'function') as ((e?: Error | null) => void) | undefined;
+    if (cb) queueMicrotask(() => cb());
+    return true;
   }) as typeof s.write;
+  process.once('exit', () => lines.flush());
 }

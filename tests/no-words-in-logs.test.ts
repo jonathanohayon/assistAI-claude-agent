@@ -19,7 +19,7 @@ import { readFileSync } from 'node:fs';
 
 import { initializeLogger, log } from '@livekit/agents';
 
-import { installPiiStdoutFilter, stripPiiFromChunk, stripPiiFromLine } from '../src/pii-stdout-filter.js';
+import { createLineFilter, installPiiStdoutFilter, stripPiiFromChunk, stripPiiFromLine } from '../src/pii-stdout-filter.js';
 import { END_CALL_REASONS, TRANSFER_REASONS, reasonToken } from '../src/tool-log.js';
 
 const PLANTED_NAME = 'planted-name-8812';
@@ -98,6 +98,40 @@ async function main() {
     'several lines in one chunk',
   );
   ok('non-JSON lines (stack traces, our lines, a mention), JSON without pii, arrays: untouched; Buffers filtered');
+
+  // ── 2b. A JSON line SPLIT across writes (PM 15/12) ────────────────────
+  {
+    const emitted: string[] = [];
+    const timers: Array<() => void> = [];
+    const f = createLineFilter((t) => emitted.push(t), (fn) => (timers.push(fn), timers.length), () => {});
+    // The pii field cut in the middle of the planted value, then the end with its newline.
+    f.write('{"msg":"Executing LLM tool call","function":"book_appointment","lk.pii.arguments":{"name":"' + PLANTED_NAME.slice(0, 9));
+    assert.equal(emitted.join(''), '', 'the partial JSON line is HELD (nothing emitted yet)');
+    f.write(PLANTED_NAME.slice(9) + '","notes":"x"}}\n');
+    const joined = emitted.join('');
+    assert.ok(!joined.includes(PLANTED_NAME) && !joined.includes(PLANTED_NAME.slice(0, 9)), 'no part of the planted value');
+    assert.match(joined, /"function":"book_appointment"/, 'presence: the completed line is emitted');
+    assert.match(joined, /"pii_dropped":\["arguments"\]/);
+    // Split across THREE writes, the key name itself cut.
+    emitted.length = 0;
+    f.write('{"msg":"m","lk.p');
+    f.write('ii.user_input":"' + PLANTED_USER);
+    f.write('"}\n');
+    assert.ok(!emitted.join('').includes('planted-transcript'), 'a key name cut across writes');
+    // A held partial that NEVER completes: flushed by its timer; dropped when it mentions lk.pii.
+    emitted.length = 0;
+    f.write('{"msg":"cut","lk.pii.arguments":{"name":"' + PLANTED_NAME);
+    timers.at(-1)!();
+    assert.equal(emitted.join(''), '', 'an unfinished line with a pii field is DROPPED, never passed');
+    f.write('{"msg":"no pii, never finished"');
+    timers.at(-1)!();
+    assert.equal(emitted.join(''), '{"msg":"no pii, never finished"', 'an unfinished line without pii is flushed as is');
+    // A non-JSON partial passes AT ONCE (no hold for our own text).
+    emitted.length = 0;
+    f.write('progress 50%');
+    assert.equal(emitted.join(''), 'progress 50%');
+    ok('split writes: a pii field cut across 2 or 3 writes is dropped; an unfinished pii line is dropped; non-JSON partials pass at once');
+  }
 
   // ── 3. reason tokens ─────────────────────────────────────────────────
   assert.equal(reasonToken('appointment_booked', END_CALL_REASONS, 'llm_end'), 'appointment_booked');
