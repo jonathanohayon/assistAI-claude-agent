@@ -293,7 +293,8 @@ test('texts.json: the 18 owner texts, VP wording, our provider label', () => {
       he: 'Tamara לא יכולה לענות: נגמר הקרדיט אצל {provider}. נא לטעון קרדיט לחשבון.',
     },
   };
-  assert.deepEqual(PROVIDER_LABEL, { openai: 'OpenAI', xai: 'xAI', gemini: 'Gemini' });
+  // #671: GPT-Live bills the same OpenAI account: its refusals name OpenAI (and reuse OpenAI's owner files).
+  assert.deepEqual(PROVIDER_LABEL, { openai: 'OpenAI', xai: 'xAI', gemini: 'Gemini', openai_live: 'OpenAI' });
   let n = 0;
   for (const kind of ['generic', 'credits']) {
     for (const p of REFUSAL_PROVIDERS) {

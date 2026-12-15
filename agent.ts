@@ -556,7 +556,7 @@ export default defineAgent<ProcessUserData>({
     if (liveHebrew) {
       void remoteLog('agent', 'provider_language_fallback', 'GPT-Live asked for a Hebrew call: the call runs on OpenAI', 'warn', {
         requested: 'openai_live',
-        language: cfg.primaryLanguage,
+        language: 'he',
       });
     }
     if (missingKey) {

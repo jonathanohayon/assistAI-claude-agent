@@ -175,7 +175,8 @@ const count = (s: string) => agentSrc.split(s).length - 1;
 assert.equal(count("cfg.primaryLanguage ?? 'fr'"), 6, "agent.ts: six 'fr' fallbacks");
 assert.equal(count("cfg.primaryLanguage ?? 'en'"), 0, "agent.ts: no 'en' fallback");
 assert.equal(count('callerLanguageOf('), 1, 'agent.ts: one callerLanguage source (voice + lead)');
-assert.equal(count('cfg.primaryLanguage'), 14, 'agent.ts: no reader outside this table');
+// + 1 (#671): the GPT-Live Hebrew net, gptLiveHebrewFallback(provider, cfg.primaryLanguage): GPT-Live never takes a Hebrew call.
+assert.equal(count('cfg.primaryLanguage'), 15, 'agent.ts: no reader outside this table');
 // The 14th: the calendar tools read every date back in the days-ahead list's
 // language (src/date-readback.ts, its own 'fr' fallback, tests/date-readback.test.ts).
 assert.equal(count('language: cfg.primaryLanguage,\n      timeZone: cfg.timeZone,\n    });'), 1, 'agent.ts: calendar read-back language');
