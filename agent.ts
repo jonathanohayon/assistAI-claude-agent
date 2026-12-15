@@ -710,18 +710,7 @@ export default defineAgent<ProcessUserData>({
             ...(grokMapped.turnDetection ? { turnDetection: grokMapped.turnDetection as never } : {}),
             voice: voiceName,
           })
-        : new LoggingRealtimeModel(
-            openaiSessionOptions({
-              apiKey,
-              baseURL: REALTIME_CONFIG.apiBase,
-              model: openaiModel,
-              modalities: REALTIME_CONFIG.modalities,
-              voice: voiceName,
-              transcriptionModel: REALTIME_CONFIG.transcriptionModel,
-              profile,
-              mapCtx,
-            }),
-          );
+        : buildOpenaiModel(voiceName, openaiModel);
     // #671 fail open: a GPT-Live model that can't be built → OpenAI on the failover's model (2.1),
     // the call's provider + records follow, one log line. Every other engine: as before.
     const rtModel = (() => {
