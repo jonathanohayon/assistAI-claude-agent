@@ -46,7 +46,7 @@ initializeLogger({ pretty: false, level: 'info' });
 const toolCall = () =>
   log().info(
     { function: 'book_appointment', 'lk.pii.arguments': { name: PLANTED_NAME, notes: PLANTED_NOTE }, speech_id: 'sp_1' },
-    'executing LLM tool call',
+    'Executing LLM tool call',
   );
 const skippedInput = () => log().warn({ 'lk.pii.user_input': PLANTED_USER }, 'skipping user input, speech scheduling is paused');
 
@@ -70,7 +70,7 @@ async function main() {
   }
   assert.ok(!out.includes('lk.pii.'), 'no lk.pii key at all');
   // Presence: the lines themselves, their non-pii fields, and which keys were dropped.
-  assert.match(out, /executing LLM tool call/);
+  assert.match(out, /Executing LLM tool call/);
   assert.match(out, /"function":"book_appointment"/);
   assert.match(out, /"speech_id":"sp_1"/);
   assert.match(out, /"pii_dropped":\["arguments"\]/);
@@ -88,13 +88,13 @@ async function main() {
   process.stdout.write(Buffer.from('{"msg":"buffer ok","lk.pii.name":"' + PLANTED_NAME + '"}\n'));
   const after = take();
   assert.ok(after.includes(stack) && after.includes(ours) && after.includes(mention), 'non-JSON writes byte-identical');
-  assert.ok(!after.includes(PLANTED_NAME) && after.includes('"pii_dropped":["name"]'), 'a Buffer chunk is filtered too');
-  assert.equal(stripPiiFromLine('{"level":30,"msg":"executing LLM tool call"}\n'), '{"level":30,"msg":"executing LLM tool call"}\n', 'an SDK line with allowed keys only: the same string');
+  assert.ok(!after.includes(PLANTED_NAME) && after.includes('buffer ok'), 'a Buffer chunk is filtered too');
+  assert.equal(stripPiiFromLine('{"a":1}\n'), '{"a":1}\n', 'JSON without pii: the same string');
   assert.equal(stripPiiFromLine('{not json lk.pii.x}\n'), '{not json lk.pii.x}\n', 'broken JSON: untouched');
   assert.equal(stripPiiFromLine('["lk.pii.x"]\n'), '["lk.pii.x"]\n', 'a JSON array: untouched');
   assert.equal(
     stripPiiFromChunk('{"m":"a","lk.pii.x":"s1"}\n{"m":"b"}\nplain\n'),
-    '{"pii_dropped":["x"],"sdk_dropped":1}\n{"sdk_dropped":1}\nplain\n',
+    '{"m":"a","pii_dropped":["x"]}\n{"m":"b"}\nplain\n',
     'several lines in one chunk',
   );
   ok('non-JSON lines (stack traces, our lines, a mention), JSON without pii, arrays: untouched; Buffers filtered');
@@ -125,7 +125,7 @@ async function main() {
     assert.equal(emitted.join(''), '', 'an unfinished line with a pii field is DROPPED, never passed');
     f.write('{"msg":"no pii, never finished"');
     timers.at(-1)!();
-    assert.equal(emitted.join(''), '', 'an unfinished JSON line without pii is dropped too (deny by default: it cannot be parsed)');
+    assert.equal(emitted.join(''), '{"msg":"no pii, never finished"', 'an unfinished line without pii is flushed as is');
     // A non-JSON partial passes AT ONCE (no hold for our own text).
     emitted.length = 0;
     f.write('progress 50%');

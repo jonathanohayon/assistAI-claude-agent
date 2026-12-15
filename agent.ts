@@ -132,7 +132,7 @@ import {
   type ProviderFailover,
 } from './src/provider-fallback.js';
 import { logToolCall, END_CALL_REASONS, reasonToken } from './src/tool-log.js';
-import { callIdFromRoomName, callIds, currentCallId } from './src/session-context.js';
+import { callIdFromRoomName, currentCallId } from './src/session-context.js';
 import { extractText } from './src/transcript.js';
 import type {
   ProcessUserData,
@@ -185,9 +185,6 @@ export default defineAgent<ProcessUserData>({
   },
 
   entry: async (ctx: JobContext<ProcessUserData>) => {
-    // The job id + call id on every event from the first one (connect_phases):
-    // the same job_id as the SDK's own lines (src/session-context.ts).
-    enterSession(callIds(ctx.job));
     const apiKey = resolveOpenAiKey().key;
 
     // Phase timings — Date.now() pris à chaque transition pour identifier
@@ -250,7 +247,7 @@ export default defineAgent<ProcessUserData>({
     // callId = hash of the LiveKit room name (unique per call; the raw name
     // embeds the caller's number): stamped on every web request and event
     // of this call (src/session-context.ts).
-    enterSession({ origin, ...callIds(ctx.job, ctx.room.name) });
+    enterSession({ origin, ...(ctx.room.name ? { callId: callIdFromRoomName(ctx.room.name) } : {}) });
 
     // Outbound campaign: report live call progress (ringing / answered /
     // ended) to the admin console from the callee's `sip.callStatus`.

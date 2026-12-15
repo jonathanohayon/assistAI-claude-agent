@@ -1,7 +1,5 @@
 import { RoomServiceClient } from 'livekit-server-sdk';
 
-import { scrubRoomFromText } from './console-scrub.js';
-
 /**
  * Hangs up a call by deleting its LiveKit room, which disconnects every
  * participant including the SIP leg (Twilio drops the line, billing stops).
@@ -24,6 +22,6 @@ export async function deleteRoom(roomName: string): Promise<void> {
     );
     await new RoomServiceClient(httpUrl, lkKey, lkSecret).deleteRoom(roomName);
   } catch (e) {
-    console.warn('[hangup] deleteRoom threw:', scrubRoomFromText(String((e as Error)?.message ?? e), roomName));
+    console.warn('[hangup] deleteRoom threw:', (e as Error).message);
   }
 }
