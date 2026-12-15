@@ -105,16 +105,6 @@ export function isFallbackConfig(cfg: Pick<FetchedConfig, 'instructions'>): bool
  * offers), `{}` otherwise (absent, null, unknown code): the key is then
  * absent, as it always was.
  */
-/**
- * The realtime model the web asked for, or the configured default when it
- * sent none usable. An empty / blank string or a non-string is NOT a model:
- * since LiveKit Agents 1.12 the plugins fall back with `??` (was `||`), so a
- * "" would reach the provider as is and the call would get no model (silence).
- */
-export function realtimeModelField(raw: unknown): string {
-  return typeof raw === 'string' && raw.trim() !== '' ? raw.trim() : REALTIME_CONFIG.model;
-}
-
 export function primaryLanguageField(raw: unknown): { primaryLanguage?: CallStartLanguage } {
   return isCallStartLanguage(raw) ? { primaryLanguage: raw } : {};
 }
@@ -309,7 +299,7 @@ export async function fetchConfig(
       ...(data.voiceConfig !== undefined ? { voiceConfig: data.voiceConfig } : {}),
       clientProfile: parseClientProfile(data.clientProfile),
       transferNumber: typeof data.transferNumber === 'string' ? data.transferNumber : '',
-      model: realtimeModelField(data.model),
+      model: data.model ?? REALTIME_CONFIG.model,
       voice: data.voice ?? REALTIME_CONFIG.voice,
       speed: data.speed ?? REALTIME_CONFIG.speed,
       maxResponseTokens: data.maxResponseTokens ?? 220,
