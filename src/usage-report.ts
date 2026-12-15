@@ -16,7 +16,7 @@ import { webPost } from './web-api.js';
 export interface CallUsage {
   callId: string;
   /** Engine that took the call (openai | gemini | xai). */
-  provider?: 'openai' | 'gemini' | 'xai';
+  provider?: 'openai' | 'gemini' | 'xai' | 'openai_live';
   /** The engine's real model id (gpt-realtime-2.1, gemini-3.8-live, grok-voice-3.0). */
   model: string;
   /** Total input tokens, cached included (as reported by Realtime). */

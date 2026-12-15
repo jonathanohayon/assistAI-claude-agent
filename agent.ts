@@ -1,6 +1,12 @@
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config as loadDotenv } from 'dotenv';
+import { installPiiStdoutFilter } from './src/pii-stdout-filter.js';
+
+// No conversation text in stdout from the LiveKit SDK's own logger (its
+// `lk.pii.*` fields: tool arguments, transcripts). Before anything logs; every
+// job process loads this file too (src/pii-stdout-filter.ts).
+installPiiStdoutFilter();
 
 // Single source of truth: load the project's .env.local from the repo root.
 loadDotenv({
@@ -49,6 +55,7 @@ import { withSessionHook } from './src/session-hook.js';
 import type { ClosableSession } from './src/realtime-shutdown.js';
 import {
   geminiLiveOptions,
+  gptLiveOptions,
   grokOptions,
   providerLanguageWarning,
   resolveRealtimeProvider,
@@ -112,6 +119,8 @@ import { probeRegionsAtStartup } from './src/region-probe.js';
 import { enterSession, remoteLog } from './src/remote-log.js';
 import { createProviderRefusalReporter } from './src/provider-refusal.js';
 import { createFailoverOpenaiModel } from './src/failover-openai-model.js';
+import { GPTLiveModel } from '@livekit/agents/llm/openai_realtime/gpt_live_model';
+import { gptLiveHebrewFallback, gptLiveModelOptions, withGptLiveRecap } from './src/gpt-live.js';
 import { openaiSessionOptions } from './src/openai-session-options.js';
 import { createRefusalMessage } from './src/refusal-message.js';
 import { playPcmInRoom } from './src/refusal-playout.js';
@@ -122,7 +131,7 @@ import {
   installCloseGate,
   type ProviderFailover,
 } from './src/provider-fallback.js';
-import { logToolCall } from './src/tool-log.js';
+import { logToolCall, END_CALL_REASONS, reasonToken } from './src/tool-log.js';
 import { callIdFromRoomName, currentCallId } from './src/session-context.js';
 import { extractText } from './src/transcript.js';
 import type {
@@ -538,7 +547,18 @@ export default defineAgent<ProcessUserData>({
     const requestedProvider: RealtimeProvider = webhookMode
       ? 'openai'
       : resolveRealtimeProvider(cfg.realtimeProvider, process.env);
-    const { provider: realtimeProvider, missingKey } = withKeyFallback(requestedProvider, process.env);
+    const keyed = withKeyFallback(requestedProvider, process.env);
+    const missingKey = keyed.missingKey;
+    // #671: GPT-Live never takes a Hebrew call (OpenAI does not state Hebrew).
+    // The web never serves it for Hebrew; this is the worker's own net.
+    const liveHebrew = gptLiveHebrewFallback(keyed.provider, cfg.primaryLanguage);
+    let realtimeProvider: RealtimeProvider = liveHebrew ? 'openai' : keyed.provider;
+    if (liveHebrew) {
+      void remoteLog('agent', 'provider_language_fallback', 'GPT-Live asked for a Hebrew call: the call runs on OpenAI', 'warn', {
+        requested: 'openai_live',
+        language: 'he',
+      });
+    }
     if (missingKey) {
       console.error(`[provider_key_missing] ${requestedProvider} requested but ${missingKey} is not set: falling back to OpenAI`);
       void remoteLog(
@@ -629,7 +649,13 @@ export default defineAgent<ProcessUserData>({
     // The engine that actually takes this call, with its real model id: on
     // every per-call event (Monitoring card, Finance, calls row).
     const engineModelFor = (p: RealtimeProvider): string =>
-      p === 'gemini' ? geminiLiveOptions(cfg, process.env).model : p === 'xai' ? grokOptions(cfg, process.env).model : cfg.model;
+      p === 'gemini'
+        ? geminiLiveOptions(cfg, process.env).model
+        : p === 'xai'
+          ? grokOptions(cfg, process.env).model
+          : p === 'openai_live'
+            ? gptLiveOptions(cfg, process.env).model
+            : cfg.model;
     // Mutable: B's fallback (src/provider-fallback.ts) points it at the
     // provider that really served the call (cost, usage, call_ended).
     const engine: { provider: RealtimeProvider; model: string } = {
@@ -645,7 +671,25 @@ export default defineAgent<ProcessUserData>({
     // One builder for the first model and B's fallback model (same options,
     // the voice given by the caller). The OpenAI model is the call's own
     // (cfg.model) unless the caller names another (a failover, below).
-    const buildRealtimeModel = (rtProvider: RealtimeProvider, voiceName: string, openaiModel: string = cfg.model) => rtProvider === 'gemini'
+    const buildOpenaiModel = (voiceName: string, openaiModel: string) =>
+      new LoggingRealtimeModel(
+        openaiSessionOptions({
+          apiKey,
+          baseURL: REALTIME_CONFIG.apiBase,
+          model: openaiModel,
+          modalities: REALTIME_CONFIG.modalities,
+          voice: voiceName,
+          transcriptionModel: REALTIME_CONFIG.transcriptionModel,
+          profile,
+          mapCtx,
+        }),
+      );
+    const buildRealtimeModel = (rtProvider: RealtimeProvider, voiceName: string, openaiModel: string = cfg.model) => rtProvider === 'openai_live'
+      ? // #671: GPT-Live, the tools through the backend Responses model (delegation 'responses');
+        // its business rules = the account's instructions. `voiceName` is already GPT-Live's
+        // (resolveSessionVoice). May THROW (no key / bad options): the caller falls back (rtModel below).
+        new GPTLiveModel(gptLiveModelOptions(cfg, voiceName, process.env))
+      : rtProvider === 'gemini'
       ? new LoggingGeminiModel({
           ...geminiLiveOptions(cfg, process.env),
           language: geminiMapped.language,
@@ -666,19 +710,23 @@ export default defineAgent<ProcessUserData>({
             ...(grokMapped.turnDetection ? { turnDetection: grokMapped.turnDetection as never } : {}),
             voice: voiceName,
           })
-        : new LoggingRealtimeModel(
-            openaiSessionOptions({
-              apiKey,
-              baseURL: REALTIME_CONFIG.apiBase,
-              model: openaiModel,
-              modalities: REALTIME_CONFIG.modalities,
-              voice: voiceName,
-              transcriptionModel: REALTIME_CONFIG.transcriptionModel,
-              profile,
-              mapCtx,
-            }),
-          );
-    const rtModel = buildRealtimeModel(realtimeProvider, sessionVoice.voice);
+        : buildOpenaiModel(voiceName, openaiModel);
+    // #671 fail open: a GPT-Live model that can't be built → OpenAI on the failover's model (2.1),
+    // the call's provider + records follow, one log line. Every other engine: as before.
+    const rtModel = (() => {
+      if (realtimeProvider !== 'openai_live') return buildRealtimeModel(realtimeProvider, sessionVoice.voice);
+      try {
+        return buildRealtimeModel('openai_live', sessionVoice.voice);
+      } catch (e) {
+        const model = createFailoverOpenaiModel({ storedModel: cfg.model, engineModelFor, remoteLog }).openaiModel();
+        void remoteLog('agent', 'gpt_live_build_failed', `GPT-Live could not start (${(e as Error)?.name ?? 'Error'}): the call runs on OpenAI ${model}`, 'error', { model });
+        realtimeProvider = 'openai';
+        engine.provider = 'openai';
+        engine.model = model;
+        // The account's own OpenAI voice (the GPT-Live one may not exist on OpenAI).
+        return buildOpenaiModel(cfg.voice || FALLBACK_DEFAULT_VOICE.openai, model);
+      }
+    })();
 
     void remoteLog(
       'agent',
@@ -1124,7 +1172,8 @@ export default defineAgent<ProcessUserData>({
           durationSeconds: (Date.now() - sessionStartedAt) / 1000,
           engine,
           // + the owner recap's "to check" lines (omitted when none).
-          extras: withUnconfirmedWrites(callEndExtras(reached, cfg.connectorRoute), unconfirmedWrites?.list()),
+          // #671: a call GPT-Live SERVED (engine.provider after any failover) → the recap states the caller's side only.
+          extras: withGptLiveRecap(withUnconfirmedWrites(callEndExtras(reached, cfg.connectorRoute), unconfirmedWrites?.list()), engine.provider),
         },
         { postCallEnd, postVoiceTestEnd },
       );
@@ -1449,7 +1498,8 @@ export default defineAgent<ProcessUserData>({
       ...END_CALL_SPEC,
       execute: async ({ reason }) => {
         logToolCall('end_call', { reason });
-        const r = (reason ?? 'llm_end').trim() || 'llm_end';
+        // A closed token (src/tool-log.ts reasonToken): the model's free text never reaches auto_hangup.
+        const r = reasonToken(reason, END_CALL_REASONS, 'llm_end');
         // Don't close immediately — the LLM emits the tool call AT THE
         // SAME TIME as the goodbye audio. Wait for the agent state to
         // transition out of "speaking" (audio actually streamed), then
@@ -1957,6 +2007,11 @@ export default defineAgent<ProcessUserData>({
         await session.start({
           agent,
           room: ctx.room,
+          // Nothing uploaded to LiveKit Cloud: no audio, transcript, logs or
+          // traces, whatever the project's default (the SDK's
+          // resolveRecordingOptions(false) = all off; no cloud tracer, so no
+          // OTel log export either).
+          record: false,
           // textEnabled: false for every origin (src/text-input.ts): no typed
           // user turns. Output options are not passed (SDK defaults kept).
           inputOptions: roomInputOptions(

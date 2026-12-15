@@ -52,6 +52,8 @@ export const PROVIDER_KEY_ENV: Record<RealtimeProvider, string> = {
   openai: 'OPENAI_API_KEY',
   gemini: 'GOOGLE_API_KEY',
   xai: 'XAI_API_KEY',
+  // #671: GPT-Live bills the OpenAI account.
+  openai_live: 'OPENAI_API_KEY',
 };
 
 /**
@@ -63,6 +65,8 @@ export const FALLBACK_DEFAULT_VOICE: Record<RealtimeProvider, string> = {
   openai: 'marin',
   xai: 'eve',
   gemini: 'Kore',
+  // #671: GPT-Live's default (a failover never goes TO it: see fallbackProviderFor).
+  openai_live: 'marin',
 };
 
 export function providerConfigured(p: RealtimeProvider, env: Env = process.env): boolean {
@@ -71,7 +75,8 @@ export function providerConfigured(p: RealtimeProvider, env: Env = process.env):
 
 /**
  * The provider a call falls back to when `failed` refuses, or null:
- * xai → openai, gemini → openai, openai → xai (only when xAI is configured).
+ * xai → openai, gemini → openai, openai_live (GPT-Live, #671) → openai,
+ * openai → xai (only when xAI is configured).
  * BYO external-brain mode (webhookMode) relies on OpenAI's create_response:
  * no fallback there.
  */
