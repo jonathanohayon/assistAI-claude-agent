@@ -4,10 +4,16 @@
  * agent.ts (which cannot be imported in a test: it starts the worker) so the
  * POSTED shape can be pinned and its console mirror checked.
  *
- * What is POSTED is unchanged: the web stores the tenant's own caller number.
+ * No raw room name in what is POSTED either (a SIP room name embeds the
+ * caller's number): the message says `room=<call id>`, the metadata carries
+ * safeRoomName() (digits masked, the prefixes the web classifies by kept).
+ * call_ended's message shows the caller's last 4 digits; its metadata keeps
+ * `fromNumber`, which the web hashes at ingestion (its lib/event-pii.ts).
  * The console copy is scrubbed by remoteLog (src/console-scrub.ts).
  */
 
+import { maskPhoneTail, safeRoomName } from './console-scrub.js';
+import { callIdFromRoomName } from './session-context.js';
 import type { SessionOrigin } from './types.js';
 
 export interface CallEvent {
@@ -25,8 +31,8 @@ export interface RoomDiag {
 /** latency:connect_phases */
 export function connectPhasesEvent(phases: Record<string, number>, totalMs: number, room: RoomDiag): CallEvent {
   return {
-    message: `Connect breakdown · ${Object.entries(phases).map(([k, v]) => `${k}=${v}ms`).join(' · ')} · room=${room.name}`,
-    metadata: { phases, totalMs, room },
+    message: `Connect breakdown · ${Object.entries(phases).map(([k, v]) => `${k}=${v}ms`).join(' · ')} · room=${room.name ? callIdFromRoomName(room.name) : '?'}`,
+    metadata: { phases, totalMs, room: { ...room, name: safeRoomName(room.name) } },
   };
 }
 
@@ -43,7 +49,7 @@ export function originLabel(origin: SessionOrigin): string {
 export function callStartedEvent(origin: SessionOrigin, roomName: string | undefined): CallEvent {
   return {
     message: `Session démarrée — ${originLabel(origin)}`,
-    metadata: { origin, roomName },
+    metadata: { origin, roomName: safeRoomName(roomName) },
   };
 }
 
@@ -55,7 +61,7 @@ export function callEndedEvent(p: {
   engine: unknown;
 }): CallEvent {
   return {
-    message: `Appel terminé · ${p.transcriptEntries} entries · from=${p.fromNumber || '?'} to=${p.toNumber || '?'}`,
+    message: `Appel terminé · ${p.transcriptEntries} entries · from=${p.fromNumber ? (maskPhoneTail(p.fromNumber) as string) : '?'} to=${p.toNumber || '?'}`,
     metadata: {
       transcriptEntries: p.transcriptEntries,
       fromNumber: p.fromNumber,

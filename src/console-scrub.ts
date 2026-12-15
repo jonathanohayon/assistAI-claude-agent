@@ -98,9 +98,50 @@ export function maskPhoneLike(text: string): string {
   return text.replace(PHONE_LIKE_RE, (m) => maskPhoneTail(m) as string);
 }
 
+/**
+ * A LiveKit room name safe to log or POST: every run of 7+ digits not glued
+ * to a letter or digit (a SIP room name embeds the caller's number:
+ * "call-_+1555…_xyz") → "…<last 4 digits>". A hex id is left alone.
+ * The prefixes the web classifies by (livetest-, callme__, campaign__) and the
+ * random suffix stay, so the name still tells one call from another.
+ */
+export function safeRoomName(name: string | undefined): string | undefined {
+  return name === undefined ? undefined : name.replace(/(?<![0-9A-Za-z])\+?\d{7,}(?![0-9A-Za-z])/g, (m) => maskPhoneTail(m) as string);
+}
+
+/**
+ * The POSTED copy of an event's metadata: `roomName` and `room.name` through
+ * safeRoomName (the web never receives a raw SIP room name). Everything else
+ * as given (the web hashes caller numbers at ingestion). Never mutates.
+ */
+export function postedMetadata(metadata: Record<string, unknown>): Record<string, unknown> {
+  let out = metadata;
+  for (const k of ROOM_NAME_KEYS) {
+    const v = out[k];
+    if (typeof v === 'string') out = { ...out, [k]: safeRoomName(v) };
+  }
+  const room = out['room'];
+  if (isPlainObject(room) && typeof room['name'] === 'string') out = { ...out, room: { ...room, name: safeRoomName(room['name']) } };
+  return out;
+}
+
+/** `room=<name>` in a POSTED message → `room=<safeRoomName>`. */
+export function scrubRoomNamesInText(text: string): string {
+  return text.replace(/\broom=(\S+)/g, (_m, name: string) => `room=${safeRoomName(name)}`);
+}
+
+/** A provider error text: the raw room name → its call id, then the phone-like net. */
+export function scrubRoomFromText(text: string, roomName: string): string {
+  const t = roomName ? text.split(roomName).join(callIdFromRoomName(roomName)) : text;
+  return maskPhoneLike(t);
+}
+
 /** `room=<name>` in a message → `room=<call id>`; then the phone-like net. */
 export function scrubConsoleText(text: string): string {
-  return maskPhoneLike(text.replace(/\broom=(\S+)/g, (_m, name: string) => `room=${callIdFromRoomName(name)}`));
+  // A call id already (connect_phases says room=<call id>) stays as is.
+  return maskPhoneLike(
+    text.replace(/\broom=(\S+)/g, (_m, name: string) => `room=${/^[0-9a-f]{16}$/.test(name) ? name : callIdFromRoomName(name)}`),
+  );
 }
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
@@ -114,7 +155,8 @@ function scrubValue(key: string | null, parentKey: string | null, v: unknown, se
     if (BUSINESS_NUMBER_KEYS.has(key)) return v;
     if (CALLER_NUMBER_KEYS.has(key)) return typeof v === 'object' && v !== null ? '[redacted]' : maskPhoneTail(v);
     if (ROOM_NAME_KEYS.has(key) || (key === 'name' && parentKey === 'room')) {
-      return typeof v === 'string' && v ? callIdFromRoomName(v) : v;
+      // Already masked by safeRoomName (the call lifecycle events): shown as is.
+      return typeof v === 'string' && v ? (v === safeRoomName(v) && v.includes('…') ? v : callIdFromRoomName(v)) : v;
     }
     if (CALLER_NAME_KEYS.has(key)) return v === null || v === undefined || v === '' ? v : '[redacted]';
     if (CALLER_TEXT_KEYS.has(key)) return v === null || v === undefined ? v : `[redacted ${textLength(v)} chars]`;
