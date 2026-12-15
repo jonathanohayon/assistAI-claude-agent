@@ -1,6 +1,12 @@
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config as loadDotenv } from 'dotenv';
+import { installPiiStdoutFilter } from './src/pii-stdout-filter.js';
+
+// No conversation text in stdout from the LiveKit SDK's own logger (its
+// `lk.pii.*` fields: tool arguments, transcripts). Before anything logs; every
+// job process loads this file too (src/pii-stdout-filter.ts).
+installPiiStdoutFilter();
 
 // Single source of truth: load the project's .env.local from the repo root.
 loadDotenv({
@@ -125,7 +131,7 @@ import {
   installCloseGate,
   type ProviderFailover,
 } from './src/provider-fallback.js';
-import { logToolCall } from './src/tool-log.js';
+import { logToolCall, END_CALL_REASONS, reasonToken } from './src/tool-log.js';
 import { callIdFromRoomName, currentCallId } from './src/session-context.js';
 import { extractText } from './src/transcript.js';
 import type {
@@ -1503,7 +1509,8 @@ export default defineAgent<ProcessUserData>({
       ...END_CALL_SPEC,
       execute: async ({ reason }) => {
         logToolCall('end_call', { reason });
-        const r = (reason ?? 'llm_end').trim() || 'llm_end';
+        // A closed token (src/tool-log.ts reasonToken): the model's free text never reaches auto_hangup.
+        const r = reasonToken(reason, END_CALL_REASONS, 'llm_end');
         // Don't close immediately — the LLM emits the tool call AT THE
         // SAME TIME as the goodbye audio. Wait for the agent state to
         // transition out of "speaking" (audio actually streamed), then
@@ -2011,6 +2018,11 @@ export default defineAgent<ProcessUserData>({
         await session.start({
           agent,
           room: ctx.room,
+          // Nothing uploaded to LiveKit Cloud: no audio, transcript, logs or
+          // traces, whatever the project's default (the SDK's
+          // resolveRecordingOptions(false) = all off; no cloud tracer, so no
+          // OTel log export either).
+          record: false,
           // textEnabled: false for every origin (src/text-input.ts): no typed
           // user turns. Output options are not passed (SDK defaults kept).
           inputOptions: roomInputOptions(
