@@ -24,10 +24,10 @@ import { format } from 'node:util';
 
 import { initializeLogger, log } from '@livekit/agents';
 
-import { knownTemplates, scanSdkLogCalls } from '../scripts/sdk-log-scan.js';
+import { DRIFT_INSTRUCTION, driftMessage, knownTemplates, loggedKeys, scanSdkLogCalls } from '../scripts/sdk-log-scan.js';
 import { consoleMirrorArgs } from '../src/console-scrub.js';
 import { SDK_UNKNOWN_MSG, SDK_VALUE_MAX_CHARS, createLineFilter, stripPiiFromChunk, stripPiiFromLine } from '../src/pii-stdout-filter.js';
-import { SDK_LOG_TEMPLATES } from '../src/sdk-log-templates.js';
+import { SDK_LOGGED_KEYS, SDK_LOG_TEMPLATES } from '../src/sdk-log-templates.js';
 
 const CALLER = 'planted-caller-words-4471';
 const AGENT = 'planted-agent-words-4472';
@@ -215,10 +215,26 @@ async function main() {
 
   // ── 7. Drift guard ────────────────────────────────────────────────────
   const nodeModules = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'node_modules');
-  const scanned = knownTemplates(scanSdkLogCalls(nodeModules));
-  assert.ok(scanned.length > 500, `scan sees the SDK (${scanned.length} templates)`);
-  assert.deepEqual([...SDK_LOG_TEMPLATES].sort(), scanned, 'src/sdk-log-templates.ts = the installed SDK: run `npx tsx scripts/sdk-log-scan.ts --write`');
-  ok(`drift: the generated template list matches the installed SDK (${scanned.length} templates)`);
+  const calls = scanSdkLogCalls(nodeModules);
+  const scanned = { templates: knownTemplates(calls), keys: loggedKeys(calls) };
+  assert.ok(scanned.templates.length > 500 && scanned.keys.length > 200, `scan sees the SDK (${scanned.templates.length} templates, ${scanned.keys.length} keys)`);
+  const drift = driftMessage(scanned, { templates: SDK_LOG_TEMPLATES, keys: SDK_LOGGED_KEYS });
+  assert.equal(drift, null, drift ?? '');
+  // A simulated drift (a new SDK key + a new template, one template gone) prints the instruction verbatim.
+  const simulated = driftMessage(
+    { templates: [...scanned.templates.slice(1), 'a new sdk message'], keys: [...scanned.keys, 'lk.new_field'] },
+    { templates: SDK_LOG_TEMPLATES, keys: SDK_LOGGED_KEYS },
+  );
+  assert.ok(simulated, 'a drift is reported');
+  assert.equal(
+    simulated.split('\n')[0],
+    'SDK log surface changed: run `npx tsx scripts/sdk-log-scan.ts --write`, then review the diff of new keys / templates in src/sdk-log-templates.ts and SDK_ALLOWED_KEYS before committing',
+  );
+  assert.equal(simulated.split('\n')[0], DRIFT_INSTRUCTION);
+  assert.match(simulated, /new keys: "lk\.new_field"/);
+  assert.match(simulated, /new templates: "a new sdk message"/);
+  assert.match(simulated, new RegExp(`removed templates: ${JSON.stringify(scanned.templates[0]).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+  ok(`drift: the generated lists match the installed SDK (${scanned.templates.length} templates, ${scanned.keys.length} keys); a simulated drift prints the instruction verbatim + the diff`);
 
   (process.stdout as unknown as { write: typeof realWrite }).write = realWrite;
   console.log(`sdk-log-deny: all assertions passed (${groups} groups)`);

@@ -1,6 +1,7 @@
 // No caller number, SIP room name or caller / client name on the worker's
 // CONSOLE (stdout / stderr). Stored events (POST /api/events) still carry the
-// tenant's own caller number unchanged: only the console copy is scrubbed.
+// caller number in their metadata (the web hashes it at ingestion), but never
+// a raw room name (masked: src/console-scrub.ts safeRoomName).
 //
 // The first commit of this file was a PROBE: it showed a planted number and a
 // planted name DID reach the console (call_started, call_ended, call_metrics,
@@ -22,7 +23,7 @@ const { remoteLog } = await import('../src/remote-log.js');
 const { postCallEnd, recoveryDumpForLog, reportCallEndNotDelivered } = await import('../src/post-call.js');
 const { callEndedEvent, callStartedEvent, connectPhasesEvent } = await import('../src/call-events.js');
 const { callIdFromRoomName } = await import('../src/session-context.js');
-const { maskPhoneLike } = await import('../src/console-scrub.js');
+const { maskPhoneLike, safeRoomName } = await import('../src/console-scrub.js');
 const { urlOrigin } = await import('../src/brain-mode.js');
 
 const PLANTED_NUMBER = '+15550107731';
@@ -87,7 +88,7 @@ const postedEvent = (name: string) => posted.filter((p) => p.body.event === name
 
 // ── remoteLog mirror ───────────────────────────────────────────────────────
 
-test('mirror: caller keys masked on the console, POSTED metadata unchanged', async () => {
+test('mirror: caller keys masked on the console, POSTED metadata unchanged but for the room name', async () => {
   posted = [];
   const metadata = {
     fromNumber: PLANTED_NUMBER,
@@ -116,8 +117,10 @@ test('mirror: caller keys masked on the console, POSTED metadata unchanged', asy
 
   const ev = postedEvent('probe_event');
   assert.equal(ev.length, 1);
-  assert.deepEqual(ev[0]!.body.metadata, metadata, 'posted metadata unchanged');
-  assert.ok(ev[0]!.body.message.includes(`from=${PLANTED_NUMBER}`), 'posted message unchanged');
+  // Posted: unchanged (the web hashes caller numbers at ingestion), but never a raw room name.
+  assert.deepEqual(ev[0]!.body.metadata, { ...metadata, roomName: safeRoomName(ROOM) }, 'posted metadata: only the room name masked');
+  assert.ok(ev[0]!.body.message.includes(`from=${PLANTED_NUMBER}`), 'posted message: from= as before');
+  assert.ok(ev[0]!.body.message.includes(`room=${safeRoomName(ROOM)}`) && !JSON.stringify(ev[0]!.body).includes(ROOM), 'no raw room name posted');
 });
 
 test('mirror: UUIDs, decimals and short numbers are left alone', () => {
@@ -128,7 +131,7 @@ test('mirror: UUIDs, decimals and short numbers are left alone', () => {
 
 // ── call lifecycle events (builders from agent.ts) ─────────────────────────
 
-test('connect_phases: console shows the call id, the posted event keeps the room name', async () => {
+test('connect_phases: console + posted message show the call id, the posted room name is masked', async () => {
   posted = [];
   const room = { sid: 'RM_mock', name: ROOM, serverUrl: 'wss://lk.invalid', remoteParticipantCount: 1 };
   const e = connectPhasesEvent({ jobEntry: 0, ctxConnectReturned: 120 }, 120, room);
@@ -136,11 +139,11 @@ test('connect_phases: console shows the call id, the posted event keeps the room
   assertNoCallerData(out);
   assert.ok(out.includes(`room=${callIdFromRoomName(ROOM)}`));
   const p = postedEvent('connect_phases')[0]!;
-  assert.equal(p.body.message, `Connect breakdown · jobEntry=0ms · ctxConnectReturned=120ms · room=${ROOM}`);
-  assert.deepEqual(p.body.metadata, { phases: { jobEntry: 0, ctxConnectReturned: 120 }, totalMs: 120, room });
+  assert.equal(p.body.message, `Connect breakdown · jobEntry=0ms · ctxConnectReturned=120ms · room=${callIdFromRoomName(ROOM)}`);
+  assert.deepEqual(p.body.metadata, { phases: { jobEntry: 0, ctxConnectReturned: 120 }, totalMs: 120, room: { ...room, name: safeRoomName(ROOM) } });
 });
 
-test('call_started: no room name on the console, posted unchanged', async () => {
+test('call_started: no room name on the console, the posted one masked', async () => {
   posted = [];
   const origin = { kind: 'sip' as const, calledNumber: BUSINESS, channel: 'pstn' as const };
   const e = callStartedEvent(origin, ROOM);
@@ -149,10 +152,11 @@ test('call_started: no room name on the console, posted unchanged', async () => 
   assert.ok(out.includes(BUSINESS), 'the business line stays readable');
   const p = postedEvent('call_started')[0]!;
   assert.equal(p.body.message, `Session démarrée — SIP ${BUSINESS}`);
-  assert.deepEqual(p.body.metadata, { origin, roomName: ROOM });
+  assert.deepEqual(p.body.metadata, { origin, roomName: safeRoomName(ROOM) });
+  assert.equal(safeRoomName(ROOM), 'call-_…7731_mockRoomX');
 });
 
-test('call_ended: from=…7731 on the console, posted unchanged', async () => {
+test('call_ended: from=…7731 on the console and in the posted message; posted metadata unchanged', async () => {
   posted = [];
   const engine = { provider: 'openai', model: 'mock-model' };
   const e = callEndedEvent({ transcriptEntries: 4, fromNumber: PLANTED_NUMBER, toNumber: BUSINESS, engine });
@@ -163,7 +167,7 @@ test('call_ended: from=…7731 on the console, posted unchanged', async () => {
   assert.ok(out.includes(`"toNumber":"${BUSINESS}"`));
   assert.ok(out.includes(`"fromNumber":"${TAIL}"`));
   const p = postedEvent('call_ended')[0]!;
-  assert.equal(p.body.message, `Appel terminé · 4 entries · from=${PLANTED_NUMBER} to=${BUSINESS}`);
+  assert.equal(p.body.message, `Appel terminé · 4 entries · from=${TAIL} to=${BUSINESS}`);
   assert.deepEqual(p.body.metadata, { transcriptEntries: 4, fromNumber: PLANTED_NUMBER, toNumber: BUSINESS, engine });
 });
 
