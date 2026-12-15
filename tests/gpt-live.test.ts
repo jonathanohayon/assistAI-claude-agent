@@ -9,6 +9,7 @@
 //   6. Refusals: the owner recordings of GPT-Live are OpenAI's files; the neutral ones unchanged.
 //   7. The recap flag: on a GPT-Live call only; every other end payload byte-identical.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import { gptLiveHebrewFallback, gptLiveModelOptions, gptLiveRecapExtra, withGptLiveRecap } from '../src/gpt-live.js';
 import { buildCallEndPayload } from '../src/post-call.js';
@@ -103,5 +104,19 @@ const live = buildCallEndPayload({ ...base, engine: { provider: 'openai_live', m
 assert.equal((live as { recapCallerOnly?: boolean }).recapCallerOnly, true);
 assert.deepEqual(live.transcript, base.transcript, 'the stored transcript stays whole');
 ok('recap flag: GPT-Live calls only; other engines\' extras and payloads byte-identical; the transcript whole');
+
+// ── 8. Privacy (#107) holds for GPT-Live: ONE session.start for every engine, with record: false ──
+{
+  const agentSrc = readFileSync(new URL('../agent.ts', import.meta.url), 'utf8');
+  const starts = agentSrc.match(/await session\.start\(\{/g) ?? [];
+  assert.equal(starts.length, 1, 'one session.start call: the same for GPT-Live and every other engine');
+  assert.match(agentSrc, /await session\.start\(\{\s*agent,\s*room: ctx\.room,[\s\S]{0,400}?record: false,/, 'with record: false');
+  // The GPT-Live branch builds the model, never its own session.
+  assert.ok(!/new voice\.AgentSession\([^)]*GPTLiveModel/.test(agentSrc));
+  assert.equal((agentSrc.match(/new voice\.AgentSession\(/g) ?? []).length, 1, 'one AgentSession for every engine');
+  // The stdout filter is installed first, whatever the engine.
+  assert.ok(agentSrc.indexOf('installPiiStdoutFilter();') > 0);
+  ok('privacy: GPT-Live calls go through the ONE session.start (record: false) and the stdout filter');
+}
 
 console.log(`gpt-live: all assertions passed (${groups} groups)`);
