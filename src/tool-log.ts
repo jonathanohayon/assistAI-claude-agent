@@ -19,7 +19,7 @@ import { DAY_SAID_VALUES, LIST_DAY_SAID_VALUES, WEEKDAY_CODES } from './resolve-
 /** A key is either kept as a short token, only when its value is in an enum, or only when it is a boolean. */
 export type AllowRule = string | { key: string; oneOf: readonly string[] } | { key: string; boolean: true };
 
-const END_CALL_REASONS = [
+export const END_CALL_REASONS = [
   'appointment_booked',
   'appointment_cancelled',
   'appointment_rescheduled',
@@ -30,12 +30,24 @@ const END_CALL_REASONS = [
   'llm_end',
 ] as const;
 
-const TRANSFER_REASONS = [
+export const TRANSFER_REASONS = [
   'caller_asked_for_person',
   'cannot_help',
   'complaint',
   'urgent',
 ] as const;
+
+/**
+ * A tool's free-text `reason` as a CLOSED token for the events and the
+ * console: one of `allowed` (trimmed, as written), the default when empty,
+ * else "other". The model is asked for these values but the schema is a free
+ * string (tools/call-control.ts); a sentence it writes never reaches a log.
+ */
+export function reasonToken(reason: string | null | undefined, allowed: readonly string[], fallback: string): string {
+  const r = (reason ?? '').trim();
+  if (!r) return fallback;
+  return allowed.includes(r) ? r : 'other';
+}
 
 // What the model says the caller said about the day (calendar tools): enum
 // values only, so the line shows whether the model filled them (the
