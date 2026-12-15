@@ -1,0 +1,23 @@
+# Shared setup of every CI job, after actions/checkout:
+#   1. refuse a provider key / credential / non-test APP_URL in the job env
+#      (the runner's own node, before anything is installed);
+#   2. Node 22 (@livekit/agents 1.12 needs >= 22; the Dockerfile's NODE_VERSION)
+#      with the npm cache keyed by package-lock.json;
+#   3. `npm ci` from the lockfile, output through the log wrapper.
+name: ci-setup
+description: Provider-env refusal, Node 22, npm ci from the lockfile
+runs:
+  using: composite
+  steps:
+    - name: Refuse provider keys and credentials
+      shell: bash
+      run: bash scripts/ci/run-logged.sh refuse-provider-env node scripts/ci/refuse-provider-env.mjs
+    - name: Node 22 (npm cache by lockfile hash)
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: "22"
+        cache: npm
+        cache-dependency-path: package-lock.json
+    - name: npm ci (lockfile)
+      shell: bash
+      run: bash scripts/ci/run-logged.sh npm-ci npm ci --no-audit --no-fund
