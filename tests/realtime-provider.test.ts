@@ -54,7 +54,8 @@ assert.equal(he.model, DEFAULT_GEMINI_LIVE_MODEL);
 assert.equal(he.voice, 'Sulafat'); // marin (default, female) -> closest Gemini voice
 assert.equal(he.language, 'he-IL');
 assert.equal(he.apiKey, undefined); // plugin then reads GOOGLE_API_KEY itself
-assert.equal(he.realtimeInputConfig.automaticActivityDetection.silenceDurationMs, 350);
+// Voice v2 (tamara-voice 0.6.0): Google's recommended 500-800 ms; 600 at the default patience.
+assert.equal(he.realtimeInputConfig.automaticActivityDetection.silenceDurationMs, 600);
 assert.equal(he.realtimeInputConfig.automaticActivityDetection.prefixPaddingMs, 150);
 
 assert.equal(geminiLiveOptions({ voice: 'Aoede', primaryLanguage: 'fr' }, {}).voice, 'Aoede');

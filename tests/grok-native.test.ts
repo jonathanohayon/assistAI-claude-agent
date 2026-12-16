@@ -11,6 +11,7 @@ import * as xai from '@livekit/agents-plugin-xai';
 import {
   baseLanguage,
   callLanguage,
+  grokSpeedOption,
   grokTranscriptionOption,
   installGrokReplace,
 } from '../src/grok-native.js';
@@ -45,11 +46,15 @@ type Opts = { _options: { inputAudioTranscription: unknown; speed?: number } };
 const built = (extra: Record<string, unknown>) => new xai.realtime.RealtimeModel({ apiKey: 'test-key', ...extra }) as unknown as Opts;
 assert.deepEqual(built(grokTranscriptionOption(kt))._options.inputAudioTranscription, { keyterms: ['Ashdod'] });
 assert.deepEqual(built(grokTranscriptionOption(he))._options.inputAudioTranscription, { model: 'gpt-4o-mini-transcribe' }, 'plugin default kept');
-for (const [pace, speed] of [['very_slow', 0.85], ['slow', 0.93], ['normal', 1], ['fast', 1.1], ['very_fast', 1.2]] as const) {
+for (const [pace, speed] of [['very_slow', 0.85], ['slow', 0.93], ['fast', 1.1], ['very_fast', 1.2]] as const) {
   const m = mapGrok(resolveVoiceProfile({ pace }), ctx());
   assert.equal(m.speed, speed, pace);
-  assert.equal(built({ speed: m.speed })._options.speed, speed, `${pace}: reaches the plugin`);
+  assert.equal(built(grokSpeedOption(m.speed) as never)._options.speed, speed, `${pace}: reaches the plugin`);
 }
+// The middle stop: no speed from tamara-voice 0.6.0 → no option → the plugin sends none (xAI's default 1.0).
+assert.equal(mapGrok(resolveVoiceProfile({ pace: 'normal' }), ctx()).speed, undefined);
+assert.deepEqual(grokSpeedOption(undefined), {});
+assert.equal(built(grokSpeedOption(undefined) as never)._options.speed, undefined, 'default Grok call: no speed field');
 
 // ── replace + prompt lines: every pronunciation is said one way or the other ──
 const prof = resolveVoiceProfile({ pronunciations: [P('Tamara', 'ta-ma-RA'), P('Saint-Malo', 'sin malo'), P('אשדוד', 'Ashdod')] });
@@ -98,7 +103,7 @@ const agent = readFileSync(new URL('../agent.ts', import.meta.url), 'utf8');
 assert.equal(agent.match(/installGrokReplace\(sess as never, grokNativeFields\.replace\)/g)?.length, 1, 'replace hook');
 assert.equal(agent.match(/const grokNativeFields = grokNative\(profile, mapCtx\);/g)?.length, 1, 'the package decides');
 assert.equal(agent.match(/\.\.\.grokTranscriptionOption\(grokNativeFields\),/g)?.length, 1, 'transcription option on the Grok model');
-assert.equal(agent.match(/speed: grokMapped\.speed,/g)?.length, 1, 'native speed on the Grok model');
+assert.equal(agent.match(/\.\.\.grokSpeedOption\(grokMapped\.speed\),/g)?.length, 1, 'native speed on the Grok model');
 // The fallback's block is built for the fallback engine (Grok → OpenAI gets its pronunciations back as lines).
 assert.equal(agent.match(/instructions: sessionInstructionsWith\(provider, FALLBACK_DEFAULT_VOICE\[provider\]\),/g)?.length, 1);
 

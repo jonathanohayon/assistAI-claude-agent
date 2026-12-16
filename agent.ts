@@ -52,11 +52,13 @@ import { getTtsEngine } from './src/tts/index.js';
 import { makeHoldingLine } from './src/holding-line.js';
 import { closeWithTimeout, createZombieWatch } from './src/realtime-shutdown.js';
 import { withSessionHook } from './src/session-hook.js';
-import { grokTranscriptionOption, installGrokReplace } from './src/grok-native.js';
+import { grokSpeedOption, grokTranscriptionOption, installGrokReplace } from './src/grok-native.js';
 import { servedVoiceGender } from './src/voice-gender.js';
 import type { ClosableSession } from './src/realtime-shutdown.js';
 import {
+  GEMINI_CONTEXT_COMPRESSION,
   geminiLiveOptions,
+  geminiPluginCompression,
   gptLiveOptions,
   grokOptions,
   providerLanguageWarning,
@@ -713,6 +715,8 @@ export default defineAgent<ProcessUserData>({
       : rtProvider === 'gemini'
       ? new LoggingGeminiModel({
           ...geminiLiveOptions(cfg, process.env),
+          // tamara-voice's compression, in the plugin's type (src/realtime-provider.ts).
+          contextWindowCompression: geminiPluginCompression(GEMINI_CONTEXT_COMPRESSION),
           language: geminiMapped.language,
           realtimeInputConfig: {
             // tamara-voice gives the Gemini enums as plain strings with the
@@ -731,7 +735,7 @@ export default defineAgent<ProcessUserData>({
             ...(grokMapped.turnDetection ? { turnDetection: grokMapped.turnDetection as never } : {}),
             ...grokTranscriptionOption(grokNativeFields),
             // v2: the native speed (audio.output.speed), always sent; 1.0 at the middle stop.
-            speed: grokMapped.speed,
+            ...grokSpeedOption(grokMapped.speed),
             voice: voiceName,
           })
         : buildOpenaiModel(voiceName, openaiModel);

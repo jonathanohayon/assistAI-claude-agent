@@ -69,3 +69,13 @@ export function installGrokReplace(sess: GrokSessionLike, replace: Record<string
   sess.on('session_reconnected', send);
 }
 
+
+/**
+ * The native output speed (`audio.output.speed`, xAI range 0.7–1.5) as an
+ * xai.realtime.RealtimeModel option. The xAI plugin passes `speed` through
+ * to the OpenAI-compatible base (realtime_model.js:409, re-sent on every
+ * reconnect), but its options type does not declare it, hence the opaque type.
+ */
+export function grokSpeedOption(speed: number | undefined): object {
+  return speed === undefined ? {} : { speed };
+}

@@ -29,6 +29,7 @@ import {
 import type { RealtimeProvider } from '../src/realtime-provider.js';
 import {
   DEFAULT_VOICE_PROFILE,
+  grokNative,
   mapGemini,
   mapGrok,
   mapOpenAI,
@@ -36,8 +37,9 @@ import {
   profileInstructions,
   resolveVoiceProfile,
 } from '../src/voice-profile.js';
-import { SPEAKING_STYLE_MAX, geminiLiveOptions as tvGeminiLiveOptions } from 'tamara-voice/engine';
-import { DEFAULT_GEMINI_LIVE_MODEL as TV_DEFAULT_GEMINI_LIVE_MODEL } from 'tamara-voice/catalogue';
+import { SPEAKING_STYLE_MAX, LEGACY_VAD_BY_LEVEL, PACE_FACTOR, clampSpeed, speedFor, paceStop } from 'tamara-voice/engine';
+import { PREVIOUS_GEMINI_LIVE_MODEL } from 'tamara-voice/catalogue';
+import type { VoiceProfile, MapContext } from '../src/voice-profile.js';
 
 type Env = Record<string, string | undefined>;
 
@@ -68,21 +70,120 @@ function contexts() {
 }
 const CTX = contexts();
 
-// Voice v2: the worker's Gemini default model is gemini-4-live
-// (src/realtime-provider.ts). computeCases runs twice: with the worker's
-// Gemini options (the run of record) and with tamara-voice v0.5.0's own
-// (the legacy view, which must equal main's fixture as before).
-type GeminiImpl = { options: typeof geminiLiveOptions; defaultModel: string };
-const WORKER_GEMINI: GeminiImpl = { options: geminiLiveOptions, defaultModel: DEFAULT_GEMINI_LIVE_MODEL };
-const LEGACY_GEMINI: GeminiImpl = { options: tvGeminiLiveOptions, defaultModel: TV_DEFAULT_GEMINI_LIVE_MODEL };
+// ── Voice v2 (tamara-voice 0.6.0): the EXACT list of changed fields ──
+// computeCases runs twice. 'v060' = the installed package as the worker calls
+// it. 'v050' = the same outputs with ONLY the listed v2 fields put back to
+// their v0.5.0 values (the reverse of each documented change), and the
+// v0.5.0 instruction block (legacyProfileInstructions, verbatim). The 'v050'
+// view must equal main's fixture byte for byte, so nothing else changed.
+// The changed fields:
+//  - mapOpenAI: turnDetection.prefix_padding_ms (300 at every level, VP Q1) and
+//    speed (the stop's band speed, clamped into [0.9, 1.1]);
+//  - mapGemini: automaticActivityDetection.silenceDurationMs (GEMINI_VAD_BY_LEVEL);
+//  - mapGrok: speed (native, stops 0 / 1 / 3 / 4 only);
+//  - geminiLiveOptions: model (gemini-4-live unless GEMINI_LIVE_MODEL is set),
+//    the default silence (600), contextWindowCompression (new);
+//  - DEFAULT_GEMINI_LIVE_MODEL;
+//  - resolveVoiceProfile: pace accepts the 5 stops (very_slow / very_fast);
+//  - profileInstructions: the pace line, the lock line(s), and on Grok the
+//    pronunciations grokNative sends as `replace` (checked line by line below).
+type View = 'v060' | 'v050';
+const OLD_PACES = ['slow', 'normal', 'fast'];
+const legacyLevel = (p: VoiceProfile) => LEGACY_VAD_BY_LEVEL[p.turnSensitivity] ?? LEGACY_VAD_BY_LEVEL[3]!;
+function oaView(view: View, p: VoiceProfile, ctx: MapContext) {
+  const o = mapOpenAI(p, ctx);
+  if (view === 'v060') return o;
+  const td = { ...o.turnDetection };
+  if (td['type'] === 'server_vad') td['prefix_padding_ms'] = legacyLevel(p).prefixMs;
+  const pace = (OLD_PACES.includes(p.pace) ? p.pace : 'normal') as keyof typeof PACE_FACTOR;
+  return { ...o, turnDetection: td, speed: clampSpeed(ctx.speed * PACE_FACTOR[pace]) };
+}
+function gemView(view: View, p: VoiceProfile, ctx: MapContext) {
+  const g = mapGemini(p, ctx);
+  if (view === 'v060') return g;
+  return { ...g, automaticActivityDetection: { ...g.automaticActivityDetection, silenceDurationMs: legacyLevel(p).silenceMs } };
+}
+function grokView(view: View, p: VoiceProfile, ctx: MapContext) {
+  const g = mapGrok(p, ctx);
+  if (view === 'v060') return g;
+  const { speed: _speed, ...rest } = g;
+  return rest;
+}
+function glView(view: View, cfg: Parameters<typeof geminiLiveOptions>[0], env: Env) {
+  const o = geminiLiveOptions(cfg, env);
+  if (view === 'v060') return o;
+  const { contextWindowCompression: _c, ...rest } = o;
+  return {
+    ...rest,
+    model: env['GEMINI_LIVE_MODEL']?.trim() ? o.model : PREVIOUS_GEMINI_LIVE_MODEL,
+    realtimeInputConfig: {
+      automaticActivityDetection: { ...o.realtimeInputConfig.automaticActivityDetection, silenceDurationMs: 350 },
+    },
+  };
+}
+function resolveView(view: View, raw: unknown) {
+  const r = resolveVoiceProfile(raw);
+  return view === 'v060' || OLD_PACES.includes(r.pace) ? r : { ...r, pace: 'normal' };
+}
+/** tamara-voice v0.5.0's profileInstructions, verbatim (the oracle; the 'v050' view proves it). */
+const LEGACY_LANG_NAME: Record<string, string> = { fr: 'French', he: 'Hebrew', en: 'English' };
+const legacyLanguage = (p: VoiceProfile, ctx: MapContext) => (p.languageHint !== 'auto' ? p.languageHint : ctx.primaryLanguage || 'fr');
+function legacyProfileInstructions(p: VoiceProfile, provider: RealtimeProvider, ctx: MapContext): string {
+  const lines: string[] = [];
+  if (provider !== 'openai' && p.pace !== 'normal') {
+    lines.push(p.pace === 'slow' ? '- Speak slowly and clearly.' : '- Speak at a brisk, efficient pace.');
+  }
+  if (!p.fillers) lines.push('- Never use filler phrases ("let me check", "one moment"): answer directly.');
+  if (p.speakingStyle.trim()) lines.push(`- Style: ${p.speakingStyle.trim()}`);
+  if (p.languageLock) {
+    const l = legacyLanguage(p, ctx);
+    lines.push(`- Always answer in ${LEGACY_LANG_NAME[l] ?? l}, even if the caller switches language.`);
+  }
+  if (p.keyTerms.length) lines.push(`- Key terms (recognise and spell exactly): ${p.keyTerms.join(', ')}`);
+  if (p.pronunciations.length) {
+    lines.push('- Pronunciation:');
+    for (const x of p.pronunciations) lines.push(`  - "${x.term}" is pronounced "${x.sayAs}"`);
+  }
+  return lines.length ? `### Voice profile\n${lines.join('\n')}` : '';
+}
+const instrView = (view: View, p: VoiceProfile, provider: RealtimeProvider, ctx: MapContext) =>
+  view === 'v060' ? profileInstructions(p, provider, ctx) : legacyProfileInstructions(p, provider, ctx);
 
-function computeCases(gemini: GeminiImpl = WORKER_GEMINI): Record<string, string> {
+/** The lines a v2 block may change (pace, lock, Grok's replaced pronunciations), removed from both blocks. */
+function stripV2(block: string, p: VoiceProfile, provider: RealtimeProvider, ctx: MapContext, which: 'new' | 'old'): string[] {
+  const lines = block ? block.split('\n').slice(1) : [];
+  const pace = speedFor(provider, paceStop(p.pace), legacyLanguage(p, ctx)).sentence;
+  const out: string[] = [];
+  let inLock = false;
+  for (const l of lines) {
+    if (which === 'old') {
+      if (l === '- Speak slowly and clearly.' || l === '- Speak at a brisk, efficient pace.') continue;
+      if (l.startsWith('- Always answer in ')) continue;
+    } else {
+      // A call language outside fr / en / he keeps v0.5.0's lock line (removed on both sides).
+      if (l.startsWith('- Always answer in ')) continue;
+      if (pace && l === `- ${pace}`) continue;
+      if (/^- (Langue :|Language:|שפה:)/.test(l)) {
+        inLock = true;
+        continue;
+      }
+      if (inLock && l.startsWith('  - ') && !l.includes(' is pronounced ')) continue;
+      inLock = false;
+      if (l.startsWith('- RESPOND IN ')) continue;
+    }
+    out.push(l);
+  }
+  // Pronunciations: compare as a set of entries (Grok sends some as `replace`).
+  return out.filter((l) => !l.includes(' is pronounced ') && l !== '- Pronunciation:');
+}
+
+function computeCases(view: View = 'v060'): Record<string, string> {
   const cases: Record<string, string> = {};
 
   // ── Catalogue constants ──
   cases['const|DEFAULT_VOICE_PROFILE'] = sha(DEFAULT_VOICE_PROFILE);
   cases['const|gemini'] = sha({
-    DEFAULT_GEMINI_LIVE_MODEL: gemini.defaultModel,
+    DEFAULT_GEMINI_LIVE_MODEL: view === 'v060' ? DEFAULT_GEMINI_LIVE_MODEL : PREVIOUS_GEMINI_LIVE_MODEL,
     DEFAULT_GEMINI_VOICE,
     DEFAULT_GEMINI_MALE_VOICE,
     GEMINI_VOICES: [...GEMINI_VOICES],
@@ -131,7 +232,7 @@ function computeCases(gemini: GeminiImpl = WORKER_GEMINI): Record<string, string
     reasoningBad: { openaiReasoning: 'xhigh' },
     grokBad: { grokReasoning: 'low' },
   };
-  for (const [name, raw] of Object.entries(raws)) cases[`resolve|${name}`] = sha(resolveVoiceProfile(raw));
+  for (const [name, raw] of Object.entries(raws)) cases[`resolve|${name}`] = sha(resolveView(view, raw));
 
   // ── Engine maps: sensitivity × barge-in × pace × turn mode × eagerness,
   //    each case hashing noise × reasoning × grok reasoning × every context ──
@@ -158,7 +259,7 @@ function computeCases(gemini: GeminiImpl = WORKER_GEMINI): Record<string, string
                       grokReasoning,
                     };
                     outs.push(mapSession(p));
-                    for (const ctx of CTX) outs.push(mapOpenAI(p, ctx), mapGemini(p, ctx), mapGrok(p, ctx));
+                    for (const ctx of CTX) outs.push(oaView(view, p, ctx), gemView(view, p, ctx), grokView(view, p, ctx));
                   }
                 }
               }
@@ -191,7 +292,7 @@ function computeCases(gemini: GeminiImpl = WORKER_GEMINI): Record<string, string
               const outs: unknown[] = [];
               for (const provider of PROVIDERS) {
                 for (const ctx of CTX) {
-                  outs.push(profileInstructions(p, provider, ctx));
+                  outs.push(instrView(view, p, provider, ctx));
                   outs.push(mapOpenAI(p, ctx).transcriptionLanguage, mapGemini(p, ctx).language);
                 }
               }
@@ -261,8 +362,8 @@ function computeCases(gemini: GeminiImpl = WORKER_GEMINI): Record<string, string
   };
   for (const voice of voices) {
     for (const [name, env] of Object.entries(geminiEnvs)) {
-      const outs = LANGS.map((primaryLanguage) => gemini.options({ voice, primaryLanguage }, env));
-      outs.push(gemini.options({ voice }, env));
+      const outs: unknown[] = LANGS.map((primaryLanguage) => glView(view, { voice, primaryLanguage }, env));
+      outs.push(glView(view, { voice }, env));
       cases[`gemini|${langKey(voice)}|${name}`] = sha(outs);
     }
     for (const [name, env] of Object.entries(grokEnvs)) {
@@ -270,14 +371,22 @@ function computeCases(gemini: GeminiImpl = WORKER_GEMINI): Record<string, string
       cases[`grok|${langKey(voice)}|${name}`] = sha([grokOptions({ voice }, env), grokOptions(cfgHe, env)]);
     }
   }
-  cases['gemini|noVoiceKey|none'] = sha(gemini.options({}, {}));
+  cases['gemini|noVoiceKey|none'] = sha(glView(view, {}, {}));
   cases['grok|noVoiceKey|none'] = sha(grokOptions({}, {}));
 
   return cases;
 }
 
-const cases = computeCases(LEGACY_GEMINI);
-const workerCases = computeCases(WORKER_GEMINI);
+const cases = computeCases('v050');
+const v060 = computeCases('v060');
+// The v0.6.0 outputs, pinned (a later package bump shows here first).
+const FIXTURE_V060 = new URL('./fixtures/engine-options-v060.json', import.meta.url);
+if (process.env['CAPTURE_ENGINE_OPTIONS_V060'] === '1') {
+  writeFileSync(FIXTURE_V060, `${JSON.stringify({ cases: v060 }, null, 1)}\n`);
+  console.log(`captured ${Object.keys(v060).length} v0.6.0 cases`);
+}
+const pinnedV060 = JSON.parse(readFileSync(FIXTURE_V060, 'utf8')) as { cases: Record<string, string> };
+assert.deepEqual(v060, pinnedV060.cases, 'v0.6.0 outputs = the pinned fixture');
 
 if (process.env['CAPTURE_ENGINE_OPTIONS_FIXTURE'] === '1') {
   writeFileSync(FIXTURE, `${JSON.stringify({ cases }, null, 1)}\n`);
@@ -316,28 +425,58 @@ if (process.env['CAPTURE_ENGINE_OPTIONS_FIXTURE'] === '1') {
   assert.deepEqual(Object.keys(cases).sort(), Object.keys(main.cases).sort(), 'same case set as main');
   for (const [key, hash] of Object.entries(main.cases)) assert.equal(cases[key], hash, `${key} differs from main`);
   assert.ok(Object.keys(main.cases).length > 1000, 'broad case set');
-  // Gemini 4 Live: the worker's cases differ from the legacy view ONLY on
-  // the Gemini model, and only where no GEMINI_LIVE_MODEL env is set.
-  const geminiChanged = Object.keys(cases).filter((k) => workerCases[k] !== cases[k]).sort();
-  const expectGeminiChanged = Object.keys(cases)
-    .filter((k) => k === 'const|gemini' || (k.startsWith('gemini|') && !/\|(model|all)$/.test(k)))
-    .sort();
-  assert.deepEqual(geminiChanged, expectGeminiChanged, 'Gemini 4 Live changes exactly the Gemini default-model cases');
-  assert.equal(DEFAULT_GEMINI_LIVE_MODEL, 'gemini-4-live');
-  for (const voice of [undefined, 'marin', 'Kore']) {
-    for (const env of [{}, { GEMINI_LIVE_MODEL: '  ' }, { GEMINI_VOICE: 'Puck', GOOGLE_API_KEY: 'k' }] as Env[]) {
-      for (const primaryLanguage of LANGS) {
-        const w = geminiLiveOptions({ voice, primaryLanguage }, env);
-        const l = tvGeminiLiveOptions({ voice, primaryLanguage }, env);
-        assert.equal(w.model, 'gemini-4-live');
-        assert.equal(l.model, TV_DEFAULT_GEMINI_LIVE_MODEL);
-        assert.equal(ser({ ...w, model: 'x' }), ser({ ...l, model: 'x' }), 'only the model differs');
+  // ── v0.6.0: which cases changed (only through the fields listed above) ──
+  const changed = Object.keys(v060).filter((k) => v060[k] !== cases[k]).sort();
+  const family = (k: string) => k.split('|')[0]!;
+  const byFamily: Record<string, number> = {};
+  for (const k of changed) byFamily[family(k)] = (byFamily[family(k)] ?? 0) + 1;
+  const total = (f: string) => Object.keys(v060).filter((k) => family(k) === f).length;
+  // Families that never change: providers, key fallback, reasoning, language warnings, Grok options.
+  for (const f of ['provider', 'keyFallback', 'openaiReasoning', 'langWarning', 'grok']) {
+    assert.equal(byFamily[f] ?? 0, 0, `${f}: unchanged`);
+    assert.ok(total(f) > 0, `${f}: presence control, the family exists`);
+  }
+  assert.deepEqual(changed.filter((k) => family(k) === 'resolve'), ['resolve|paceBad'], 'resolve: only the 5-stop pace');
+  assert.deepEqual(changed.filter((k) => family(k) === 'const'), ['const|gemini'], 'const: only the Gemini model');
+  assert.equal(byFamily['gemini'], total('gemini'), 'every Gemini options case (silence 600, compression)');
+  assert.equal(byFamily['map'], total('map'), 'every engine-map case (OpenAI prefix + band, Gemini silence)');
+  // Instruction cases: changed exactly when the pace is off the middle, the lock is on, or Grok has a pronunciation.
+  const instrChanged = new Set(changed.filter((k) => family(k) === 'instr'));
+  for (const k of Object.keys(v060).filter((x) => family(x) === 'instr')) {
+    const [, , lock, , pace, , terms] = k.split('|');
+    const expect = pace !== 'normal' || lock === 'lock' || terms === 'some';
+    assert.equal(instrChanged.has(k), expect, `${k}: changed iff pace / lock / pronunciation`);
+  }
+  // And line by line: the v0.6.0 block minus its pace / lock lines = the v0.5.0 block minus its own,
+  // and every pronunciation is in the prompt or (Grok) in `replace`.
+  let lineChecks = 0;
+  for (const languageHint of ['auto', 'fr', 'he', 'en'] as const) {
+    for (const languageLock of [false, true]) {
+      for (const pace of ['slow', 'normal', 'fast'] as const) {
+        for (const terms of ['none', 'some'] as const) {
+          const p = {
+            ...DEFAULT_VOICE_PROFILE, languageHint, languageLock, pace, fillers: false, speakingStyle: 'warm',
+            keyTerms: terms === 'some' ? ['Tamara', 'Ashdod'] : [],
+            pronunciations: terms === 'some' ? [{ term: 'Tamara', sayAs: 'ta-MA-ra' }] : [],
+          };
+          for (const provider of PROVIDERS) {
+            for (const ctx of CTX) {
+              const nb = profileInstructions(p, provider, ctx);
+              const ob = legacyProfileInstructions(p, provider, ctx);
+              assert.deepEqual(stripV2(nb, p, provider, ctx, 'new'), stripV2(ob, p, provider, ctx, 'old'), `${provider} ${languageHint} ${pace}`);
+              for (const x of p.pronunciations) {
+                const inPrompt = nb.includes(`"${x.term}" is pronounced "${x.sayAs}"`);
+                const native = grokNative(p, ctx).replace?.[x.term] === x.sayAs;
+                assert.ok(provider === 'xai' ? inPrompt !== native : inPrompt, `${provider}: ${x.term} said once`);
+              }
+              lineChecks++;
+            }
+          }
+        }
       }
     }
   }
-  // The env still wins (presence control: the override reaches the options).
-  assert.equal(geminiLiveOptions({}, { GEMINI_LIVE_MODEL: ' gemini-3.8-live ' }).model, 'gemini-3.8-live');
   const unchanged = Object.keys(main.cases).length - Object.keys(CHANGED_BY_V041).length;
-  console.log(`GEMINI 4 LIVE: ${geminiChanged.length} Gemini default-model cases changed, nothing else`);
-  console.log(`ALL ENGINE-OPTIONS TESTS PASSED (${unchanged} cases byte-identical to main, ${Object.keys(CHANGED_BY_V041).length} changed by v0.4.1)`);
+  console.log(`v0.6.0 changed cases by family: ${JSON.stringify(byFamily)}; ${lineChecks} line-by-line instruction checks`);
+  console.log(`ALL ENGINE-OPTIONS TESTS PASSED (${unchanged} cases byte-identical to main in the v0.5.0 view, ${Object.keys(CHANGED_BY_V041).length} changed by v0.4.1)`);
 }
