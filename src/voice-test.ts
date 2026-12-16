@@ -43,6 +43,18 @@ export function isVoiceTestMaxSeconds(v: unknown): v is number {
   return typeof v === 'number' && Number.isInteger(v) && v >= VOICE_TEST_MIN_SECONDS && v <= VOICE_TEST_MAX_SECONDS;
 }
 
+/**
+ * The product a test is scoped to: a CLOSED enum. Only the exact string
+ * "reception" is a scope (the web's « test what you see » of a reception
+ * draft); anything else (another string, another case, a number, null) is
+ * no scope at all, and the session is exactly today's test.
+ */
+export type VoiceTestScope = 'reception';
+
+export function isVoiceTestScope(v: unknown): v is VoiceTestScope {
+  return v === 'reception';
+}
+
 /** The origin every other part of the call sees: never `voice_test`. */
 export type CallOrigin = Exclude<SessionOrigin, { kind: 'voice_test' }>;
 
@@ -53,16 +65,19 @@ export interface VoiceTestSession {
   profile?: Record<string, unknown>;
   /** The session's cap in seconds, minted by the web (isVoiceTestMaxSeconds). */
   maxSeconds?: number;
+  /** The product the test is scoped to (isVoiceTestScope); absent = today's test. */
+  scope?: VoiceTestScope;
 }
 
-/** Cap on the forwarded JSON `{ connectorId?, profile }`, in UTF-8 bytes, before encoding. */
+/** Cap on the forwarded JSON `{ connectorId?, profile, scope? }`, in UTF-8 bytes, before encoding. */
 export const VOICE_TEST_PARAM_MAX_BYTES = 2048;
 
 /**
  * The `voiceTest` query param the session-config request carries for a test:
- * base64url (RFC 4648 §5, no padding) of `JSON.stringify({ connectorId?, profile })`,
+ * base64url (RFC 4648 §5, no padding) of `JSON.stringify({ connectorId?, profile, scope? })`,
  * connectorId and profile copied verbatim from the participant metadata (set
- * by the web inside our LiveKit token). null (no param: the request is the
+ * by the web inside our LiveKit token); `scope` only when it is "reception"
+ * (last key: a test without scope gives the same bytes as before). null (no param: the request is the
  * plain web call of that userId) when there is no test, the profile is
  * missing / not a plain object, or the JSON is over VOICE_TEST_PARAM_MAX_BYTES. Never throws.
  */
@@ -81,6 +96,7 @@ export function voiceTestConfigParam(voiceTest: VoiceTestSession | null | undefi
     const json = JSON.stringify({
       ...(voiceTest.connectorId ? { connectorId: voiceTest.connectorId } : {}),
       profile,
+      ...(isVoiceTestScope(voiceTest.scope) ? { scope: voiceTest.scope } : {}),
     });
     if (Buffer.byteLength(json, 'utf8') > VOICE_TEST_PARAM_MAX_BYTES) return null;
     return Buffer.from(json, 'utf8').toString('base64url');
@@ -106,6 +122,7 @@ export function splitVoiceTest(detected: SessionOrigin): {
       ...(detected.connectorId ? { connectorId: detected.connectorId } : {}),
       ...(detected.profile ? { profile: detected.profile } : {}),
       ...(isVoiceTestMaxSeconds(detected.maxSeconds) ? { maxSeconds: detected.maxSeconds } : {}),
+      ...(isVoiceTestScope(detected.scope) ? { scope: detected.scope } : {}),
     };
     return { origin, voiceTest };
   } catch {
@@ -117,10 +134,14 @@ export function splitVoiceTest(detected: SessionOrigin): {
 /**
  * The max duration this session runs with: capped at 2 minutes for a test,
  * or at the test's minted `maxSeconds` when it is valid (re-checked here: an
- * invalid value can never lengthen the session).
+ * invalid value can never lengthen the session). A test scoped to the
+ * reception (re-checked: exactly "reception") runs with the account's own
+ * cap, `baseMs` (the profile's maxDurationMs), like a real call: neither the
+ * 2-minute test cap nor a minted maxSeconds applies.
  */
 export function sessionMaxDurationMs(baseMs: number, voiceTest: VoiceTestSession | null): number {
   if (!voiceTest) return baseMs;
+  if (isVoiceTestScope(voiceTest.scope)) return baseMs;
   const testCap = isVoiceTestMaxSeconds(voiceTest.maxSeconds) ? voiceTest.maxSeconds * 1000 : VOICE_TEST_MAX_DURATION_MS;
   return Math.min(baseMs, VOICE_TEST_MAX_DURATION_MS, testCap);
 }
