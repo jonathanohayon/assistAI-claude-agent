@@ -23,6 +23,7 @@ import {
   voice,
 } from '@livekit/agents';
 import * as google from '@livekit/agents-plugin-google';
+import type { ActivityHandling, AutomaticActivityDetection } from '@google/genai';
 import * as openai from '@livekit/agents-plugin-openai';
 import * as xai from '@livekit/agents-plugin-xai';
 // 2026-05-15 : ai-coustics **Quail Voice Focus 2.1 L** comme NR unique.
@@ -119,9 +120,7 @@ import { enterSession, remoteLog } from './src/remote-log.js';
 import { createProviderRefusalReporter } from './src/provider-refusal.js';
 import { createFailoverOpenaiModel } from './src/failover-openai-model.js';
 import { GPTLiveModel } from '@livekit/agents/llm/openai_realtime/gpt_live_model';
-import { gptLiveHebrewFallback, gptLiveModelOptions, gptLiveSeedsGreeting, initialAgentChatCtx, withGptLiveRecap } from './src/gpt-live.js';
-import { grokModelOptions } from './src/grok-connection.js';
-import { geminiModelOptions } from './src/gemini-live.js';
+import { gptLiveHebrewFallback, gptLiveModelOptions, withGptLiveRecap } from './src/gpt-live.js';
 import { openaiSessionOptions } from './src/openai-session-options.js';
 import { createRefusalMessage } from './src/refusal-message.js';
 import { playPcmInRoom } from './src/refusal-playout.js';
@@ -592,9 +591,7 @@ export default defineAgent<ProcessUserData>({
     const LoggingGrokModel = withSessionHook(xai.realtime.RealtimeModel, (sess) => {
       capturedRtSession = sess;
       // xAI reasoning.effort (session.update; default "high"). plugin-xai
-      // 1.9.5 to 1.12.0 does not send it, so we do, only when the profile says "none".
-      // This update reaches the FIRST socket only: the same effort also rides on
-      // the connection URL (grokModelOptions, src/grok-connection.ts), which every reconnect keeps.
+      // 1.9.5 to 1.11.0 does not send it, so we do, only when the profile says "none".
       if (grokMapped.reasoningEffort) {
         sess.sendEvent({ type: 'session.update', session: { reasoning: { effort: grokMapped.reasoningEffort } } } as never);
       }
@@ -696,9 +693,26 @@ export default defineAgent<ProcessUserData>({
         // (resolveSessionVoice). May THROW (no key / bad options): the caller falls back (rtModel below).
         new GPTLiveModel(gptLiveModelOptions(cfg, voiceName, process.env))
       : rtProvider === 'gemini'
-      ? new LoggingGeminiModel(geminiModelOptions(geminiLiveOptions(cfg, process.env), geminiMapped, voiceName))
+      ? new LoggingGeminiModel({
+          ...geminiLiveOptions(cfg, process.env),
+          language: geminiMapped.language,
+          realtimeInputConfig: {
+            // tamara-voice gives the Gemini enums as plain strings with the
+            // exact values of @google/genai's string enums: typed casts only,
+            // no value changes (tests/engine-options.test.ts).
+            automaticActivityDetection: geminiMapped.automaticActivityDetection as AutomaticActivityDetection,
+            ...(geminiMapped.activityHandling
+              ? { activityHandling: geminiMapped.activityHandling as ActivityHandling }
+              : {}),
+          },
+          voice: voiceName,
+        })
       : rtProvider === 'xai'
-        ? new LoggingGrokModel(grokModelOptions(grokOptions(cfg, process.env), grokMapped, voiceName))
+        ? new LoggingGrokModel({
+            ...grokOptions(cfg, process.env),
+            ...(grokMapped.turnDetection ? { turnDetection: grokMapped.turnDetection as never } : {}),
+            voice: voiceName,
+          })
         : buildOpenaiModel(voiceName, openaiModel);
     // #671 fail open: a GPT-Live model that can't be built → OpenAI on the failover's model (2.1),
     // the call's provider + records follow, one log line. Every other engine: as before.
@@ -1577,10 +1591,6 @@ export default defineAgent<ProcessUserData>({
       customGreeting && customGreeting.length > 0
         ? `Commence ta première réponse en prononçant TEXTUELLEMENT, mot pour mot et dans la même langue, la phrase d'accueil ci-dessous (entre triple guillemets). Ne reformule pas, ne paraphrase pas cette phrase. PUIS, dans la même réponse vocale (même tour, sans attendre que l'interlocuteur parle), enchaîne directement avec la PREMIÈRE étape de ton persona/workflow — par exemple poser la question d'ouverture (« comment puis-je vous aider », « quel est votre nom », etc.) si ton persona l'exige. Reste fluide, comme un humain qui se présente et embraye sur sa première question naturellement.\n\nPhrase d'accueil littérale :\n"""\n${customGreeting}\n"""`
         : adminFallback;
-    // GPT-Live only: the account's greeting is seeded word for word as the
-    // session-start developer message (src/gpt-live.ts), not asked through
-    // generateReply. Every other engine: false, today's path.
-    const greetingSeeded = gptLiveSeedsGreeting(realtimeProvider, customGreeting, clientAgentVoice);
 
     // Programmatic language enforcement. gpt-realtime-mini has strong
     // language inertia — once warm on FR, it tends to keep replying FR
@@ -1688,8 +1698,6 @@ export default defineAgent<ProcessUserData>({
         // but no active generation"). An interrupted greeting is instead
         // recovered by the silent-generation watchdog below.
         if (this.superseded()) return;
-        // GPT-Live with a seeded greeting: the model greets from session.start.
-        if (greetingSeeded && activeFailover.provider() === 'openai_live') return;
         if (greetInstructions.length > 0) {
           await this.session.generateReply({
             instructions: greetInstructions,
@@ -1974,8 +1982,7 @@ export default defineAgent<ProcessUserData>({
           PER_CALL_CONTEXT,
         ),
       ),
-      // Empty, except on GPT-Live with a seeded greeting (src/gpt-live.ts).
-      chatCtx: greetingSeeded ? initialAgentChatCtx(realtimeProvider, customGreeting, clientAgentVoice) : llm.ChatContext.empty(),
+      chatCtx: llm.ChatContext.empty(),
       tools: {
         ...calendarTools,
         ...ordersTools,
