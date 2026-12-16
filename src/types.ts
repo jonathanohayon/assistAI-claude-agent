@@ -245,9 +245,6 @@ export type SessionOrigin =
       connectorId?: string;
       profile?: Record<string, unknown>;
       maxSeconds?: number;
-      // Exactly 'reception' (a closed enum, src/voice-test.ts isVoiceTestScope):
-      // the test runs with the account's own cap; forwarded to the web.
-      scope?: 'reception';
     }
   | { kind: 'unknown' };
 
