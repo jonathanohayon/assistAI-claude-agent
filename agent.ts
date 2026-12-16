@@ -103,7 +103,6 @@ import {
 import { toIsraeliLocal } from './src/phone.js';
 import { postCallEnd, postCampaignResult, postVoiceTestEnd } from './src/post-call.js';
 import {
-  inboundTestEndOf,
   maxDurationReached,
   sendInboundCallEnd,
   sessionMaxDurationMs,
@@ -1129,9 +1128,8 @@ export default defineAgent<ProcessUserData>({
     // ── End-of-call recap ───────────────────────────────────────────────
     /**
      * Déclenche le pipeline post-appel selon l'origine : campagne →
-     * `/api/agent/campaign-result`, inbound SIP → `/api/calls/end`, test live
-     * réception (web) / voice_test → fin de test marquée (`isTest`, sans
-     * transcript ni recap), test live d'agent sortant → rien.
+     * `/api/agent/campaign-result`, inbound (SIP/web) → `/api/calls/end`,
+     * test live → rien.
      *
      * Contrat :
      *   - Idempotent : le flag `recapSent` garantit un seul envoi même si
@@ -1164,11 +1162,10 @@ export default defineAgent<ProcessUserData>({
       const reached = clientAgentReach.reached;
       const reachLine = clientAgentReachLogLine(reached, cfg.connectorRoute);
       if (reachLine) console.log(reachLine);
-      // A voice_test or the dashboard's live test (origin 'web') sends one
-      // marked test end (no transcript, no recap; the minutes count); every
-      // other call sends exactly the postCallEnd it sent before.
+      // A voice_test sends one marked test end (no transcript, no recap);
+      // every other call sends exactly the postCallEnd it sent before.
       await sendInboundCallEnd(
-        inboundTestEndOf(origin, voiceTest),
+        voiceTest,
         {
           transcript,
           fromNumber,
