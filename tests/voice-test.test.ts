@@ -177,7 +177,9 @@ function ctxWith(metadata: string | undefined, roomName = 'room-mock') {
   ok('voice_test end sent with an empty transcript; connectorId only when present');
 }
 {
-  // A web call: byte-identical to today (same postCallEnd arguments, same body).
+  // Not a test (sendInboundCallEnd(null, …): a phone call; since the live-test
+  // change a web origin ends as a test, tests/web-live-test-end.test.ts):
+  // byte-identical to before (same postCallEnd arguments, same body).
   const args: unknown[][] = [];
   const a = {
     transcript: TRANSCRIPT,
@@ -191,7 +193,7 @@ function ctxWith(metadata: string | undefined, roomName = 'room-mock') {
   };
   await sendInboundCallEnd(null, a, {
     postCallEnd: async (...x) => void args.push(x),
-    postVoiceTestEnd: async () => assert.fail('a web call never sends a test end'),
+    postVoiceTestEnd: async () => assert.fail('a non-test end never sends a test end'),
   });
   assert.deepEqual(args, [[TRANSCRIPT, '', '', USER, undefined, 42.4, ENGINE, undefined]]);
 
@@ -209,7 +211,7 @@ function ctxWith(metadata: string | undefined, roomName = 'room-mock') {
     JSON.stringify(buildCallEndPayload({ callId: 'mock-call-id', transcript: TRANSCRIPT, fromNumber: '', toNumber: '', userId: USER, durationSeconds: 42.4, engine: ENGINE })),
     PINNED_WEB,
   );
-  ok('web call end: byte-identical to today, no isTest');
+  ok('non-test end: byte-identical to before, no isTest');
 }
 
 // ── 3. The 2-minute cap (fixed clock: elapsed times given) ──────────────
