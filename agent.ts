@@ -103,7 +103,7 @@ import {
   mapOpenAI,
   mapSession,
   profileInstructions,
-  promptLanguage,
+  PROMPT_LANGUAGE,
   grokNative,
   resolveVoiceProfile,
 } from './src/voice-profile.js';
@@ -657,9 +657,9 @@ export default defineAgent<ProcessUserData>({
       // registered (the same conditions as the tool maps below). Its gender is the
       // SERVED voice's, added per engine where the voice-profile block is built.
       slowTools: cfg.features.calendar !== false || cfg.ordersEnabled === true,
-      // The language block is written in the PROMPT's language (VP Q10): the
-      // account's primary language, which may differ from the call's.
-      promptLanguage: promptLanguage(cfg.primaryLanguage || 'fr'),
+      // The language block is written in the PROMPT's language (VP Q10): our
+      // prompts are French (PROMPT_LANGUAGE, as the web's), whatever the call's language.
+      promptLanguage: PROMPT_LANGUAGE,
     };
     const oaMapped = mapOpenAI(profile, mapCtx);
     // Grok native fields (tamara-voice grokNative; wiring in src/grok-native.ts):

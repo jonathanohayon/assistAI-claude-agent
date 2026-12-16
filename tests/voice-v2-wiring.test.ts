@@ -10,7 +10,7 @@ import { holdingPhrase } from 'tamara-voice/engine';
 import { stallLine } from '../src/agent-webhook.js';
 import { openaiVoiceGender } from '../src/realtime-provider.js';
 import type { RealtimeProvider } from '../src/realtime-provider.js';
-import { DEFAULT_VOICE_PROFILE, mapOpenAI, profileInstructions, promptLanguage, resolveVoiceProfile } from '../src/voice-profile.js';
+import { DEFAULT_VOICE_PROFILE, PROMPT_LANGUAGE, mapOpenAI, profileInstructions, resolveVoiceProfile } from '../src/voice-profile.js';
 import type { MapContext } from '../src/voice-profile.js';
 
 const ENGINES: RealtimeProvider[] = ['openai', 'gemini', 'xai', 'openai_live'];
@@ -52,19 +52,25 @@ const agent = readFileSync(new URL('../agent.ts', import.meta.url), 'utf8');
 assert.equal(agent.match(/slowTools: cfg\.features\.calendar !== false \|\| cfg\.ordersEnabled === true,/g)?.length, 1);
 assert.equal(agent.match(/voiceGender: servedVoiceGender\(provider, servedVoiceName, cfg\.voice\)\.gender,/g)?.length, 1, 'the served voice gives the gender');
 assert.equal(agent.match(/instructions: sessionInstructionsWith\(realtimeProvider, servedVoice\),/g)?.length, 1);
-assert.equal(agent.match(/promptLanguage: promptLanguage\(cfg\.primaryLanguage \|\| 'fr'\),/g)?.length, 1);
+assert.equal(agent.match(/promptLanguage: PROMPT_LANGUAGE,/g)?.length, 1);
 // The same conditions register the slow tools (presence control of the guard's source).
 assert.ok(agent.includes("...(cfg.features.calendar !== false\n            ? [\n                'list_available_dates',"));
 assert.ok(agent.includes("...(cfg.ordersEnabled ? ['record_order'] : []),"));
 
-// ── The lock rule in the PROMPT's language (VP Q10): a French account on an English call ──
+// ── The lock rule in the PROMPT's language (VP Q10): our prompts are French (= the web's PROMPT_LANGUAGE) ──
+assert.equal(PROMPT_LANGUAGE, 'fr');
+// A French account on an English call: French wording, the English call named.
 const lockedEn = resolveVoiceProfile({ languageLock: true, languageHint: 'en' });
-const frPrompt = profileInstructions(lockedEn, 'openai', ctx({ primaryLanguage: 'fr', promptLanguage: promptLanguage('fr') }));
+const frPrompt = profileInstructions(lockedEn, 'openai', ctx({ primaryLanguage: 'fr', promptLanguage: PROMPT_LANGUAGE }));
 assert.ok(frPrompt.includes("Langue : parle uniquement en anglais pendant tout l'appel"), 'French wording, the English call named');
 assert.ok(!frPrompt.includes('Language: speak only'), 'not the English wording');
-// Presence control: without promptLanguage (the call language), the same call gets the English wording.
+// A Hebrew account: ALSO in French, naming « hébreu ».
+const lockedHe = resolveVoiceProfile({ languageLock: true });
+const hePrompt = profileInstructions(lockedHe, 'openai', ctx({ primaryLanguage: 'he', promptLanguage: PROMPT_LANGUAGE }));
+assert.ok(hePrompt.includes("Langue : parle uniquement en hébreu pendant tout l'appel"), 'French wording, Hebrew named');
+assert.ok(!hePrompt.includes('שפה:'), 'not the Hebrew wording');
+// Presence control: without promptLanguage (the call language), the same calls get the English / Hebrew wording.
 assert.ok(profileInstructions(lockedEn, 'openai', ctx({ primaryLanguage: 'fr' })).includes('Language: speak only English'));
-assert.equal(promptLanguage('fr'), 'fr');
-assert.equal(promptLanguage('he'), 'he');
+assert.ok(profileInstructions(lockedHe, 'openai', ctx({ primaryLanguage: 'he' })).includes('שפה:'));
 
 console.log('ALL VOICE V2 WIRING TESTS PASSED');

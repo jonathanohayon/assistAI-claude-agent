@@ -179,10 +179,9 @@ assert.equal(count("cfg.primaryLanguage ?? 'fr'"), 6, "agent.ts: six 'fr' fallba
 assert.equal(count("cfg.primaryLanguage ?? 'en'"), 0, "agent.ts: no 'en' fallback");
 assert.equal(count('callerLanguageOf('), 1, 'agent.ts: one callerLanguage source (voice + lead)');
 // + 1 (#671): the GPT-Live Hebrew net, gptLiveHebrewFallback(provider, cfg.primaryLanguage): GPT-Live never takes a Hebrew call.
-// + 1 (voice v2, VP Q10): the prompt's language for the voice-profile lock line,
-// promptLanguage(cfg.primaryLanguage || 'fr') (tests/voice-v2-wiring.test.ts).
-assert.equal(count("promptLanguage: promptLanguage(cfg.primaryLanguage || 'fr'),"), 1, 'agent.ts: the prompt language');
-assert.equal(count('cfg.primaryLanguage'), 16, 'agent.ts: no reader outside this table');
+// Voice v2: the lock line's language is the prompt's (PROMPT_LANGUAGE, French), not a reader of this field.
+assert.equal(count('promptLanguage: PROMPT_LANGUAGE,'), 1, 'agent.ts: the prompt language is a constant');
+assert.equal(count('cfg.primaryLanguage'), 15, 'agent.ts: no reader outside this table');
 // The 14th: the calendar tools read every date back in the days-ahead list's
 // language (src/date-readback.ts, its own 'fr' fallback, tests/date-readback.test.ts).
 assert.equal(count('language: cfg.primaryLanguage,\n      timeZone: cfg.timeZone,\n    });'), 1, 'agent.ts: calendar read-back language');
