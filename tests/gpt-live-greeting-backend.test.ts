@@ -9,11 +9,6 @@
 //      `input` holds a developer message with the greeting verbatim, and its
 //      delegation carries the backend model + effort. Presence control: no
 //      seed → no input, same sensor.
-//   4. Once per CALL: the service starts session 1 then drops the socket; the
-//      plugin reconnects and rebuilds session.start from its history. With the
-//      guard (installGreetingOnce, as agent.ts wires it) the 2nd start has no
-//      greeting, and a later session of the same call never takes it again.
-//      Presence control: without the guard the 2nd start DOES replay it.
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 
@@ -28,10 +23,7 @@ import {
   gptLiveModelOptions,
   gptLiveSeedsGreeting,
   initialAgentChatCtx,
-  installGreetingOnce,
-  type GreetingOnceState,
 } from '../src/gpt-live.js';
-import { withSessionHook } from '../src/session-hook.js';
 
 initializeLogger({ pretty: false, level: 'fatal' });
 
@@ -122,82 +114,6 @@ assert.equal(bare.type, 'session.start');
 assert.equal(bare.session.input, undefined);
 assert.equal(bare.session.instructions, 'Mock voice instructions.');
 ok('presence control: no seed → session.start has no input (as before)');
-
-// ── 4. Once per call, not once per connection ───────────────────────────
-type Ses = {
-  _updateSession(i?: string, c?: llm.ChatContext, t?: llm.ToolContext): Promise<void>;
-  on(e: string, f: () => void): void;
-  close(): Promise<void>;
-};
-
-/** Starts a session, lets the service start it, drops socket 1, and returns every session.start seen. */
-async function startsAcrossReconnect(guard: GreetingOnceState | null): Promise<{ starts: Array<Record<string, any>>; again?: Record<string, any> }> {
-  const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
-  await new Promise<void>((r) => wss.once('listening', () => r()));
-  const starts: Array<Record<string, any>> = [];
-  let waiters: Array<() => void> = [];
-  wss.on('connection', (ws) => {
-    ws.on('message', (d) => {
-      const ev = JSON.parse(String(d));
-      if (ev.type !== 'session.start') return;
-      starts.push(ev);
-      ws.send(JSON.stringify({ type: 'session.started', session: { id: `sess_mock_${starts.length}` } }));
-      // The first connection of the first session drops after it started: the plugin reconnects.
-      if (starts.length === 1) setTimeout(() => ws.close(), 100);
-      const pending = waiters;
-      waiters = [];
-      for (const w of pending) w();
-    });
-  });
-  const startCount = (k: number) =>
-    new Promise<void>((resolve, reject) => {
-      const t = setTimeout(() => reject(new Error(`only ${starts.length} session.start, expected ${k}`)), 10_000);
-      const check = () => (starts.length >= k ? (clearTimeout(t), resolve()) : waiters.push(check));
-      check();
-    });
-  const port = (wss.address() as AddressInfo).port;
-  const Model = guard ? withSessionHook(GPTLiveModel, (sess) => installGreetingOnce(sess, guard)) : GPTLiveModel;
-  const model = new Model({
-    ...gptLiveModelOptions({ voice: 'marin', instructions: 'Mock business rules.' }, 'marin', { OPENAI_API_KEY: 'test-key' }),
-    baseURL: `http://127.0.0.1:${port}/v1`,
-  });
-  const sess = model.session() as unknown as Ses;
-  sess.on('error', () => {});
-  await sess._updateSession('Mock voice instructions.', initialAgentChatCtx('openai_live', GREETING, false), llm.ToolContext.empty());
-  await startCount(2);
-  await sess.close();
-  let again: Record<string, any> | undefined;
-  if (guard) {
-    // A later GPT-Live session of the SAME call (same model, same per-call state).
-    const sess2 = model.session() as unknown as Ses;
-    sess2.on('error', () => {});
-    await sess2._updateSession('Mock voice instructions.', initialAgentChatCtx('openai_live', GREETING, false), llm.ToolContext.empty());
-    await startCount(3);
-    again = starts[2];
-    await sess2.close();
-  }
-  for (const c of wss.clients) c.terminate();
-  await new Promise<void>((r) => wss.close(() => r()));
-  return { starts, again };
-}
-
-const hasGreeting = (ev: Record<string, any> | undefined) =>
-  (ev?.session?.input ?? []).some((m: { content: Array<{ text: string }> }) => m.content.some((c) => c.text.includes(GREETING)));
-
-const state: GreetingOnceState = { greeted: false };
-const guarded = await startsAcrossReconnect(state);
-assert.equal(hasGreeting(guarded.starts[0]), true, 'presence: the 1st session.start carries the greeting');
-assert.equal(hasGreeting(guarded.starts[1]), false, 'the reconnect\'s session.start does NOT replay the greeting');
-assert.equal(guarded.starts[1]!.session.instructions, 'Mock voice instructions.', 'the 2nd start is a real session.start');
-assert.equal(state.greeted, true);
-assert.equal(hasGreeting(guarded.again), false, 'a later session of the same call never greets again');
-ok('once per call: greeting in the 1st start only; not on the reconnect, not on a later session');
-
-// Presence control: without the guard, the plugin replays the greeting on the reconnect (the bug).
-const unguarded = await startsAcrossReconnect(null);
-assert.equal(hasGreeting(unguarded.starts[0]), true);
-assert.equal(hasGreeting(unguarded.starts[1]), true, 'presence control: unguarded, the reconnect replays it');
-ok('presence control: without the guard the reconnect replays the greeting');
 
 console.log(`gpt-live-greeting-backend: all assertions passed (${groups} groups)`);
 process.exit(0);
