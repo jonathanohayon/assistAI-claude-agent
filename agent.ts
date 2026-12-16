@@ -51,6 +51,8 @@ import { getTtsEngine } from './src/tts/index.js';
 import { makeHoldingLine } from './src/holding-line.js';
 import { closeWithTimeout, createZombieWatch } from './src/realtime-shutdown.js';
 import { withSessionHook } from './src/session-hook.js';
+import { grokSpeedOption, grokTranscriptionOption, installGrokReplace } from './src/grok-native.js';
+import { servedVoiceGender } from './src/voice-gender.js';
 import type { ClosableSession } from './src/realtime-shutdown.js';
 import {
   geminiLiveOptions,
@@ -81,6 +83,7 @@ import { describeOpenAiKey, resolveOpenAiKey } from './src/openai-key.js';
 import { fetchOpenerPcm, pcmToFrameStream } from './src/greeting-player.js';
 import { runPrerenderedOpenerStep } from './src/opener-gate.js';
 import { logLangSniff, sniffLang } from './src/lang-sniff.js';
+import { languageReminder } from './src/language-reminder.js';
 import { callerLanguageOf, createCallerTurnTracker } from './src/caller-turn.js';
 import { createStallGate } from './src/stall-gate.js';
 import { detectOrigin, sipFromOf, sipToOf } from './src/origin.js';
@@ -97,6 +100,8 @@ import {
   mapOpenAI,
   mapSession,
   profileInstructions,
+  PROMPT_LANGUAGE,
+  grokNative,
   resolveVoiceProfile,
 } from './src/voice-profile.js';
 import { toIsraeliLocal } from './src/phone.js';
@@ -613,6 +618,8 @@ export default defineAgent<ProcessUserData>({
       if (grokMapped.reasoningEffort) {
         sess.sendEvent({ type: 'session.update', session: { reasoning: { effort: grokMapped.reasoningEffort } } } as never);
       }
+      // Pronunciations (xAI `replace`): at start and after every 20-min reconnect.
+      installGrokReplace(sess as never, grokNativeFields.replace);
       sess.on('error', (ev: { error?: { code?: string; message?: string; body?: { code?: string } } }) => {
         const errCode = ev?.error?.code ?? ev?.error?.body?.code ?? '';
         const errMsg = ev?.error?.message ?? 'unknown error';
@@ -667,8 +674,19 @@ export default defineAgent<ProcessUserData>({
       speed: cfg.speed,
       primaryLanguage: cfg.primaryLanguage,
       webhookMode,
+      // v2 (tamara-voice 0.6.0): the holding sentence when a slow lookup tool is
+      // registered (the same conditions as the tool maps below). Its gender is the
+      // SERVED voice's, added per engine where the voice-profile block is built.
+      slowTools: cfg.features.calendar !== false || cfg.ordersEnabled === true,
+      // The language block is written in the PROMPT's language (VP Q10): our
+      // prompts are French (PROMPT_LANGUAGE, as the web's), whatever the call's language.
+      promptLanguage: PROMPT_LANGUAGE,
     };
     const oaMapped = mapOpenAI(profile, mapCtx);
+    // Grok native fields (tamara-voice grokNative; wiring in src/grok-native.ts):
+    // pronunciations → `replace`, key terms + call language → input transcription.
+    // On Grok the prompt keeps only the pronunciations `replace` could not take.
+    const grokNativeFields = grokNative(profile, mapCtx);
     const geminiMapped = mapGemini(profile, mapCtx);
     const sessionMapped = mapSession(profile);
     const reasoning = oaMapped.reasoning;
@@ -718,10 +736,17 @@ export default defineAgent<ProcessUserData>({
       : rtProvider === 'gemini'
       ? new LoggingGeminiModel(geminiModelOptions(geminiLiveOptions(cfg, process.env), geminiMapped, voiceName))
       : rtProvider === 'xai'
-        ? new LoggingGrokModel(grokModelOptions(grokOptions(cfg, process.env), grokMapped, voiceName))
+        ? new LoggingGrokModel({
+            ...grokModelOptions(grokOptions(cfg, process.env), grokMapped, voiceName),
+            // v2: key terms + call language (src/grok-native.ts) and the native speed (none at the middle stop).
+            ...grokTranscriptionOption(grokNativeFields),
+            ...grokSpeedOption(grokMapped.speed),
+          })
         : buildOpenaiModel(voiceName, openaiModel);
     // #671 fail open: a GPT-Live model that can't be built → OpenAI on the failover's model (2.1),
     // the call's provider + records follow, one log line. Every other engine: as before.
+    // The voice this session speaks (the voice-profile block's gender).
+    let servedVoice = sessionVoice.voice;
     const rtModel = (() => {
       if (realtimeProvider !== 'openai_live') return buildRealtimeModel(realtimeProvider, sessionVoice.voice);
       try {
@@ -733,7 +758,8 @@ export default defineAgent<ProcessUserData>({
         engine.provider = 'openai';
         engine.model = model;
         // The account's own OpenAI voice (the GPT-Live one may not exist on OpenAI).
-        return buildOpenaiModel(cfg.voice || FALLBACK_DEFAULT_VOICE.openai, model);
+        servedVoice = cfg.voice || FALLBACK_DEFAULT_VOICE.openai;
+        return buildOpenaiModel(servedVoice, model);
       }
     })();
 
@@ -825,7 +851,7 @@ export default defineAgent<ProcessUserData>({
         } catch {
           // nothing to interrupt
         }
-        session.updateAgent(fallbackAgent(model as typeof rtModel));
+        session.updateAgent(fallbackAgent(model as typeof rtModel, provider));
         engine.provider = provider;
         engine.model = failoverModel.engineModel(provider);
         logSessionVoice(`[voice] provider=${provider} voice=${FALLBACK_DEFAULT_VOICE[provider]} source=fallback_default`);
@@ -1742,16 +1768,20 @@ export default defineAgent<ProcessUserData>({
         // Économise des tokens non-cachés ET évite de polluer chatCtx.
         // 8 tokens vs 80 — la directive courte suffit (le system prompt
         // initial a déjà la règle complète, ceci est juste un rappel).
-        if (userLang !== this.lastUserLang) {
-          const directive =
-            userLang === 'he'
-              ? '🇮🇱 RÉPONDS EN HÉBREU.'
-              : '🇫🇷 RÉPONDS DANS LA LANGUE DE LA PERSONNE QUI APPELLE.';
-          chatCtx.addMessage({ role: 'system', content: directive });
-          console.log(`[lang_enforce] transition → ${userLang}`);
-        }
+        // Voice v2: no reminder under the language lock; the Hebrew one only on an
+        // engine that speaks Hebrew NOW, for a full sentence (src/language-reminder.ts).
+        const reminder = languageReminder({
+          userLang,
+          lastLang: this.lastUserLang,
+          languageLock: profile.languageLock,
+          provider: engine.provider,
+          model: engine.model,
+          text,
+        });
+        if (reminder.directive) chatCtx.addMessage({ role: 'system', content: reminder.directive });
+        if (reminder.logLine) console.log(reminder.logLine);
 
-        this.lastUserLang = userLang;
+        this.lastUserLang = reminder.nextLang;
       }
     }
 
@@ -1988,14 +2018,26 @@ export default defineAgent<ProcessUserData>({
     // chat context: on 1.9.5 each chat-context item costs a provider round
     // trip inside session.start() (~1 s before the greeting). The static part
     // stays an identical prefix for the prompt cache (src/per-call-context).
-    const agentOptions = {
+    // The voice-profile block is per engine (pace, holding wording, and on Grok
+    // only the pronunciations `replace` could not take).
+    const sessionInstructionsWith = (provider: RealtimeProvider, servedVoiceName: string): string =>
       // The closing sentence follows the caller's language (one added line).
-      instructions: withClosingLanguageRule(
+      withClosingLanguageRule(
         buildSessionInstructions(
-          [STATIC_INSTRUCTIONS, profileInstructions(profile, realtimeProvider, mapCtx)].filter(Boolean).join('\n\n'),
+          [
+            STATIC_INSTRUCTIONS,
+            profileInstructions(profile, provider, {
+              ...mapCtx,
+              voiceGender: servedVoiceGender(provider, servedVoiceName, cfg.voice).gender,
+            }),
+          ]
+            .filter(Boolean)
+            .join('\n\n'),
           PER_CALL_CONTEXT,
         ),
-      ),
+      );
+    const agentOptions = {
+      instructions: sessionInstructionsWith(realtimeProvider, servedVoice),
       // Empty, except on GPT-Live with a seeded greeting (src/gpt-live.ts).
       chatCtx: greetingSeeded ? initialAgentChatCtx(realtimeProvider, customGreeting, clientAgentVoice) : llm.ChatContext.empty(),
       tools: {
@@ -2010,8 +2052,15 @@ export default defineAgent<ProcessUserData>({
     const agent = new TenantAgent(agentOptions);
     // B: the same agent (instructions with the per-call context, tools,
     // language) on the fallback provider's realtime model.
-    const fallbackAgent = (model: typeof rtModel): TenantAgent =>
-      new TenantAgent({ ...fallbackAgentOptions(agentOptions, model), chatCtx: llm.ChatContext.empty() });
+    // The fallback's voice-profile block is built for the fallback engine and
+    // its default voice (pace, holding wording + gender; a Grok call's
+    // pronunciations come back as prompt lines, since `replace` stays on Grok).
+    const fallbackAgent = (model: typeof rtModel, provider: RealtimeProvider): TenantAgent =>
+      new TenantAgent({
+        ...fallbackAgentOptions(agentOptions, model),
+        instructions: sessionInstructionsWith(provider, FALLBACK_DEFAULT_VOICE[provider]),
+        chatCtx: llm.ChatContext.empty(),
+      });
 
     // Wait until the session actually emits Close (caller hung up OR we
     // closed it ourselves via end_call/silence). session.start() resolves

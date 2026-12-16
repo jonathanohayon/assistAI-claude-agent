@@ -23,13 +23,17 @@ export {
   GEMINI_VOICES,
   GPT_LIVE_VOICES,
   GROK_VOICES,
+  OPENAI_MALE_VOICES,
   OPENAI_TO_GEMINI_VOICE,
   OPENAI_TO_GPT_LIVE_VOICE,
   OPENAI_TO_GROK_VOICE,
 } from 'tamara-voice/catalogue';
 export {
+  GEMINI_CONTEXT_COMPRESSION,
+  GPT_LIVE_VOICE_BY_LANGUAGE,
   geminiLiveOptions,
   gptLiveOptions,
+  openaiVoiceGender,
   grokOptions,
   openaiReasoning,
   providerLanguageWarning,
@@ -37,3 +41,16 @@ export {
   withKeyFallback,
 } from 'tamara-voice/engine';
 export type { GeminiLiveOptions, RealtimeProvider } from 'tamara-voice/engine';
+
+/**
+ * tamara-voice's Gemini context window compression (v0.6.0, the one source)
+ * in @google/genai's type, which carries the int64 token counts as strings
+ * (ContextWindowCompressionConfig.triggerTokens / SlidingWindow.targetTokens);
+ * the values are unchanged.
+ */
+export function geminiPluginCompression(c: {
+  triggerTokens: number;
+  slidingWindow: { targetTokens: number };
+}): import('@google/genai').ContextWindowCompressionConfig {
+  return { triggerTokens: String(c.triggerTokens), slidingWindow: { targetTokens: String(c.slidingWindow.targetTokens) } };
+}

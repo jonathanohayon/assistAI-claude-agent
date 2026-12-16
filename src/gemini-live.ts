@@ -7,8 +7,9 @@
  * "To enable longer sessions, and avoid abrupt connection termination, you can
  * enable context window compression". Our maximum call is 30 min by default.
  *
- * The value is Google's own example (`contextWindowCompression: { slidingWindow: {} }`:
- * the sliding window with the service's default trigger and target). The
+ * Voice v2: the value is tamara-voice's GEMINI_CONTEXT_COMPRESSION (the one
+ * source, v0.6.0), in @google/genai's type (geminiPluginCompression: the
+ * int64 token counts as strings). The
  * plugin (@livekit/agents-plugin-google 1.12) takes it as the
  * `contextWindowCompression` option (realtime_api.d.ts:176) and copies it into
  * the Live connect config on every connect (realtime_api.js:199 and
@@ -16,7 +17,9 @@
  */
 import type { ActivityHandling, AutomaticActivityDetection, ContextWindowCompressionConfig } from '@google/genai';
 
-export const GEMINI_CONTEXT_WINDOW_COMPRESSION: ContextWindowCompressionConfig = { slidingWindow: {} };
+import { GEMINI_CONTEXT_COMPRESSION, geminiPluginCompression } from './realtime-provider.js';
+
+export const GEMINI_CONTEXT_WINDOW_COMPRESSION: ContextWindowCompressionConfig = geminiPluginCompression(GEMINI_CONTEXT_COMPRESSION);
 
 type GeminiBase = ReturnType<typeof import('./realtime-provider.js').geminiLiveOptions>;
 type GeminiMappedLike = {

@@ -15,12 +15,15 @@
  * - mapped          OPENAI_TO_GEMINI_VOICE / OPENAI_TO_GROK_VOICE table (marin, cedar, coral)
  * - gender_fallback any other OpenAI voice: Kore / Charon (Gemini), eve / rex (Grok)
  * - column          OpenAI engine: the tenant's voice column, unchanged
+ * - language        GPT-Live on a French call: brise (female) / sillage (male), OpenAI's
+ *                   two French GPT-Live voices, by the account voice's gender
  *
  * Pure, unit-tested in tests/voice-resolution.test.ts.
  */
 import {
   GEMINI_VOICES,
   GPT_LIVE_VOICES,
+  GPT_LIVE_VOICE_BY_LANGUAGE,
   GROK_VOICES,
   OPENAI_TO_GEMINI_VOICE,
   OPENAI_TO_GPT_LIVE_VOICE,
@@ -31,10 +34,11 @@ import {
 } from './realtime-provider.js';
 import type { RealtimeProvider } from './realtime-provider.js';
 import type { VoiceProfile } from './voice-profile.js';
+import { baseLanguage, callLanguage } from './grok-native.js';
 
 type Env = Record<string, string | undefined>;
 
-export type VoiceSource = 'override' | 'native' | 'env' | 'mapped' | 'gender_fallback' | 'column';
+export type VoiceSource = 'override' | 'native' | 'env' | 'mapped' | 'gender_fallback' | 'column' | 'language';
 
 export interface SessionVoice {
   voice: string;
@@ -42,7 +46,28 @@ export interface SessionVoice {
 }
 
 type VoiceCfg = { voice: string; primaryLanguage?: string | null };
-type VoiceOverrides = Pick<VoiceProfile, 'voiceOverrides'>;
+type VoiceOverrides = Pick<VoiceProfile, 'voiceOverrides'> & Partial<Pick<VoiceProfile, 'languageHint'>>;
+
+/**
+ * A GPT-Live call in a language with its own GPT-Live voices (tamara-voice
+ * GPT_LIVE_VOICE_BY_LANGUAGE: fr → brise / sillage, OpenAI's two French
+ * GPT-Live voices), or null for any other call (the caller then runs today's
+ * chain, byte-identical). The VOICE comes from tamara-voice's gptLiveOptions
+ * (one source: the account voice already the language's voice → kept;
+ * GPT_LIVE_VOICE; else by openaiVoiceGender), given the call language as
+ * tamara-voice's mapping computes it (languageHint, else the primary
+ * language, else 'fr'); only the source label is derived here.
+ */
+function gptLiveLanguageVoice(cfg: VoiceCfg, profile: VoiceOverrides, env: Env): SessionVoice | null {
+  const lang = baseLanguage(callLanguage(profile.languageHint, cfg.primaryLanguage));
+  const own = Object.prototype.hasOwnProperty.call(GPT_LIVE_VOICE_BY_LANGUAGE, lang) ? GPT_LIVE_VOICE_BY_LANGUAGE[lang] : undefined;
+  if (!own) return null;
+  const voice = gptLiveOptions({ voice: cfg.voice, primaryLanguage: lang }, env).voice;
+  const tenantVoice = cfg.voice?.trim().toLowerCase() ?? '';
+  const source: VoiceSource =
+    tenantVoice === own.f || tenantVoice === own.m ? 'native' : env['GPT_LIVE_VOICE']?.trim() ? 'env' : 'language';
+  return { voice, source };
+}
 
 /**
  * The voice as agent.ts chose it before this module existed, verbatim.
@@ -113,7 +138,11 @@ export function resolveSessionVoice(
   }
   if (provider === 'openai_live') {
     if (overrides.openai_live) return { voice: overrides.openai_live, source: 'override' };
-    const voice = gptLiveOptions(cfg, env).voice;
+    const byLanguage = gptLiveLanguageVoice(cfg, profile, env);
+    if (byLanguage) return byLanguage;
+    // Not a language with its own voices: the chain, WITHOUT the primary language
+    // (a fr account whose call language is en must not get the French voices).
+    const voice = gptLiveOptions({ voice: cfg.voice }, env).voice;
     const tenantVoice = cfg.voice?.trim().toLowerCase() ?? '';
     return {
       voice,

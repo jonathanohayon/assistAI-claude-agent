@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { CALL_START_LANGUAGES } from 'tamara-voice/catalogue';
+import { languageRule } from 'tamara-voice/engine';
 
 process.env['INTERNAL_SECRET'] = 'mock';
 process.env['APP_URL'] = 'http://web.test';
@@ -110,7 +111,9 @@ const BEFORE = {
   geminiLiveOptionsLanguage: 'fr-FR',
   grokMapped: {},
   grokHebrewWarning: null,
-  languageLockLine: '### Voice profile\n- Always answer in French, even if the caller switches language.',
+  // Voice v2 (tamara-voice 0.6.0): the lock line is block B's lock text in the call language.
+  languageLockLine:
+    "### Voice profile\n- Langue : parle uniquement en français pendant tout l'appel, même si ton interlocuteur parle une autre langue ou te demande de changer.\n  - Si ton interlocuteur parle une autre langue ou te demande de changer, dis-lui une seule fois, poliment, que tu ne peux répondre qu'en français, puis continue en français.",
   defaultProfileInstructions: '',
   speakVerbatimTtsLanguage: 'fr',
   legacyWebhookLanguage: 'fr',
@@ -139,7 +142,7 @@ const after = (l: 'fr' | 'he' | 'en') => ({
   geminiLiveOptionsLanguage: BCP[l],
   grokMapped: {},
   grokHebrewWarning: l === 'he' ? 'Grok Voice does not list Hebrew as a supported language; quality may be poor' : null,
-  languageLockLine: `### Voice profile\n- Always answer in ${NAME[l]}, even if the caller switches language.`,
+  languageLockLine: `### Voice profile\n${languageRule({ call: l, supported: [l], lock: true, lang: l }).split('\n').map((x, i) => (i === 0 ? `- ${x}` : `  ${x}`)).join('\n')}`,
   defaultProfileInstructions: '',
   speakVerbatimTtsLanguage: l,
   legacyWebhookLanguage: l,
@@ -176,6 +179,8 @@ assert.equal(count("cfg.primaryLanguage ?? 'fr'"), 6, "agent.ts: six 'fr' fallba
 assert.equal(count("cfg.primaryLanguage ?? 'en'"), 0, "agent.ts: no 'en' fallback");
 assert.equal(count('callerLanguageOf('), 1, 'agent.ts: one callerLanguage source (voice + lead)');
 // + 1 (#671): the GPT-Live Hebrew net, gptLiveHebrewFallback(provider, cfg.primaryLanguage): GPT-Live never takes a Hebrew call.
+// Voice v2: the lock line's language is the prompt's (PROMPT_LANGUAGE, French), not a reader of this field.
+assert.equal(count('promptLanguage: PROMPT_LANGUAGE,'), 1, 'agent.ts: the prompt language is a constant');
 assert.equal(count('cfg.primaryLanguage'), 15, 'agent.ts: no reader outside this table');
 // The 14th: the calendar tools read every date back in the days-ahead list's
 // language (src/date-readback.ts, its own 'fr' fallback, tests/date-readback.test.ts).
@@ -192,7 +197,12 @@ assert.equal(count('buildPerCallContext(localFromNumber, cfg.perCallContextTempl
 for (const f of ['../src/greeting-player.ts']) {
   assert.doesNotMatch(readFileSync(new URL(f, import.meta.url), 'utf8'), /primaryLanguage/, `${f} does not read it`);
 }
-assert.match(agentSrc, /'🇮🇱 RÉPONDS EN HÉBREU\.'\s*:\s*'🇫🇷 RÉPONDS DANS LA LANGUE DE LA PERSONNE QUI APPELLE\.'/, 'lang_enforce is sniffed, not configured');
+// Voice v2: the directive moved to src/language-reminder.ts (gated by lock / engine / length, never by the primary language).
+const reminderSrc = readFileSync(new URL('../src/language-reminder.ts', import.meta.url), 'utf8');
+assert.match(reminderSrc, /'🇮🇱 RÉPONDS EN HÉBREU\.'/, 'presence control: the Hebrew directive is there');
+assert.match(reminderSrc, /'🇫🇷 RÉPONDS DANS LA LANGUE DE LA PERSONNE QUI APPELLE\.'/, 'presence control: the Latin directive is there');
+assert.doesNotMatch(reminderSrc, /primaryLanguage/, 'lang_enforce is sniffed, not configured');
+assert.match(agentSrc, /const userLang: 'he' \| 'lat' = sniffLang\(text\) \?\? 'lat';\n[\s\S]{0,800}languageReminder\(\{\n\s+userLang,/, 'lang_enforce reads the sniffed turn');
 
 // ── 5. The accepted set IS tamara-voice's CALL_START_LANGUAGES ──
 // primaryLanguageField reads the shared constant (no local copy): exactly the

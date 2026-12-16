@@ -50,11 +50,12 @@ ok('model options: model + key from tamara-voice, the resolved voice, delegation
 // ── 3. The session voice ─────────────────────────────────────────────────
 const none = { voiceOverrides: {} } as never;
 // marin / cedar are GPT-Live voices too: kept as « native » (checked before the mapping).
-assert.deepEqual(resolveSessionVoice('openai_live', { voice: 'marin' } as never, none, {}), { voice: 'marin', source: 'native' });
-assert.deepEqual(resolveSessionVoice('openai_live', { voice: 'cedar' } as never, none, {}), { voice: 'cedar', source: 'native' });
-assert.deepEqual(resolveSessionVoice('openai_live', { voice: 'ash' } as never, none, {}), { voice: 'cedar', source: 'gender_fallback' });
-assert.deepEqual(resolveSessionVoice('openai_live', { voice: 'coral' } as never, none, {}), { voice: 'marin', source: 'gender_fallback' });
-assert.deepEqual(resolveSessionVoice('openai_live', { voice: 'vesper' } as never, none, {}), { voice: 'vesper', source: 'native' });
+// English calls: a French call (incl. no primary language) picks brise / sillage (tests/gpt-live-french-voice.test.ts).
+assert.deepEqual(resolveSessionVoice('openai_live', { voice: 'marin', primaryLanguage: 'en' } as never, none, {}), { voice: 'marin', source: 'native' });
+assert.deepEqual(resolveSessionVoice('openai_live', { voice: 'cedar', primaryLanguage: 'en' } as never, none, {}), { voice: 'cedar', source: 'native' });
+assert.deepEqual(resolveSessionVoice('openai_live', { voice: 'ash', primaryLanguage: 'en' } as never, none, {}), { voice: 'cedar', source: 'gender_fallback' });
+assert.deepEqual(resolveSessionVoice('openai_live', { voice: 'coral', primaryLanguage: 'en' } as never, none, {}), { voice: 'marin', source: 'gender_fallback' });
+assert.deepEqual(resolveSessionVoice('openai_live', { voice: 'vesper', primaryLanguage: 'en' } as never, none, {}), { voice: 'vesper', source: 'native' });
 assert.deepEqual(resolveSessionVoice('openai_live', { voice: 'ash' } as never, none, { GPT_LIVE_VOICE: 'stone' }), { voice: 'stone', source: 'env' });
 assert.deepEqual(resolveSessionVoice('openai_live', { voice: 'ash' } as never, { voiceOverrides: { openai_live: 'beacon' } } as never, {}), { voice: 'beacon', source: 'override' });
 assert.equal(legacySessionVoice('openai_live', { voice: 'ash' } as never, none, {}), 'cedar');

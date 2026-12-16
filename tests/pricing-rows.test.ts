@@ -14,6 +14,7 @@ assert.deepEqual(RATES, {
 });
 assert.deepEqual(GEMINI_RATES, {
   'gemini-3.8-live': { audioIn: 3, textIn: 0.75, audioOut: 12, textOut: 4.5 },
+  'gemini-4-live': { audioIn: 3, textIn: 0.75, audioOut: 12, textOut: 4.5 },
 });
 assert.equal(XAI_USD_PER_MINUTE, 0.08);
 
@@ -91,6 +92,11 @@ assert.equal(computeRealtimeCostUsd(breakdown, 'some-future-model'), mainCost(br
 assert.deepEqual(
   computeCallCostUsd({ provider: 'gemini', model: 'gemini-3.8-live', tokens: breakdown, sessionSeconds: 60 }),
   { costUsd: 1.3425, pricing: 'tokens' }, // 100k*3 + 50k*0.75 + 80k*12 + 10k*4.5 per 1M
+);
+// Gemini 4 Live (the default model since voice v2): « Token pricing stays the same » as 3.8.
+assert.deepEqual(
+  computeCallCostUsd({ provider: 'gemini', model: 'gemini-4-live', tokens: breakdown, sessionSeconds: 60 }),
+  { costUsd: 1.3425, pricing: 'tokens' },
 );
 assert.deepEqual(
   computeCallCostUsd({ provider: 'xai', model: 'grok-voice-3.0', tokens: breakdown, sessionSeconds: 90 }),

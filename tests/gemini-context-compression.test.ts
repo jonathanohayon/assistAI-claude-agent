@@ -15,7 +15,7 @@ import * as google from '@livekit/agents-plugin-google';
 import { GEMINI_CONTEXT_WINDOW_COMPRESSION, geminiModelOptions } from '../src/gemini-live.js';
 import { gptLiveModelOptions } from '../src/gpt-live.js';
 import { grokModelOptions } from '../src/grok-connection.js';
-import { geminiLiveOptions, grokOptions } from '../src/realtime-provider.js';
+import { GEMINI_CONTEXT_COMPRESSION, geminiLiveOptions, grokOptions } from '../src/realtime-provider.js';
 import { mapGemini, resolveVoiceProfile } from '../src/voice-profile.js';
 
 initializeLogger({ pretty: false, level: 'fatal' });
@@ -31,14 +31,21 @@ const cfg = { voice: 'coral', primaryLanguage: 'fr' } as never;
 const ctx = { model: 'gpt-realtime-2.1', speed: 1, primaryLanguage: 'fr', webhookMode: false };
 
 // ── 1. The options ───────────────────────────────────────────────────────
-assert.deepEqual(GEMINI_CONTEXT_WINDOW_COMPRESSION, { slidingWindow: {} });
+// Voice v2: tamara-voice's value (one source), int64 counts as strings for @google/genai.
+const WANT = {
+  triggerTokens: String(GEMINI_CONTEXT_COMPRESSION.triggerTokens),
+  slidingWindow: { targetTokens: String(GEMINI_CONTEXT_COMPRESSION.slidingWindow.targetTokens) },
+};
+assert.ok(Number(WANT.triggerTokens) > Number(WANT.slidingWindow.targetTokens), 'trigger above target');
+assert.deepEqual(GEMINI_CONTEXT_WINDOW_COMPRESSION, WANT);
 for (const bargeIn of [true, false]) {
   const mapped = mapGemini(resolveVoiceProfile({ bargeIn } as never), ctx);
   const base = geminiLiveOptions(cfg, ENV);
   const got = geminiModelOptions(base, mapped, 'Kore');
+  const { contextWindowCompression: _pkg, ...baseRest } = base;
   // agent.ts before this change, inline.
   const before = {
-    ...base,
+    ...baseRest,
     language: mapped.language,
     realtimeInputConfig: {
       automaticActivityDetection: mapped.automaticActivityDetection,
@@ -48,9 +55,9 @@ for (const bargeIn of [true, false]) {
   };
   const { contextWindowCompression, ...rest } = got;
   assert.equal(JSON.stringify(rest), JSON.stringify(before), `bargeIn ${bargeIn}: everything else byte-identical`);
-  assert.deepEqual(contextWindowCompression, { slidingWindow: {} });
+  assert.deepEqual(contextWindowCompression, WANT);
 }
-ok('options: the previous inline options, byte-identical, + contextWindowCompression { slidingWindow: {} }');
+ok("options: the previous inline options, byte-identical, + tamara-voice's contextWindowCompression");
 
 // ── 2. Behaviour: what the plugin sends to live.connect ──────────────────
 async function connectConfig(options: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -75,10 +82,11 @@ async function connectConfig(options: Record<string, unknown>): Promise<Record<s
 
 const mapped = mapGemini(resolveVoiceProfile({} as never), ctx);
 const withIt = await connectConfig(geminiModelOptions(geminiLiveOptions(cfg, ENV), mapped, 'Kore'));
-assert.deepEqual(withIt.contextWindowCompression, { slidingWindow: {} }, 'the connect config carries the compression');
+assert.deepEqual(withIt.contextWindowCompression, WANT, 'the connect config carries the compression');
 assert.equal((withIt.speechConfig as { voiceConfig: { prebuiltVoiceConfig: { voiceName: string } } }).voiceConfig.prebuiltVoiceConfig.voiceName, 'Kore');
 // Presence control: the same sensor, the option removed → no compression in the config.
 const { contextWindowCompression: _drop, ...without } = geminiModelOptions(geminiLiveOptions(cfg, ENV), mapped, 'Kore');
+// (tamara-voice's geminiLiveOptions also carries it: the sensor needs it off both.)
 const withoutIt = await connectConfig(without);
 assert.equal(withoutIt.contextWindowCompression, undefined, 'presence control: without the option the config has none');
 assert.ok(withoutIt.realtimeInputConfig, 'presence: the sensor reads the real config');

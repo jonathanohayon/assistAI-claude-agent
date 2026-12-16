@@ -13,18 +13,30 @@
  */
 export {
   DEFAULT_VOICE_PROFILE,
+  grokNative,
   mapGemini,
   mapGrok,
   mapOpenAI,
   mapSession,
   profileInstructions,
+  promptLanguage,
   resolveVoiceProfile,
 } from 'tamara-voice/engine';
 export type {
   GeminiMapped,
   GrokMapped,
+  GrokNative,
   MapContext,
   OpenAIMapped,
   SessionMapped,
   VoiceProfile,
 } from 'tamara-voice/engine';
+
+/**
+ * The language our prompts are written in: the voice-profile language block
+ * (the lock line) is rendered in it (VP Q10, « in the prompt's language »),
+ * whatever the call's or the account's language. Same value as the web's
+ * PROMPT_LANGUAGE (lib/agent/call-language-rule.ts), which writes the
+ * prompt's own language block in French for the same reason.
+ */
+export const PROMPT_LANGUAGE = 'fr' as const;
