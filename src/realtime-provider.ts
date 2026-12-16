@@ -14,8 +14,9 @@
  * worker passes `process.env` at each call site (the old default).
  * Unit-tested in tests/realtime-provider.test.ts.
  */
+import { geminiLiveOptions as tvGeminiLiveOptions } from 'tamara-voice/engine';
+
 export {
-  DEFAULT_GEMINI_LIVE_MODEL,
   DEFAULT_GEMINI_MALE_VOICE,
   DEFAULT_GEMINI_VOICE,
   DEFAULT_GPT_LIVE_MODEL,
@@ -28,7 +29,6 @@ export {
   OPENAI_TO_GROK_VOICE,
 } from 'tamara-voice/catalogue';
 export {
-  geminiLiveOptions,
   gptLiveOptions,
   grokOptions,
   openaiReasoning,
@@ -37,3 +37,26 @@ export {
   withKeyFallback,
 } from 'tamara-voice/engine';
 export type { GeminiLiveOptions, RealtimeProvider } from 'tamara-voice/engine';
+
+/**
+ * Gemini Live's default model: Gemini 4 Live. Google: « Gemini 4 Live replaces
+ * both Gemini 3.8 Live and Gemini 3.8 Live Extended Thinking » and « From
+ * `gemini-3.8-live`, change the model string to `gemini-4-live`. Omit
+ * `thinking_level` or set `MINIMAL` to keep the same behavior » (we send no
+ * thinking level). @livekit/agents-plugin-google 1.12 knows the id
+ * (realtime/api_proto.d.ts LiveAPIModels; realtime_api.js
+ * KNOWN_GEMINI_API_MODELS). Set here, above tamara-voice v0.5.0's
+ * `gemini-3.8-live`, until the module carries it.
+ */
+export const DEFAULT_GEMINI_LIVE_MODEL = 'gemini-4-live';
+
+/**
+ * tamara-voice's Gemini Live options with the worker's default model. The
+ * GEMINI_LIVE_MODEL env still wins when set (non-blank), as before; every
+ * other field is tamara-voice's, unchanged (tests/engine-options.test.ts).
+ */
+export function geminiLiveOptions(...args: Parameters<typeof tvGeminiLiveOptions>): ReturnType<typeof tvGeminiLiveOptions> {
+  const [, env] = args;
+  const opts = tvGeminiLiveOptions(...args);
+  return { ...opts, model: env['GEMINI_LIVE_MODEL']?.trim() || DEFAULT_GEMINI_LIVE_MODEL };
+}
