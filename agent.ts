@@ -129,7 +129,6 @@ import {
   type GreetingOnceState,
 } from './src/gpt-live.js';
 import { grokModelOptions } from './src/grok-connection.js';
-import { installConnectGuard } from './src/connect-guard.js';
 import { geminiModelOptions } from './src/gemini-live.js';
 import { openaiSessionOptions } from './src/openai-session-options.js';
 import { createRefusalMessage } from './src/refusal-message.js';
@@ -458,9 +457,6 @@ export default defineAgent<ProcessUserData>({
 
     const LoggingRealtimeModel = withSessionHook(openai.realtime.RealtimeModel, (sess) => {
       capturedRtSession = sess;
-      // A connection closed again and again before the agent spoke → one
-      // unrecoverable error → the failover (src/connect-guard.ts).
-      installConnectGuard(sess, { engine: 'openai', hasAgentAudio: () => agentProducedAudio });
       sess.on('openai_server_event_received', (event: unknown) => {
         if (zombieWatch.onEvent()) {
           // The job is over but OpenAI is still talking to us: a surviving
@@ -603,8 +599,6 @@ export default defineAgent<ProcessUserData>({
     // shutdown close (#14); its error events go through the same fatal gate.
     const LoggingGrokModel = withSessionHook(xai.realtime.RealtimeModel, (sess) => {
       capturedRtSession = sess;
-      // Same reconnect loop as OpenAI's base session: same guard (src/connect-guard.ts).
-      installConnectGuard(sess, { engine: 'xai', hasAgentAudio: () => agentProducedAudio });
       // xAI reasoning.effort (session.update; default "high"). plugin-xai
       // 1.9.5 to 1.12.0 does not send it, so we do, only when the profile says "none".
       // This update reaches the FIRST socket only: the same effort also rides on
