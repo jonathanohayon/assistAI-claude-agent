@@ -47,14 +47,6 @@ const ALLOWED: ReadonlyArray<{ file: string; id: string; count: number; reason: 
     count: 1,
     reason: 'rate row: prices a call on that id (an explicit stored choice) until its shutdown; not a default',
   },
-  {
-    file: 'src/tts/openai.ts',
-    id: 'gpt-4o-mini-tts',
-    count: 1,
-    reason:
-      'DATED (2026-12-14): the fallback OpenAI TTS default (used only with no ElevenLabs key, or TTS_ENGINE=openai). ' +
-      'Shuts down 2027-01-06; OpenAI names a REALTIME model as the replacement, so the swap is a design question. Remove when decided.',
-  },
 ];
 
 export interface LiteralHit {
