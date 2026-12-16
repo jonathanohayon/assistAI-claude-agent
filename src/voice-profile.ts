@@ -13,6 +13,7 @@
  */
 export {
   DEFAULT_VOICE_PROFILE,
+  grokNative,
   mapGemini,
   mapGrok,
   mapOpenAI,
@@ -23,6 +24,7 @@ export {
 export type {
   GeminiMapped,
   GrokMapped,
+  GrokNative,
   MapContext,
   OpenAIMapped,
   SessionMapped,

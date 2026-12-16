@@ -23,6 +23,7 @@
 import {
   GEMINI_VOICES,
   GPT_LIVE_VOICES,
+  GPT_LIVE_VOICE_BY_LANGUAGE,
   GROK_VOICES,
   OPENAI_TO_GEMINI_VOICE,
   OPENAI_TO_GPT_LIVE_VOICE,
@@ -33,7 +34,6 @@ import {
 } from './realtime-provider.js';
 import type { RealtimeProvider } from './realtime-provider.js';
 import type { VoiceProfile } from './voice-profile.js';
-import { OPENAI_MALE_VOICES } from 'tamara-voice/catalogue';
 import { baseLanguage, callLanguage } from './grok-native.js';
 
 type Env = Record<string, string | undefined>;
@@ -49,31 +49,24 @@ type VoiceCfg = { voice: string; primaryLanguage?: string | null };
 type VoiceOverrides = Pick<VoiceProfile, 'voiceOverrides'> & Partial<Pick<VoiceProfile, 'languageHint'>>;
 
 /**
- * GPT-Live's French voices (OpenAI, GPT-Live sessions, voice table: « Brise |
- * `brise` | French », « Sillage | `sillage` | French »). Only French calls get
- * them; English keeps today's chain (marin / cedar ...), byte-identical.
+ * A GPT-Live call in a language with its own GPT-Live voices (tamara-voice
+ * GPT_LIVE_VOICE_BY_LANGUAGE: fr → brise / sillage, OpenAI's two French
+ * GPT-Live voices), or null for any other call (the caller then runs today's
+ * chain, byte-identical). The VOICE comes from tamara-voice's gptLiveOptions
+ * (one source: the account voice already the language's voice → kept;
+ * GPT_LIVE_VOICE; else by openaiVoiceGender), given the call language as
+ * tamara-voice's mapping computes it (languageHint, else the primary
+ * language, else 'fr'); only the source label is derived here.
  */
-export const GPT_LIVE_FRENCH_VOICES = { f: 'brise', m: 'sillage' } as const;
-const GPT_LIVE_FRENCH_SET = new Set<string>(Object.values(GPT_LIVE_FRENCH_VOICES));
-
-/** cedar ∪ the OpenAI male voices = male; anything else = female. */
-export function isMaleVoice(voice: string): boolean {
-  return voice === 'cedar' || OPENAI_MALE_VOICES.has(voice);
-}
-
-/**
- * A French GPT-Live call's voice, or null when the call is not French (the
- * caller then runs today's chain). Precedence after the admin override:
- * the account voice already brise / sillage → kept; GPT_LIVE_VOICE env;
- * else brise / sillage by the account voice's gender.
- */
-function gptLiveFrenchVoice(cfg: VoiceCfg, profile: VoiceOverrides, env: Env): SessionVoice | null {
-  if (baseLanguage(callLanguage(profile.languageHint, cfg.primaryLanguage)) !== 'fr') return null;
+function gptLiveLanguageVoice(cfg: VoiceCfg, profile: VoiceOverrides, env: Env): SessionVoice | null {
+  const lang = baseLanguage(callLanguage(profile.languageHint, cfg.primaryLanguage));
+  const own = Object.prototype.hasOwnProperty.call(GPT_LIVE_VOICE_BY_LANGUAGE, lang) ? GPT_LIVE_VOICE_BY_LANGUAGE[lang] : undefined;
+  if (!own) return null;
+  const voice = gptLiveOptions({ voice: cfg.voice, primaryLanguage: lang }, env).voice;
   const tenantVoice = cfg.voice?.trim().toLowerCase() ?? '';
-  if (GPT_LIVE_FRENCH_SET.has(tenantVoice)) return { voice: tenantVoice, source: 'native' };
-  const override = env['GPT_LIVE_VOICE']?.trim();
-  if (override) return { voice: override, source: 'env' };
-  return { voice: isMaleVoice(tenantVoice) ? GPT_LIVE_FRENCH_VOICES.m : GPT_LIVE_FRENCH_VOICES.f, source: 'language' };
+  const source: VoiceSource =
+    tenantVoice === own.f || tenantVoice === own.m ? 'native' : env['GPT_LIVE_VOICE']?.trim() ? 'env' : 'language';
+  return { voice, source };
 }
 
 /**
@@ -145,9 +138,11 @@ export function resolveSessionVoice(
   }
   if (provider === 'openai_live') {
     if (overrides.openai_live) return { voice: overrides.openai_live, source: 'override' };
-    const french = gptLiveFrenchVoice(cfg, profile, env);
-    if (french) return french;
-    const voice = gptLiveOptions(cfg, env).voice;
+    const byLanguage = gptLiveLanguageVoice(cfg, profile, env);
+    if (byLanguage) return byLanguage;
+    // Not a language with its own voices: the chain, WITHOUT the primary language
+    // (a fr account whose call language is en must not get the French voices).
+    const voice = gptLiveOptions({ voice: cfg.voice }, env).voice;
     const tenantVoice = cfg.voice?.trim().toLowerCase() ?? '';
     return {
       voice,

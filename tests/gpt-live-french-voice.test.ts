@@ -4,12 +4,10 @@
 // Run with:  npx tsx tests/gpt-live-french-voice.test.ts
 import assert from 'node:assert/strict';
 
-import { gptLiveOptions } from '../src/realtime-provider.js';
+import { GPT_LIVE_VOICE_BY_LANGUAGE, gptLiveOptions, openaiVoiceGender } from '../src/realtime-provider.js';
 import type { RealtimeProvider } from '../src/realtime-provider.js';
 import {
-  GPT_LIVE_FRENCH_VOICES,
   chooseSessionVoice,
-  isMaleVoice,
   legacySessionVoice,
   resolveSessionVoice,
   voiceLogLine,
@@ -18,7 +16,8 @@ import {
 const none = { voiceOverrides: {} };
 const fr = (voice: string, extra: Record<string, unknown> = {}) => ({ voice, primaryLanguage: 'fr', ...extra });
 
-assert.deepEqual(GPT_LIVE_FRENCH_VOICES, { f: 'brise', m: 'sillage' });
+// The table and the gender rule are tamara-voice's (0.6.0), the one source.
+assert.deepEqual(GPT_LIVE_VOICE_BY_LANGUAGE, { fr: { f: 'brise', m: 'sillage' } });
 
 // ── French: by gender ──
 assert.deepEqual(resolveSessionVoice('openai_live', fr('marin'), none, {}), { voice: 'brise', source: 'language' });
@@ -27,8 +26,8 @@ assert.deepEqual(resolveSessionVoice('openai_live', fr('ash'), none, {}), { voic
 assert.deepEqual(resolveSessionVoice('openai_live', fr('coral'), none, {}), { voice: 'brise', source: 'language' });
 assert.deepEqual(resolveSessionVoice('openai_live', fr(' Echo '), none, {}), { voice: 'sillage', source: 'language' });
 assert.deepEqual(resolveSessionVoice('openai_live', fr(''), none, {}), { voice: 'brise', source: 'language' });
-for (const v of ['ballad', 'verse', 'alloy', 'echo', 'fable', 'onyx', 'ash', 'cedar']) assert.equal(isMaleVoice(v), true, v);
-for (const v of ['marin', 'coral', 'sage', 'shimmer', 'nova', '']) assert.equal(isMaleVoice(v), false, v);
+for (const v of ['ballad', 'verse', 'alloy', 'echo', 'fable', 'onyx', 'ash', 'cedar']) assert.equal(openaiVoiceGender(v), 'm', v);
+for (const v of ['marin', 'coral', 'sage', 'shimmer', 'nova', '']) assert.equal(openaiVoiceGender(v), 'f', v);
 // An empty primary language is a French call (tamara-voice's call language), as is fr-FR.
 assert.equal(resolveSessionVoice('openai_live', { voice: 'cedar', primaryLanguage: '' }, none, {}).voice, 'sillage');
 assert.equal(resolveSessionVoice('openai_live', { voice: 'cedar' }, none, {}).voice, 'sillage');
@@ -36,6 +35,7 @@ assert.equal(resolveSessionVoice('openai_live', { voice: 'cedar', primaryLanguag
 // The admin languageHint names the call language too.
 assert.equal(resolveSessionVoice('openai_live', { voice: 'cedar', primaryLanguage: 'en' }, { voiceOverrides: {}, languageHint: 'fr' }, {}).voice, 'sillage');
 assert.equal(resolveSessionVoice('openai_live', { voice: 'cedar', primaryLanguage: 'fr' }, { voiceOverrides: {}, languageHint: 'en' }, {}).voice, 'cedar');
+assert.equal(resolveSessionVoice('openai_live', { voice: 'marin', primaryLanguage: 'fr' }, { voiceOverrides: {}, languageHint: 'en' }, {}).voice, 'marin', 'a fr account on an en call: no French voice');
 
 // ── Precedence: override > account brise / sillage > env > language ──
 assert.deepEqual(resolveSessionVoice('openai_live', fr('marin'), { voiceOverrides: { openai_live: 'cedar' } }, {}), { voice: 'cedar', source: 'override' });
@@ -63,8 +63,12 @@ for (const voice of VOICES) {
 }
 assert.equal(n, VOICES.length * ENVS.length * OVERRIDES.length * 2);
 // Presence control for the equivalence: on a French call the same oracle DOES differ.
-assert.notEqual(resolveSessionVoice('openai_live', fr('marin'), none, {}).voice, legacySessionVoice('openai_live', fr('marin'), none, {}));
+assert.notEqual(resolveSessionVoice('openai_live', fr('marin'), none, {}).voice, legacySessionVoice('openai_live', { voice: 'marin', primaryLanguage: 'en' }, none, {}));
 assert.equal(gptLiveOptions({ voice: 'marin' }, {}).voice, 'marin');
+// The worker's voice IS the package's for a French call (one source).
+for (const voice of VOICES) for (const env of ENVS) {
+  assert.equal(resolveSessionVoice('openai_live', fr(voice), none, env).voice, gptLiveOptions({ voice, primaryLanguage: 'fr' }, env).voice, voice);
+}
 
 // ── Every other engine: unchanged on a French call ──
 for (const provider of ['openai', 'gemini', 'xai'] as RealtimeProvider[]) {

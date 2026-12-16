@@ -52,12 +52,13 @@ import { getTtsEngine } from './src/tts/index.js';
 import { makeHoldingLine } from './src/holding-line.js';
 import { closeWithTimeout, createZombieWatch } from './src/realtime-shutdown.js';
 import { withSessionHook } from './src/session-hook.js';
-import { callLanguage, grokNative, grokTranscriptionOption, installGrokReplace, promptProfileFor } from './src/grok-native.js';
+import { grokTranscriptionOption, installGrokReplace, rebuildInstructionsForFallback } from './src/grok-native.js';
 import type { ClosableSession } from './src/realtime-shutdown.js';
 import {
   geminiLiveOptions,
   gptLiveOptions,
   grokOptions,
+  openaiVoiceGender,
   providerLanguageWarning,
   resolveRealtimeProvider,
   withKeyFallback,
@@ -100,6 +101,7 @@ import {
   mapOpenAI,
   mapSession,
   profileInstructions,
+  grokNative,
   resolveVoiceProfile,
 } from './src/voice-profile.js';
 import { toIsraeliLocal } from './src/phone.js';
@@ -648,11 +650,17 @@ export default defineAgent<ProcessUserData>({
       speed: cfg.speed,
       primaryLanguage: cfg.primaryLanguage,
       webhookMode,
+      // v2 (tamara-voice 0.6.0): the holding sentence when a slow lookup tool is
+      // registered (the same conditions as the tool maps below), in the gender
+      // of the account's voice (the voice every engine's voice is mapped from).
+      slowTools: cfg.features.calendar !== false || cfg.ordersEnabled === true,
+      voiceGender: openaiVoiceGender(cfg.voice),
     };
     const oaMapped = mapOpenAI(profile, mapCtx);
-    // Grok native fields (src/grok-native.ts): pronunciations → `replace`, key
-    // terms + call language → input transcription. Rejected entries stay prompt lines.
-    const grokNativeFields = grokNative(profile, callLanguage(profile.languageHint, mapCtx.primaryLanguage));
+    // Grok native fields (tamara-voice grokNative; wiring in src/grok-native.ts):
+    // pronunciations → `replace`, key terms + call language → input transcription.
+    // On Grok the prompt keeps only the pronunciations `replace` could not take.
+    const grokNativeFields = grokNative(profile, mapCtx);
     const geminiMapped = mapGemini(profile, mapCtx);
     const sessionMapped = mapSession(profile);
     const reasoning = oaMapped.reasoning;
@@ -719,6 +727,8 @@ export default defineAgent<ProcessUserData>({
             ...grokOptions(cfg, process.env),
             ...(grokMapped.turnDetection ? { turnDetection: grokMapped.turnDetection as never } : {}),
             ...grokTranscriptionOption(grokNativeFields),
+            // v2: the native speed (audio.output.speed), always sent; 1.0 at the middle stop.
+            speed: grokMapped.speed,
             voice: voiceName,
           })
         : buildOpenaiModel(voiceName, openaiModel);
@@ -827,7 +837,7 @@ export default defineAgent<ProcessUserData>({
         } catch {
           // nothing to interrupt
         }
-        session.updateAgent(fallbackAgent(model as typeof rtModel));
+        session.updateAgent(fallbackAgent(model as typeof rtModel, provider));
         engine.provider = provider;
         engine.model = failoverModel.engineModel(provider);
         logSessionVoice(`[voice] provider=${provider} voice=${FALLBACK_DEFAULT_VOICE[provider]} source=fallback_default`);
@@ -1986,18 +1996,18 @@ export default defineAgent<ProcessUserData>({
     // chat context: on 1.9.5 each chat-context item costs a provider round
     // trip inside session.start() (~1 s before the greeting). The static part
     // stays an identical prefix for the prompt cache (src/per-call-context).
-    // On Grok the pronunciations `replace` took leave the prompt (src/grok-native.ts);
-    // every other engine: the profile itself.
-    const sessionInstructionsWith = (p: typeof profile): string =>
+    // The voice-profile block is per engine (pace, holding wording, and on Grok
+    // only the pronunciations `replace` could not take).
+    const sessionInstructionsWith = (provider: RealtimeProvider): string =>
       // The closing sentence follows the caller's language (one added line).
       withClosingLanguageRule(
         buildSessionInstructions(
-          [STATIC_INSTRUCTIONS, profileInstructions(p, realtimeProvider, mapCtx)].filter(Boolean).join('\n\n'),
+          [STATIC_INSTRUCTIONS, profileInstructions(profile, provider, mapCtx)].filter(Boolean).join('\n\n'),
           PER_CALL_CONTEXT,
         ),
       );
     const agentOptions = {
-      instructions: sessionInstructionsWith(promptProfileFor(profile, realtimeProvider, grokNativeFields)),
+      instructions: sessionInstructionsWith(realtimeProvider),
       chatCtx: llm.ChatContext.empty(),
       tools: {
         ...calendarTools,
@@ -2011,12 +2021,13 @@ export default defineAgent<ProcessUserData>({
     const agent = new TenantAgent(agentOptions);
     // B: the same agent (instructions with the per-call context, tools,
     // language) on the fallback provider's realtime model.
-    // The fallback keeps every pronunciation line: Grok's `replace` does not follow it
-    // (byte-identical to agentOptions on every engine but Grok).
-    const fallbackAgent = (model: typeof rtModel): TenantAgent =>
+    // A Grok call falling back gets its block rebuilt for the fallback engine:
+    // Grok's `replace` does not follow it, so its pronunciations come back as
+    // prompt lines. Every other engine: the same instructions as before.
+    const fallbackAgent = (model: typeof rtModel, provider: RealtimeProvider): TenantAgent =>
       new TenantAgent({
         ...fallbackAgentOptions(agentOptions, model),
-        instructions: sessionInstructionsWith(profile),
+        ...(rebuildInstructionsForFallback(realtimeProvider, provider) ? { instructions: sessionInstructionsWith(provider) } : {}),
         chatCtx: llm.ChatContext.empty(),
       });
 
