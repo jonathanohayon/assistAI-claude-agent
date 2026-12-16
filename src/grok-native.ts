@@ -69,12 +69,3 @@ export function installGrokReplace(sess: GrokSessionLike, replace: Record<string
   sess.on('session_reconnected', send);
 }
 
-/**
- * A fallback session's instructions are rebuilt for the fallback engine only
- * when a GROK call falls back to another engine: Grok's prompt lacks the
- * pronunciations its `replace` carried, which the other engine does not get.
- * Every other case keeps the call's own instructions (today's behaviour).
- */
-export function rebuildInstructionsForFallback(original: string, fallback: string): boolean {
-  return original === 'xai' && fallback !== 'xai';
-}

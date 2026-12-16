@@ -19,6 +19,7 @@ export {
   mapOpenAI,
   mapSession,
   profileInstructions,
+  promptLanguage,
   resolveVoiceProfile,
 } from 'tamara-voice/engine';
 export type {

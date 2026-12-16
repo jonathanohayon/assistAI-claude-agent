@@ -13,7 +13,6 @@ import {
   callLanguage,
   grokTranscriptionOption,
   installGrokReplace,
-  rebuildInstructionsForFallback,
 } from '../src/grok-native.js';
 import { DEFAULT_VOICE_PROFILE, grokNative, mapGrok, mapOpenAI, profileInstructions, resolveVoiceProfile } from '../src/voice-profile.js';
 
@@ -94,18 +93,13 @@ s3.sendEvent = () => {
 assert.doesNotThrow(() => installGrokReplace(s3 as never, { a: 'b' }));
 assert.doesNotThrow(() => s3.emit('session_reconnected', {}));
 
-// ── Fallback: only a Grok call falling back to another engine rebuilds its block ──
-assert.equal(rebuildInstructionsForFallback('xai', 'openai'), true);
-for (const [a, b] of [['openai', 'xai'], ['gemini', 'openai'], ['xai', 'xai'], ['openai', 'openai']]) {
-  assert.equal(rebuildInstructionsForFallback(a!, b!), false, `${a}→${b}`);
-}
-
 // ── agent.ts wiring (source guard: agent.ts cannot run in a unit test) ──
 const agent = readFileSync(new URL('../agent.ts', import.meta.url), 'utf8');
 assert.equal(agent.match(/installGrokReplace\(sess as never, grokNativeFields\.replace\)/g)?.length, 1, 'replace hook');
 assert.equal(agent.match(/const grokNativeFields = grokNative\(profile, mapCtx\);/g)?.length, 1, 'the package decides');
 assert.equal(agent.match(/\.\.\.grokTranscriptionOption\(grokNativeFields\),/g)?.length, 1, 'transcription option on the Grok model');
 assert.equal(agent.match(/speed: grokMapped\.speed,/g)?.length, 1, 'native speed on the Grok model');
-assert.equal(agent.match(/rebuildInstructionsForFallback\(realtimeProvider, provider\) \? \{ instructions: sessionInstructionsWith\(provider\) \}/g)?.length, 1);
+// The fallback's block is built for the fallback engine (Grok → OpenAI gets its pronunciations back as lines).
+assert.equal(agent.match(/instructions: sessionInstructionsWith\(provider, FALLBACK_DEFAULT_VOICE\[provider\]\),/g)?.length, 1);
 
 console.log('ALL GROK NATIVE TESTS PASSED');
