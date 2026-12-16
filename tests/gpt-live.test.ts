@@ -39,11 +39,11 @@ assert.deepEqual(opts, {
   voice: 'cedar',
   apiKey: 'k',
   delegation: 'responses',
-  responsesOptions: { instructions: 'Mock business rules.' },
+  responsesOptions: { model: 'gpt-6-luna', reasoning: { effort: 'low' }, instructions: 'Mock business rules.' },
 });
 const noKey = gptLiveModelOptions({ voice: 'marin', instructions: '' }, 'marin', {});
 assert.ok(!('apiKey' in noKey), 'no key → no apiKey field (the constructor throws; the caller falls back)');
-assert.ok(!('responsesOptions' in noKey), 'no instructions → the backend defaults');
+assert.deepEqual(noKey.responsesOptions, { model: 'gpt-6-luna', reasoning: { effort: 'low' } }, 'no instructions → the chosen backend, no instructions');
 assert.equal(gptLiveModelOptions({ voice: null }, 'marin', { GPT_LIVE_MODEL: 'gpt-live-x' }).model, 'gpt-live-x');
 ok('model options: model + key from tamara-voice, the resolved voice, delegation responses, the instructions');
 

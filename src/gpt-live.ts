@@ -15,10 +15,29 @@
  *   GPT-Live call the end payload carries `recapCallerOnly: true`; the web's
  *   recap then states only what the CALLER said + the outcome. Every other
  *   engine's payload is unchanged (no key).
+ * - The backend: model + reasoning effort chosen here (GPT_LIVE_BACKEND_*), not
+ *   the plugin's defaults.
+ * - The greeting: seeded word for word as the session-start developer message
+ *   (initialAgentChatCtx), not asked through generateReply (which may paraphrase).
  */
+import { llm } from '@livekit/agents';
 import type { GPTLiveModelOptions } from '@livekit/agents/llm/openai_realtime/gpt_live_model';
 
 import { gptLiveOptions, type RealtimeProvider } from './realtime-provider.js';
+
+/**
+ * The backend (delegation 'responses') model and its reasoning effort, chosen
+ * here instead of the plugin's default (`gpt-5.6-luna`, no effort:
+ * @livekit/agents/dist/llm/openai_realtime/gpt_live_model.js:18 and :213).
+ * OpenAI, "Delegation and tools in GPT-Live": "Start with `gpt-6-luna`, or try
+ * `gpt-6-sol` for more complex backend tasks", and "Use lower reasoning effort
+ * when it completes the task reliably". gpt-6-luna's efforts are none / low /
+ * medium (default) / high / xhigh / max. A phone receptionist puts latency
+ * first: `low` is below the default and still reasons over the booking tools;
+ * `none` stays a measured choice for later.
+ */
+export const GPT_LIVE_BACKEND_MODEL = 'gpt-6-luna';
+export const GPT_LIVE_BACKEND_REASONING_EFFORT = 'low' as const;
 
 type Env = Record<string, string | undefined>;
 
@@ -39,8 +58,57 @@ export function gptLiveModelOptions(
     voice,
     ...(base.apiKey ? { apiKey: base.apiKey } : {}),
     delegation: 'responses',
-    ...(cfg.instructions ? { responsesOptions: { instructions: cfg.instructions } } : {}),
+    responsesOptions: {
+      model: GPT_LIVE_BACKEND_MODEL,
+      reasoning: { effort: GPT_LIVE_BACKEND_REASONING_EFFORT },
+      ...(cfg.instructions ? { instructions: cfg.instructions } : {}),
+    },
   };
+}
+
+/**
+ * The start-of-session developer message that carries the account's greeting
+ * (and the AI disclosure it contains) word for word. Wording from OpenAI's
+ * GPT-Live guides: "Read the following exactly, without an introduction or
+ * explanation: <say>[text to read]</say>" (Prompting GPT-Live) and "begin
+ * immediately, then pause to listen" (Managing GPT-Live sessions, "Greet before
+ * the caller speaks").
+ */
+export function gptLiveGreetingMessage(greeting: string): string {
+  return `Greet the caller now. Read the following exactly, without an introduction or explanation: <say>${greeting}</say> Then pause and listen.`;
+}
+
+/**
+ * True when the greeting is seeded at session start (GPT-Live only, a non-empty
+ * account greeting, no customer's agent owning the opening line). The agent
+ * then does NOT also ask for a greeting through generateReply (the paraphrase
+ * channel: gpt_live_model.js:893-899).
+ */
+export function gptLiveSeedsGreeting(
+  provider: RealtimeProvider,
+  greeting: string | null | undefined,
+  clientAgentVoice: boolean,
+): boolean {
+  return provider === 'openai_live' && !clientAgentVoice && (greeting ?? '').trim().length > 0;
+}
+
+/**
+ * The agent's initial chat context. GPT-Live with a seeded greeting: one system
+ * message, which the plugin renders as a `developer` item of session.start's
+ * `input` (renderItem gpt_live_model.js:930-934, sessionStartEvent :234-271;
+ * the framework passes the Agent's chatCtx through _updateSession before the
+ * session starts: agent_activity.js:649-653, duplex.js:56-60). Every other
+ * engine and case: the empty context, as before.
+ */
+export function initialAgentChatCtx(
+  provider: RealtimeProvider,
+  greeting: string | null | undefined,
+  clientAgentVoice: boolean,
+): llm.ChatContext {
+  const ctx = llm.ChatContext.empty();
+  if (!gptLiveSeedsGreeting(provider, greeting, clientAgentVoice)) return ctx;
+  ctx.addMessage({ role: 'system', content: gptLiveGreetingMessage((greeting ?? '').trim()) });
+  return ctx;
 }
 
 /** The end payload's extra for the web's recap: only on a call that GPT-Live served. */

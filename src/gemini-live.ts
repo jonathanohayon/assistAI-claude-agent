@@ -1,0 +1,49 @@
+/**
+ * Gemini Live: context window compression, so a call can pass 15 minutes.
+ * Unit-tested in tests/gemini-context-compression.test.ts.
+ *
+ * Google (Live API, session management): "Without compression, general
+ * audio-only sessions (such as gemini-4-live) are limited to 15 minutes", and
+ * "To enable longer sessions, and avoid abrupt connection termination, you can
+ * enable context window compression". Our maximum call is 30 min by default.
+ *
+ * The value is Google's own example (`contextWindowCompression: { slidingWindow: {} }`:
+ * the sliding window with the service's default trigger and target). The
+ * plugin (@livekit/agents-plugin-google 1.12) takes it as the
+ * `contextWindowCompression` option (realtime_api.d.ts:176) and copies it into
+ * the Live connect config on every connect (realtime_api.js:199 and
+ * buildConnectConfig :1271-1273, used by connect at :758).
+ */
+import type { ActivityHandling, AutomaticActivityDetection, ContextWindowCompressionConfig } from '@google/genai';
+
+export const GEMINI_CONTEXT_WINDOW_COMPRESSION: ContextWindowCompressionConfig = { slidingWindow: {} };
+
+type GeminiBase = ReturnType<typeof import('./realtime-provider.js').geminiLiveOptions>;
+type GeminiMappedLike = {
+  language: string;
+  automaticActivityDetection: unknown;
+  activityHandling?: unknown;
+};
+
+/**
+ * The google.realtime.RealtimeModel options of a Gemini call: tamara-voice's
+ * options, the profile's language + activity detection, the session voice,
+ * and the context window compression (the only addition). Moved verbatim from
+ * agent.ts.
+ */
+export function geminiModelOptions(base: GeminiBase, mapped: GeminiMappedLike, voice: string) {
+  return {
+    ...base,
+    language: mapped.language,
+    realtimeInputConfig: {
+      // tamara-voice gives the Gemini enums as plain strings with the
+      // exact values of @google/genai's string enums: typed casts only,
+      // no value changes (tests/engine-options.test.ts).
+      automaticActivityDetection: mapped.automaticActivityDetection as AutomaticActivityDetection,
+      ...(mapped.activityHandling ? { activityHandling: mapped.activityHandling as ActivityHandling } : {}),
+    },
+    voice,
+    // Without it a Gemini Live session ends at 15 min (above).
+    contextWindowCompression: GEMINI_CONTEXT_WINDOW_COMPRESSION,
+  };
+}
