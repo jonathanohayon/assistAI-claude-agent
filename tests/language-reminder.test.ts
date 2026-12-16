@@ -111,11 +111,19 @@ function oldRun(texts: string[]): Array<string | null> {
 // Byte-identical texts.
 assert.equal(HEBREW_REMINDER, '🇮🇱 RÉPONDS EN HÉBREU.');
 assert.equal(LATIN_REMINDER, '🇫🇷 RÉPONDS DANS LA LANGUE DE LA PERSONNE QUI APPELLE.');
-// Calls with no Hebrew, or only full Hebrew sentences on OpenAI unlocked: identical to the old code, on every engine for Latin-only.
+// Unlocked calls with no Hebrew, or only full Hebrew sentences on OpenAI: identical to the old code, on every engine for Latin-only.
 const latinOnly = [FR, 'oui', '12', FR];
 for (const provider of ['openai', 'xai', 'gemini', 'openai_live'] as RealtimeProvider[]) {
-  for (const languageLock of [false, true]) assert.deepEqual(run(latinOnly, { provider, languageLock }), oldRun(latinOnly));
+  assert.deepEqual(run(latinOnly, { provider }), oldRun(latinOnly));
+  assert.deepEqual(run(latinOnly, { provider }), [LATIN_REMINDER, null, null, null], 'presence control: the Latin reminder unlocked');
+  // Under the lock: no reminder at all, the Latin one included.
+  assert.deepEqual(run(latinOnly, { provider, languageLock: true }), [null, null, null, null], `${provider} locked`);
+  assert.deepEqual(run([FR, HE_5, FR, HE_5], { provider, languageLock: true }), [null, null, null, null], `${provider} locked, mixed`);
 }
+assert.equal(
+  languageReminder({ userLang: 'lat', lastLang: null, languageLock: true, provider: 'openai', text: FR }).logLine,
+  '[lang_enforce] skipped → lat reason=lock provider=openai',
+);
 const fullHe = [FR, HE_5, HE_3, FR, HE_5];
 assert.deepEqual(run(fullHe), oldRun(fullHe));
 assert.deepEqual(run(fullHe), [LATIN_REMINDER, HEBREW_REMINDER, null, LATIN_REMINDER, HEBREW_REMINDER]);

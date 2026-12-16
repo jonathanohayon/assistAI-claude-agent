@@ -1736,7 +1736,7 @@ export default defineAgent<ProcessUserData>({
         // Économise des tokens non-cachés ET évite de polluer chatCtx.
         // 8 tokens vs 80 — la directive courte suffit (le system prompt
         // initial a déjà la règle complète, ceci est juste un rappel).
-        // Voice v2: the Hebrew reminder only with the language unlocked, on an
+        // Voice v2: no reminder under the language lock; the Hebrew one only on an
         // engine that speaks Hebrew NOW, for a full sentence (src/language-reminder.ts).
         const reminder = languageReminder({
           userLang,

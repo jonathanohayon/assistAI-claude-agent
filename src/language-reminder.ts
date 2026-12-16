@@ -18,8 +18,10 @@
  * A gated Hebrew turn is NOT a transition: the conversation's language stays
  * what it was, so the Latin reminder does not fire after it either.
  *
- * The Latin reminder and its trigger are unchanged (byte-identical on every
- * call that never had a Hebrew reminder).
+ * Under the language lock NO reminder is sent at all, the Latin one included
+ * (« answer in the caller's language » contradicts the lock): the lock's own
+ * rule in the prompt governs. Unlocked, the Latin reminder and its trigger are
+ * unchanged (byte-identical on every call that never had a Hebrew reminder).
  */
 import { ANY_MODEL, DEFAULT_ENGINE_LANGUAGES } from 'tamara-voice/catalogue';
 
@@ -81,6 +83,9 @@ export function languageReminder(input: {
 }): ReminderDecision {
   const { userLang, lastLang } = input;
   if (userLang === lastLang) return { directive: null, nextLang: lastLang, logLine: null };
+  if (input.languageLock) {
+    return { directive: null, nextLang: userLang, logLine: `[lang_enforce] skipped → ${userLang} reason=lock provider=${input.provider}` };
+  }
   if (userLang === 'lat') {
     return { directive: LATIN_REMINDER, nextLang: 'lat', logLine: '[lang_enforce] transition → lat' };
   }
