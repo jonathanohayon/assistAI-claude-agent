@@ -18,6 +18,20 @@ import { makeHoldingLine } from '../src/holding-line.js';
 import { makeSpeakVerbatim, verbatimInstructions, type VerbatimTts } from '../src/speak-verbatim.js';
 import { getTtsEngine, resetTtsEngine, ttsEngineNames } from '../src/tts/index.js';
 
+// No network, ever: a regression that builds a real driver (e.g. the OpenAI
+// one put back) must fail here, not reach a provider with a fake key.
+const fetchCalls: string[] = [];
+globalThis.fetch = (async (input: unknown) => {
+  fetchCalls.push(String(input instanceof Request ? input.url : input));
+  throw new Error('network blocked in this test');
+}) as typeof fetch;
+process.on('exit', () => {
+  if (fetchCalls.length) {
+    console.error(`network attempted (blocked): ${fetchCalls.length} call(s)`);
+    process.exitCode = 1;
+  }
+});
+
 const KEYS = ['OPENAI_API_KEY', 'ELEVENLABS_API_KEY', 'TTS_ENGINE'] as const;
 
 /** Runs `fn` with exactly `env` for the TTS keys, console.warn / log captured. */
