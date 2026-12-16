@@ -23,7 +23,6 @@ import {
   voice,
 } from '@livekit/agents';
 import * as google from '@livekit/agents-plugin-google';
-import type { ActivityHandling, AutomaticActivityDetection } from '@google/genai';
 import * as openai from '@livekit/agents-plugin-openai';
 import * as xai from '@livekit/agents-plugin-xai';
 // 2026-05-15 : ai-coustics **Quail Voice Focus 2.1 L** comme NR unique.
@@ -56,9 +55,7 @@ import { grokSpeedOption, grokTranscriptionOption, installGrokReplace } from './
 import { servedVoiceGender } from './src/voice-gender.js';
 import type { ClosableSession } from './src/realtime-shutdown.js';
 import {
-  GEMINI_CONTEXT_COMPRESSION,
   geminiLiveOptions,
-  geminiPluginCompression,
   gptLiveOptions,
   grokOptions,
   providerLanguageWarning,
@@ -110,6 +107,7 @@ import {
 import { toIsraeliLocal } from './src/phone.js';
 import { postCallEnd, postCampaignResult, postVoiceTestEnd } from './src/post-call.js';
 import {
+  inboundTestEndOf,
   maxDurationReached,
   sendInboundCallEnd,
   sessionMaxDurationMs,
@@ -127,7 +125,18 @@ import { enterSession, remoteLog } from './src/remote-log.js';
 import { createProviderRefusalReporter } from './src/provider-refusal.js';
 import { createFailoverOpenaiModel } from './src/failover-openai-model.js';
 import { GPTLiveModel } from '@livekit/agents/llm/openai_realtime/gpt_live_model';
-import { gptLiveHebrewFallback, gptLiveModelOptions, withGptLiveRecap } from './src/gpt-live.js';
+import {
+  gptLiveHebrewFallback,
+  gptLiveModelOptions,
+  gptLiveSeedsGreeting,
+  initialAgentChatCtx,
+  installGreetingOnce,
+  withGptLiveRecap,
+  type GreetingOnceState,
+} from './src/gpt-live.js';
+import { grokModelOptions } from './src/grok-connection.js';
+import { installConnectGuard } from './src/connect-guard.js';
+import { geminiModelOptions } from './src/gemini-live.js';
 import { openaiSessionOptions } from './src/openai-session-options.js';
 import { createRefusalMessage } from './src/refusal-message.js';
 import { playPcmInRoom } from './src/refusal-playout.js';
@@ -455,6 +464,9 @@ export default defineAgent<ProcessUserData>({
 
     const LoggingRealtimeModel = withSessionHook(openai.realtime.RealtimeModel, (sess) => {
       capturedRtSession = sess;
+      // A connection closed again and again before the agent spoke → one
+      // unrecoverable error → the failover (src/connect-guard.ts).
+      installConnectGuard(sess, { engine: 'openai', hasAgentAudio: () => agentProducedAudio });
       sess.on('openai_server_event_received', (event: unknown) => {
         if (zombieWatch.onEvent()) {
           // The job is over but OpenAI is still talking to us: a surviving
@@ -597,8 +609,12 @@ export default defineAgent<ProcessUserData>({
     // shutdown close (#14); its error events go through the same fatal gate.
     const LoggingGrokModel = withSessionHook(xai.realtime.RealtimeModel, (sess) => {
       capturedRtSession = sess;
+      // Same reconnect loop as OpenAI's base session: same guard (src/connect-guard.ts).
+      installConnectGuard(sess, { engine: 'xai', hasAgentAudio: () => agentProducedAudio });
       // xAI reasoning.effort (session.update; default "high"). plugin-xai
-      // 1.9.5 to 1.11.0 does not send it, so we do, only when the profile says "none".
+      // 1.9.5 to 1.12.0 does not send it, so we do, only when the profile says "none".
+      // This update reaches the FIRST socket only: the same effort also rides on
+      // the connection URL (grokModelOptions, src/grok-connection.ts), which every reconnect keeps.
       if (grokMapped.reasoningEffort) {
         sess.sendEvent({ type: 'session.update', session: { reasoning: { effort: grokMapped.reasoningEffort } } } as never);
       }
@@ -620,6 +636,11 @@ export default defineAgent<ProcessUserData>({
         }
       });
     });
+
+    // GPT-Live: the seeded greeting goes out once per CALL, never again on a
+    // reconnect (src/gpt-live.ts installGreetingOnce). No-op without a seed.
+    const greetingOnce: GreetingOnceState = { greeted: false };
+    const GreetOnceGPTLiveModel = withSessionHook(GPTLiveModel, (sess) => installGreetingOnce(sess, greetingOnce));
 
     // Gemini Live: same capture of the session for the shutdown close (#14).
     // The OpenAI-only raw-event latency breakdown and the fatal-error gate
@@ -711,32 +732,15 @@ export default defineAgent<ProcessUserData>({
       ? // #671: GPT-Live, the tools through the backend Responses model (delegation 'responses');
         // its business rules = the account's instructions. `voiceName` is already GPT-Live's
         // (resolveSessionVoice). May THROW (no key / bad options): the caller falls back (rtModel below).
-        new GPTLiveModel(gptLiveModelOptions(cfg, voiceName, process.env))
+        new GreetOnceGPTLiveModel(gptLiveModelOptions(cfg, voiceName, process.env))
       : rtProvider === 'gemini'
-      ? new LoggingGeminiModel({
-          ...geminiLiveOptions(cfg, process.env),
-          // tamara-voice's compression, in the plugin's type (src/realtime-provider.ts).
-          contextWindowCompression: geminiPluginCompression(GEMINI_CONTEXT_COMPRESSION),
-          language: geminiMapped.language,
-          realtimeInputConfig: {
-            // tamara-voice gives the Gemini enums as plain strings with the
-            // exact values of @google/genai's string enums: typed casts only,
-            // no value changes (tests/engine-options.test.ts).
-            automaticActivityDetection: geminiMapped.automaticActivityDetection as AutomaticActivityDetection,
-            ...(geminiMapped.activityHandling
-              ? { activityHandling: geminiMapped.activityHandling as ActivityHandling }
-              : {}),
-          },
-          voice: voiceName,
-        })
+      ? new LoggingGeminiModel(geminiModelOptions(geminiLiveOptions(cfg, process.env), geminiMapped, voiceName))
       : rtProvider === 'xai'
         ? new LoggingGrokModel({
-            ...grokOptions(cfg, process.env),
-            ...(grokMapped.turnDetection ? { turnDetection: grokMapped.turnDetection as never } : {}),
+            ...grokModelOptions(grokOptions(cfg, process.env), grokMapped, voiceName),
+            // v2: key terms + call language (src/grok-native.ts) and the native speed (none at the middle stop).
             ...grokTranscriptionOption(grokNativeFields),
-            // v2: the native speed (audio.output.speed), always sent; 1.0 at the middle stop.
             ...grokSpeedOption(grokMapped.speed),
-            voice: voiceName,
           })
         : buildOpenaiModel(voiceName, openaiModel);
     // #671 fail open: a GPT-Live model that can't be built → OpenAI on the failover's model (2.1),
@@ -1156,8 +1160,9 @@ export default defineAgent<ProcessUserData>({
     // ── End-of-call recap ───────────────────────────────────────────────
     /**
      * Déclenche le pipeline post-appel selon l'origine : campagne →
-     * `/api/agent/campaign-result`, inbound (SIP/web) → `/api/calls/end`,
-     * test live → rien.
+     * `/api/agent/campaign-result`, inbound SIP → `/api/calls/end`, test live
+     * réception (web) / voice_test → fin de test marquée (`isTest`, sans
+     * transcript ni recap), test live d'agent sortant → rien.
      *
      * Contrat :
      *   - Idempotent : le flag `recapSent` garantit un seul envoi même si
@@ -1190,10 +1195,11 @@ export default defineAgent<ProcessUserData>({
       const reached = clientAgentReach.reached;
       const reachLine = clientAgentReachLogLine(reached, cfg.connectorRoute);
       if (reachLine) console.log(reachLine);
-      // A voice_test sends one marked test end (no transcript, no recap);
-      // every other call sends exactly the postCallEnd it sent before.
+      // A voice_test or the dashboard's live test (origin 'web') sends one
+      // marked test end (no transcript, no recap; the minutes count); every
+      // other call sends exactly the postCallEnd it sent before.
       await sendInboundCallEnd(
-        voiceTest,
+        inboundTestEndOf(origin, voiceTest),
         {
           transcript,
           fromNumber,
@@ -1619,6 +1625,10 @@ export default defineAgent<ProcessUserData>({
       customGreeting && customGreeting.length > 0
         ? `Commence ta première réponse en prononçant TEXTUELLEMENT, mot pour mot et dans la même langue, la phrase d'accueil ci-dessous (entre triple guillemets). Ne reformule pas, ne paraphrase pas cette phrase. PUIS, dans la même réponse vocale (même tour, sans attendre que l'interlocuteur parle), enchaîne directement avec la PREMIÈRE étape de ton persona/workflow — par exemple poser la question d'ouverture (« comment puis-je vous aider », « quel est votre nom », etc.) si ton persona l'exige. Reste fluide, comme un humain qui se présente et embraye sur sa première question naturellement.\n\nPhrase d'accueil littérale :\n"""\n${customGreeting}\n"""`
         : adminFallback;
+    // GPT-Live only: the account's greeting is seeded word for word as the
+    // session-start developer message (src/gpt-live.ts), not asked through
+    // generateReply. Every other engine: false, today's path.
+    const greetingSeeded = gptLiveSeedsGreeting(realtimeProvider, customGreeting, clientAgentVoice);
 
     // Programmatic language enforcement. gpt-realtime-mini has strong
     // language inertia — once warm on FR, it tends to keep replying FR
@@ -1726,6 +1736,8 @@ export default defineAgent<ProcessUserData>({
         // but no active generation"). An interrupted greeting is instead
         // recovered by the silent-generation watchdog below.
         if (this.superseded()) return;
+        // GPT-Live with a seeded greeting: the model greets from session.start.
+        if (greetingSeeded && activeFailover.provider() === 'openai_live') return;
         if (greetInstructions.length > 0) {
           await this.session.generateReply({
             instructions: greetInstructions,
@@ -2026,7 +2038,8 @@ export default defineAgent<ProcessUserData>({
       );
     const agentOptions = {
       instructions: sessionInstructionsWith(realtimeProvider, servedVoice),
-      chatCtx: llm.ChatContext.empty(),
+      // Empty, except on GPT-Live with a seeded greeting (src/gpt-live.ts).
+      chatCtx: greetingSeeded ? initialAgentChatCtx(realtimeProvider, customGreeting, clientAgentVoice) : llm.ChatContext.empty(),
       tools: {
         ...calendarTools,
         ...ordersTools,
