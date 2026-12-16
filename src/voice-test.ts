@@ -167,6 +167,25 @@ export function buildVoiceTestEndPayload(
   };
 }
 
+/**
+ * The session whose end is a MARKED test end (postVoiceTestEnd: isTest true,
+ * an empty transcript, the duration; no recap / summary on the web side, the
+ * minutes still count through the marked row): a voice_test, or the
+ * dashboard's live test of the reception, i.e. an origin 'web' session (the
+ * web mints that metadata only for « Tester en direct »). A voice_test keeps
+ * its own session (connectorId…). Any other origin (sip, campaign,
+ * outbound_test, unknown) or a web origin without a userId → null: today's
+ * end, unchanged. Only the END reads this; the cap still reads `voiceTest`.
+ */
+export function inboundTestEndOf(
+  origin: CallOrigin,
+  voiceTest: VoiceTestSession | null,
+): VoiceTestSession | null {
+  if (voiceTest) return voiceTest;
+  if (origin.kind === 'web' && origin.userId) return { userId: origin.userId };
+  return null;
+}
+
 export interface CallEndArgs {
   transcript: TranscriptEntry[];
   fromNumber: string;
@@ -184,8 +203,9 @@ export interface CallEndDeps {
 }
 
 /**
- * The inbound end of a call (SIP / web / voice_test): a test sends its one
- * minimal test end and nothing else; any other call sends exactly what it
+ * The inbound end of a call (SIP / web / voice_test): a test (the session
+ * from inboundTestEndOf: a voice_test or the dashboard's live test) sends its
+ * one minimal test end and nothing else; any other call sends exactly what it
  * sent before (the same postCallEnd arguments).
  */
 export async function sendInboundCallEnd(
