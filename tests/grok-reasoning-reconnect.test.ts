@@ -9,6 +9,12 @@
 //      SECOND socket has neither (presence control below).
 //   3. Byte-identical when the profile sets no effort (today's "high" accounts):
 //      the options have no baseURL, so the plugin keeps its own xAI default.
+//   4. If xAI REFUSES the URL at call start with an HTTP 4xx on the upgrade: the
+//      REAL plugin emits an unrecoverable realtime_model_error, and that exact
+//      event, through the REAL failover (src/provider-fallback.ts), swaps the call
+//      to OpenAI before any audio. NOT covered (and not tested here): a server
+//      that ACCEPTS the socket and closes it at once without an error: the plugin
+//      then reconnects in a loop with no error event (see the PR body).
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 
@@ -18,6 +24,8 @@ import { WebSocketServer } from 'ws';
 
 import { geminiModelOptions } from '../src/gemini-live.js';
 import { gptLiveModelOptions } from '../src/gpt-live.js';
+import { createProviderFailover } from '../src/provider-fallback.js';
+import { isSessionClosingProviderError } from '../src/refusal-message.js';
 import { XAI_REALTIME_BASE_URL, grokBaseURL, grokModelOptions } from '../src/grok-connection.js';
 import { openaiSessionOptions } from '../src/openai-session-options.js';
 import { geminiLiveOptions } from '../src/realtime-provider.js';
@@ -153,6 +161,68 @@ assert.ok(!('baseURL' in gem), 'Gemini: no baseURL');
 const live = gptLiveModelOptions({ voice: 'marin' }, 'marin', {});
 assert.ok(!('baseURL' in live), 'GPT-Live: no baseURL');
 ok('OpenAI / Gemini / GPT-Live options: no xAI URL, even on a "none" profile');
+
+// ── 4. xAI refuses the URL at call start → the failover answers on OpenAI ──
+type RtError = { type: string; recoverable: boolean; error: unknown };
+
+/** The REAL xAI session against a server that refuses; returns the first unrecoverable error event. */
+async function refusedStart(): Promise<{ ev: RtError; sockets: number; model: unknown }> {
+  const wss = new WebSocketServer({ host: '127.0.0.1', port: 0, verifyClient: (_info, cb) => cb(false, 400, 'Bad Request') });
+  await new Promise<void>((r) => wss.once('listening', () => r()));
+  let sockets = 0;
+  wss.on('connection', (ws) => {
+    sockets++;
+    ws.close(1008, 'unknown parameter');
+  });
+  const port = (wss.address() as AddressInfo).port;
+  const opts = grokModelOptions(base, { reasoningEffort: 'none' }, 'eve', `ws://127.0.0.1:${port}/v1`);
+  const model = new xai.realtime.RealtimeModel(opts as never);
+  const sess = model.session() as unknown as { on(e: string, f: (ev: RtError) => void): void; close(): Promise<void> };
+  const ev = await new Promise<RtError>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('no unrecoverable error within 20 s')), 20_000);
+    sess.on('error', (e) => {
+      if (e.recoverable === false) {
+        clearTimeout(t);
+        resolve(e);
+      }
+    });
+  });
+  await sess.close();
+  for (const c of wss.clients) c.terminate();
+  await new Promise<void>((r) => wss.close(() => r()));
+  return { ev, sockets, model };
+}
+
+/** The real failover, fed the AgentSession error event the SDK builds from `ev` (agent_activity onError). */
+function failoverOn(ev: RtError, model: unknown): string[] {
+  const steps: string[] = [];
+  const f = createProviderFailover<unknown>({
+    initialProvider: 'xai',
+    initialModel: model,
+    env: { OPENAI_API_KEY: 'test-key', XAI_API_KEY: 'test-key' },
+    gateInstalled: true,
+    hasAgentAudio: () => false,
+    buildModel: (provider) => ({ provider }),
+    swapModel: (_m, provider) => steps.push(`swap:${provider}`),
+    makeRefusalMessage: () => ({ observe: () => {}, onRefusal: async () => (steps.push('message'), 'played'), playout: () => undefined }) as never,
+    makeRefusalReporter: () => () => true,
+    remoteLog: () => undefined,
+    log: () => {},
+  });
+  const sessionEvent = { type: 'error', error: ev, source: model, createdAt: Date.now() };
+  assert.equal(isSessionClosingProviderError(sessionEvent), true, 'the failover trigger matches this event');
+  f.onSessionError(sessionEvent);
+  return steps;
+}
+
+const refused400 = await refusedStart();
+assert.equal(refused400.ev.type, 'realtime_model_error');
+assert.equal(refused400.ev.recoverable, false, 'a 4xx on the upgrade is not retried');
+assert.equal((refused400.ev.error as { statusCode?: number }).statusCode, 400);
+assert.equal(refused400.sockets, 0, 'no socket ever opened');
+assert.deepEqual(failoverOn(refused400.ev, refused400.model), ['swap:openai'], 'the call goes to OpenAI, no refusal message');
+ok('xAI refuses the URL with HTTP 400: one unrecoverable error → the failover swaps the call to OpenAI');
+
 
 console.log(`grok-reasoning-reconnect: all assertions passed (${groups} groups)`);
 process.exit(0);

@@ -107,8 +107,60 @@ export function initialAgentChatCtx(
 ): llm.ChatContext {
   const ctx = llm.ChatContext.empty();
   if (!gptLiveSeedsGreeting(provider, greeting, clientAgentVoice)) return ctx;
-  ctx.addMessage({ role: 'system', content: gptLiveGreetingMessage((greeting ?? '').trim()) });
+  ctx.addMessage({ id: GPT_LIVE_GREETING_ITEM_ID, role: 'system', content: gptLiveGreetingMessage((greeting ?? '').trim()) });
   return ctx;
+}
+
+/** The id of the seeded greeting item (initialAgentChatCtx), so it can be found and dropped. */
+export const GPT_LIVE_GREETING_ITEM_ID = 'gpt_live_greeting_once';
+
+/** Per-call state: true once a GPT-Live session of this call has started with the greeting. */
+export type GreetingOnceState = { greeted: boolean };
+
+type GreetingSession = {
+  on(event: string, listener: (ev: unknown) => void): unknown;
+  history?: { indexById(id: string): number | undefined; items: unknown[] };
+  _appendItems?: (items: llm.ChatItem[]) => Promise<void>;
+};
+
+/**
+ * The greeting goes out ONCE per call, not once per connection.
+ *
+ * The plugin rebuilds session.start from its whole history on every connection
+ * (sessionStartEvent renders `this.history.items`, gpt_live_model.js:234-271;
+ * the reconnect loop in main() keeps that history, :287-330), so a mid-call
+ * reconnect would replay "Greet the caller now". Two guards, both on THIS
+ * call's state:
+ * - on the service's `session.started` (emitted as `openai_server_event_received`
+ *   before the plugin handles it, :416), the greeting item leaves the plugin's
+ *   history: the next session.start (a reconnect) no longer carries it.
+ *   Dropped on `session.started`, not on the send: a connection that fails
+ *   before starting retries WITH the greeting.
+ * - a later GPT-Live session of the same call (any new session object) never
+ *   takes the item in again (`_appendItems`, :855-857, filtered once greeted).
+ * Fail-open: a plugin without these internals keeps today's behaviour.
+ */
+export function installGreetingOnce(session: unknown, state: GreetingOnceState): void {
+  try {
+    const sess = session as GreetingSession;
+    const drop = () => {
+      const h = sess.history;
+      const i = h?.indexById(GPT_LIVE_GREETING_ITEM_ID);
+      if (h && i !== undefined) h.items.splice(i, 1);
+    };
+    const append = sess._appendItems?.bind(sess);
+    if (append) {
+      sess._appendItems = (items: llm.ChatItem[]) =>
+        append(state.greeted ? items.filter((it) => it.id !== GPT_LIVE_GREETING_ITEM_ID) : items);
+    }
+    sess.on('openai_server_event_received', (ev) => {
+      if ((ev as { type?: string } | null)?.type !== 'session.started') return;
+      if (sess.history?.indexById(GPT_LIVE_GREETING_ITEM_ID) !== undefined) state.greeted = true;
+      drop();
+    });
+  } catch {
+    // fail-open: today's behaviour
+  }
 }
 
 /** The end payload's extra for the web's recap: only on a call that GPT-Live served. */

@@ -119,7 +119,15 @@ import { enterSession, remoteLog } from './src/remote-log.js';
 import { createProviderRefusalReporter } from './src/provider-refusal.js';
 import { createFailoverOpenaiModel } from './src/failover-openai-model.js';
 import { GPTLiveModel } from '@livekit/agents/llm/openai_realtime/gpt_live_model';
-import { gptLiveHebrewFallback, gptLiveModelOptions, gptLiveSeedsGreeting, initialAgentChatCtx, withGptLiveRecap } from './src/gpt-live.js';
+import {
+  gptLiveHebrewFallback,
+  gptLiveModelOptions,
+  gptLiveSeedsGreeting,
+  initialAgentChatCtx,
+  installGreetingOnce,
+  withGptLiveRecap,
+  type GreetingOnceState,
+} from './src/gpt-live.js';
 import { grokModelOptions } from './src/grok-connection.js';
 import { geminiModelOptions } from './src/gemini-live.js';
 import { openaiSessionOptions } from './src/openai-session-options.js';
@@ -615,6 +623,11 @@ export default defineAgent<ProcessUserData>({
       });
     });
 
+    // GPT-Live: the seeded greeting goes out once per CALL, never again on a
+    // reconnect (src/gpt-live.ts installGreetingOnce). No-op without a seed.
+    const greetingOnce: GreetingOnceState = { greeted: false };
+    const GreetOnceGPTLiveModel = withSessionHook(GPTLiveModel, (sess) => installGreetingOnce(sess, greetingOnce));
+
     // Gemini Live: same capture of the session for the shutdown close (#14).
     // The OpenAI-only raw-event latency breakdown and the fatal-error gate
     // (#11) do not apply to it; TTFA and tokens still come from MetricsCollected.
@@ -694,7 +707,7 @@ export default defineAgent<ProcessUserData>({
       ? // #671: GPT-Live, the tools through the backend Responses model (delegation 'responses');
         // its business rules = the account's instructions. `voiceName` is already GPT-Live's
         // (resolveSessionVoice). May THROW (no key / bad options): the caller falls back (rtModel below).
-        new GPTLiveModel(gptLiveModelOptions(cfg, voiceName, process.env))
+        new GreetOnceGPTLiveModel(gptLiveModelOptions(cfg, voiceName, process.env))
       : rtProvider === 'gemini'
       ? new LoggingGeminiModel(geminiModelOptions(geminiLiveOptions(cfg, process.env), geminiMapped, voiceName))
       : rtProvider === 'xai'
