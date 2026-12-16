@@ -52,6 +52,7 @@ import { getTtsEngine } from './src/tts/index.js';
 import { makeHoldingLine } from './src/holding-line.js';
 import { closeWithTimeout, createZombieWatch } from './src/realtime-shutdown.js';
 import { withSessionHook } from './src/session-hook.js';
+import { callLanguage, grokNative, grokTranscriptionOption, installGrokReplace, promptProfileFor } from './src/grok-native.js';
 import type { ClosableSession } from './src/realtime-shutdown.js';
 import {
   geminiLiveOptions,
@@ -595,6 +596,8 @@ export default defineAgent<ProcessUserData>({
       if (grokMapped.reasoningEffort) {
         sess.sendEvent({ type: 'session.update', session: { reasoning: { effort: grokMapped.reasoningEffort } } } as never);
       }
+      // Pronunciations (xAI `replace`): at start and after every 20-min reconnect.
+      installGrokReplace(sess as never, grokNativeFields.replace);
       sess.on('error', (ev: { error?: { code?: string; message?: string; body?: { code?: string } } }) => {
         const errCode = ev?.error?.code ?? ev?.error?.body?.code ?? '';
         const errMsg = ev?.error?.message ?? 'unknown error';
@@ -646,6 +649,9 @@ export default defineAgent<ProcessUserData>({
       webhookMode,
     };
     const oaMapped = mapOpenAI(profile, mapCtx);
+    // Grok native fields (src/grok-native.ts): pronunciations → `replace`, key
+    // terms + call language → input transcription. Rejected entries stay prompt lines.
+    const grokNativeFields = grokNative(profile, callLanguage(profile.languageHint, mapCtx.primaryLanguage));
     const geminiMapped = mapGemini(profile, mapCtx);
     const sessionMapped = mapSession(profile);
     const reasoning = oaMapped.reasoning;
@@ -711,6 +717,7 @@ export default defineAgent<ProcessUserData>({
         ? new LoggingGrokModel({
             ...grokOptions(cfg, process.env),
             ...(grokMapped.turnDetection ? { turnDetection: grokMapped.turnDetection as never } : {}),
+            ...grokTranscriptionOption(grokNativeFields),
             voice: voiceName,
           })
         : buildOpenaiModel(voiceName, openaiModel);
@@ -1974,14 +1981,18 @@ export default defineAgent<ProcessUserData>({
     // chat context: on 1.9.5 each chat-context item costs a provider round
     // trip inside session.start() (~1 s before the greeting). The static part
     // stays an identical prefix for the prompt cache (src/per-call-context).
-    const agentOptions = {
+    // On Grok the pronunciations `replace` took leave the prompt (src/grok-native.ts);
+    // every other engine: the profile itself.
+    const sessionInstructionsWith = (p: typeof profile): string =>
       // The closing sentence follows the caller's language (one added line).
-      instructions: withClosingLanguageRule(
+      withClosingLanguageRule(
         buildSessionInstructions(
-          [STATIC_INSTRUCTIONS, profileInstructions(profile, realtimeProvider, mapCtx)].filter(Boolean).join('\n\n'),
+          [STATIC_INSTRUCTIONS, profileInstructions(p, realtimeProvider, mapCtx)].filter(Boolean).join('\n\n'),
           PER_CALL_CONTEXT,
         ),
-      ),
+      );
+    const agentOptions = {
+      instructions: sessionInstructionsWith(promptProfileFor(profile, realtimeProvider, grokNativeFields)),
       chatCtx: llm.ChatContext.empty(),
       tools: {
         ...calendarTools,
@@ -1995,8 +2006,14 @@ export default defineAgent<ProcessUserData>({
     const agent = new TenantAgent(agentOptions);
     // B: the same agent (instructions with the per-call context, tools,
     // language) on the fallback provider's realtime model.
+    // The fallback keeps every pronunciation line: Grok's `replace` does not follow it
+    // (byte-identical to agentOptions on every engine but Grok).
     const fallbackAgent = (model: typeof rtModel): TenantAgent =>
-      new TenantAgent({ ...fallbackAgentOptions(agentOptions, model), chatCtx: llm.ChatContext.empty() });
+      new TenantAgent({
+        ...fallbackAgentOptions(agentOptions, model),
+        instructions: sessionInstructionsWith(profile),
+        chatCtx: llm.ChatContext.empty(),
+      });
 
     // Wait until the session actually emits Close (caller hung up OR we
     // closed it ourselves via end_call/silence). session.start() resolves
