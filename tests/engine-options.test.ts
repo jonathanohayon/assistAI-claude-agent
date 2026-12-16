@@ -36,8 +36,7 @@ import {
   profileInstructions,
   resolveVoiceProfile,
 } from '../src/voice-profile.js';
-import { SPEAKING_STYLE_MAX, geminiLiveOptions as tvGeminiLiveOptions } from 'tamara-voice/engine';
-import { DEFAULT_GEMINI_LIVE_MODEL as TV_DEFAULT_GEMINI_LIVE_MODEL } from 'tamara-voice/catalogue';
+import { SPEAKING_STYLE_MAX } from 'tamara-voice/engine';
 
 type Env = Record<string, string | undefined>;
 
@@ -68,21 +67,13 @@ function contexts() {
 }
 const CTX = contexts();
 
-// Voice v2: the worker's Gemini default model is gemini-4-live
-// (src/realtime-provider.ts). computeCases runs twice: with the worker's
-// Gemini options (the run of record) and with tamara-voice v0.5.0's own
-// (the legacy view, which must equal main's fixture as before).
-type GeminiImpl = { options: typeof geminiLiveOptions; defaultModel: string };
-const WORKER_GEMINI: GeminiImpl = { options: geminiLiveOptions, defaultModel: DEFAULT_GEMINI_LIVE_MODEL };
-const LEGACY_GEMINI: GeminiImpl = { options: tvGeminiLiveOptions, defaultModel: TV_DEFAULT_GEMINI_LIVE_MODEL };
-
-function computeCases(gemini: GeminiImpl = WORKER_GEMINI): Record<string, string> {
+function computeCases(): Record<string, string> {
   const cases: Record<string, string> = {};
 
   // ── Catalogue constants ──
   cases['const|DEFAULT_VOICE_PROFILE'] = sha(DEFAULT_VOICE_PROFILE);
   cases['const|gemini'] = sha({
-    DEFAULT_GEMINI_LIVE_MODEL: gemini.defaultModel,
+    DEFAULT_GEMINI_LIVE_MODEL,
     DEFAULT_GEMINI_VOICE,
     DEFAULT_GEMINI_MALE_VOICE,
     GEMINI_VOICES: [...GEMINI_VOICES],
@@ -261,8 +252,8 @@ function computeCases(gemini: GeminiImpl = WORKER_GEMINI): Record<string, string
   };
   for (const voice of voices) {
     for (const [name, env] of Object.entries(geminiEnvs)) {
-      const outs = LANGS.map((primaryLanguage) => gemini.options({ voice, primaryLanguage }, env));
-      outs.push(gemini.options({ voice }, env));
+      const outs = LANGS.map((primaryLanguage) => geminiLiveOptions({ voice, primaryLanguage }, env));
+      outs.push(geminiLiveOptions({ voice }, env));
       cases[`gemini|${langKey(voice)}|${name}`] = sha(outs);
     }
     for (const [name, env] of Object.entries(grokEnvs)) {
@@ -270,14 +261,13 @@ function computeCases(gemini: GeminiImpl = WORKER_GEMINI): Record<string, string
       cases[`grok|${langKey(voice)}|${name}`] = sha([grokOptions({ voice }, env), grokOptions(cfgHe, env)]);
     }
   }
-  cases['gemini|noVoiceKey|none'] = sha(gemini.options({}, {}));
+  cases['gemini|noVoiceKey|none'] = sha(geminiLiveOptions({}, {}));
   cases['grok|noVoiceKey|none'] = sha(grokOptions({}, {}));
 
   return cases;
 }
 
-const cases = computeCases(LEGACY_GEMINI);
-const workerCases = computeCases(WORKER_GEMINI);
+const cases = computeCases();
 
 if (process.env['CAPTURE_ENGINE_OPTIONS_FIXTURE'] === '1') {
   writeFileSync(FIXTURE, `${JSON.stringify({ cases }, null, 1)}\n`);
@@ -316,28 +306,6 @@ if (process.env['CAPTURE_ENGINE_OPTIONS_FIXTURE'] === '1') {
   assert.deepEqual(Object.keys(cases).sort(), Object.keys(main.cases).sort(), 'same case set as main');
   for (const [key, hash] of Object.entries(main.cases)) assert.equal(cases[key], hash, `${key} differs from main`);
   assert.ok(Object.keys(main.cases).length > 1000, 'broad case set');
-  // Gemini 4 Live: the worker's cases differ from the legacy view ONLY on
-  // the Gemini model, and only where no GEMINI_LIVE_MODEL env is set.
-  const geminiChanged = Object.keys(cases).filter((k) => workerCases[k] !== cases[k]).sort();
-  const expectGeminiChanged = Object.keys(cases)
-    .filter((k) => k === 'const|gemini' || (k.startsWith('gemini|') && !/\|(model|all)$/.test(k)))
-    .sort();
-  assert.deepEqual(geminiChanged, expectGeminiChanged, 'Gemini 4 Live changes exactly the Gemini default-model cases');
-  assert.equal(DEFAULT_GEMINI_LIVE_MODEL, 'gemini-4-live');
-  for (const voice of [undefined, 'marin', 'Kore']) {
-    for (const env of [{}, { GEMINI_LIVE_MODEL: '  ' }, { GEMINI_VOICE: 'Puck', GOOGLE_API_KEY: 'k' }] as Env[]) {
-      for (const primaryLanguage of LANGS) {
-        const w = geminiLiveOptions({ voice, primaryLanguage }, env);
-        const l = tvGeminiLiveOptions({ voice, primaryLanguage }, env);
-        assert.equal(w.model, 'gemini-4-live');
-        assert.equal(l.model, TV_DEFAULT_GEMINI_LIVE_MODEL);
-        assert.equal(ser({ ...w, model: 'x' }), ser({ ...l, model: 'x' }), 'only the model differs');
-      }
-    }
-  }
-  // The env still wins (presence control: the override reaches the options).
-  assert.equal(geminiLiveOptions({}, { GEMINI_LIVE_MODEL: ' gemini-3.8-live ' }).model, 'gemini-3.8-live');
   const unchanged = Object.keys(main.cases).length - Object.keys(CHANGED_BY_V041).length;
-  console.log(`GEMINI 4 LIVE: ${geminiChanged.length} Gemini default-model cases changed, nothing else`);
   console.log(`ALL ENGINE-OPTIONS TESTS PASSED (${unchanged} cases byte-identical to main, ${Object.keys(CHANGED_BY_V041).length} changed by v0.4.1)`);
 }

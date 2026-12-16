@@ -79,13 +79,10 @@ export function computeRealtimeCostUsd(b: TokenBuckets, model: string): number {
  * (https://ai.google.dev/gemini-api/docs/pricing) and Vertex AI pricing agree
  * for gemini-3.8-live: text in 0.75, audio in 3.00, text out 4.50, audio out
  * 12.00. No cached-input rate for Live: cached tokens are billed as input.
- * gemini-4-live (the default since voice v2): the same rates, per Google's
- * Gemini 4 Live page: « Token pricing stays the same ».
  */
 // Exported read-only so tests can pin every row.
 export const GEMINI_RATES: Readonly<Record<string, { audioIn: number; textIn: number; audioOut: number; textOut: number }>> = {
   'gemini-3.8-live': { audioIn: 3, textIn: 0.75, audioOut: 12, textOut: 4.5 },
-  'gemini-4-live': { audioIn: 3, textIn: 0.75, audioOut: 12, textOut: 4.5 },
 };
 const DEFAULT_GEMINI_RATES = GEMINI_RATES['gemini-3.8-live']!;
 

@@ -15,8 +15,6 @@
  * - mapped          OPENAI_TO_GEMINI_VOICE / OPENAI_TO_GROK_VOICE table (marin, cedar, coral)
  * - gender_fallback any other OpenAI voice: Kore / Charon (Gemini), eve / rex (Grok)
  * - column          OpenAI engine: the tenant's voice column, unchanged
- * - language        GPT-Live on a French call: brise (female) / sillage (male), OpenAI's
- *                   two French GPT-Live voices, by the account voice's gender
  *
  * Pure, unit-tested in tests/voice-resolution.test.ts.
  */
@@ -33,12 +31,10 @@ import {
 } from './realtime-provider.js';
 import type { RealtimeProvider } from './realtime-provider.js';
 import type { VoiceProfile } from './voice-profile.js';
-import { OPENAI_MALE_VOICES } from 'tamara-voice/catalogue';
-import { baseLanguage, callLanguage } from './grok-native.js';
 
 type Env = Record<string, string | undefined>;
 
-export type VoiceSource = 'override' | 'native' | 'env' | 'mapped' | 'gender_fallback' | 'column' | 'language';
+export type VoiceSource = 'override' | 'native' | 'env' | 'mapped' | 'gender_fallback' | 'column';
 
 export interface SessionVoice {
   voice: string;
@@ -46,35 +42,7 @@ export interface SessionVoice {
 }
 
 type VoiceCfg = { voice: string; primaryLanguage?: string | null };
-type VoiceOverrides = Pick<VoiceProfile, 'voiceOverrides'> & Partial<Pick<VoiceProfile, 'languageHint'>>;
-
-/**
- * GPT-Live's French voices (OpenAI, GPT-Live sessions, voice table: « Brise |
- * `brise` | French », « Sillage | `sillage` | French »). Only French calls get
- * them; English keeps today's chain (marin / cedar ...), byte-identical.
- */
-export const GPT_LIVE_FRENCH_VOICES = { f: 'brise', m: 'sillage' } as const;
-const GPT_LIVE_FRENCH_SET = new Set<string>(Object.values(GPT_LIVE_FRENCH_VOICES));
-
-/** cedar ∪ the OpenAI male voices = male; anything else = female. */
-export function isMaleVoice(voice: string): boolean {
-  return voice === 'cedar' || OPENAI_MALE_VOICES.has(voice);
-}
-
-/**
- * A French GPT-Live call's voice, or null when the call is not French (the
- * caller then runs today's chain). Precedence after the admin override:
- * the account voice already brise / sillage → kept; GPT_LIVE_VOICE env;
- * else brise / sillage by the account voice's gender.
- */
-function gptLiveFrenchVoice(cfg: VoiceCfg, profile: VoiceOverrides, env: Env): SessionVoice | null {
-  if (baseLanguage(callLanguage(profile.languageHint, cfg.primaryLanguage)) !== 'fr') return null;
-  const tenantVoice = cfg.voice?.trim().toLowerCase() ?? '';
-  if (GPT_LIVE_FRENCH_SET.has(tenantVoice)) return { voice: tenantVoice, source: 'native' };
-  const override = env['GPT_LIVE_VOICE']?.trim();
-  if (override) return { voice: override, source: 'env' };
-  return { voice: isMaleVoice(tenantVoice) ? GPT_LIVE_FRENCH_VOICES.m : GPT_LIVE_FRENCH_VOICES.f, source: 'language' };
-}
+type VoiceOverrides = Pick<VoiceProfile, 'voiceOverrides'>;
 
 /**
  * The voice as agent.ts chose it before this module existed, verbatim.
@@ -145,8 +113,6 @@ export function resolveSessionVoice(
   }
   if (provider === 'openai_live') {
     if (overrides.openai_live) return { voice: overrides.openai_live, source: 'override' };
-    const french = gptLiveFrenchVoice(cfg, profile, env);
-    if (french) return french;
     const voice = gptLiveOptions(cfg, env).voice;
     const tenantVoice = cfg.voice?.trim().toLowerCase() ?? '';
     return {
