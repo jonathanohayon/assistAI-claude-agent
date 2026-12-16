@@ -1,7 +1,9 @@
 /**
  * Generates the provider-refusal recordings from assets/refusal/texts.json,
- * through the worker's own OpenAI TTS (src/tts/openai.ts) with the agent's
- * default voice, at 24 kHz mono PCM16:
+ * at 24 kHz mono PCM16, through an injected synthesiser (RunDeps.synthesize).
+ * The committed recordings were made with the worker's former OpenAI TTS
+ * driver, removed (models retired 2027-01-06): see NO_DEFAULT_SYNTHESIZER.
+ * The files:
  *   - the 3 neutral ones (neutral.{fr,en,he}.wav, `texts`),
  *   - the 18 owner ones (A2b, owner.{generic|credits}.{openai|xai|gemini}.{fr,en,he}.wav,
  *     `owner.<kind>.<provider>.<language>`).
@@ -86,17 +88,15 @@ export function refusalJobs(parsed: unknown, only?: Only): RefusalJob[] {
   return jobs;
 }
 
-/** The worker's own TTS module, with the agent's default voice (config.ts). */
-const defaultSynthesize: Synthesize = async (text, language, key) => {
-  const [{ openAiTts }, { REALTIME_CONFIG }] = await Promise.all([
-    import('../src/tts/openai.js'),
-    import('../config.js'),
-  ]);
-  // src/tts/openai.ts reads the key from the environment: set it in this
-  // process only, after every guard passed.
-  process.env['OPENAI_API_KEY'] = key;
-  return openAiTts.create().speak(text, { voice: REALTIME_CONFIG.voice, language });
-};
+/**
+ * No default synthesiser any more: the recordings were made with the worker's
+ * OpenAI text-to-speech driver, removed because every model it could call is
+ * shut down by OpenAI on 2027-01-06. The committed recordings stay valid; a
+ * new run needs a synthesiser injected through RunDeps.synthesize (a
+ * supported text-to-speech model, chosen when a recording must change).
+ */
+export const NO_DEFAULT_SYNTHESIZER =
+  'no text-to-speech driver for this script: the OpenAI TTS driver was removed (its models are retired on 2027-01-06); inject a synthesizer (RunDeps.synthesize)';
 
 type Args = { keyFile?: string | undefined; out?: string | undefined; only?: string | undefined; inlineKey: boolean; unknown?: string };
 
@@ -126,6 +126,12 @@ export async function run(deps: RunDeps): Promise<number> {
     return scrubSecrets(s);
   };
   try {
+    // Refused before any key is read: nothing to synthesise with.
+    if (!deps.synthesize) {
+      deps.err(`refused: ${NO_DEFAULT_SYNTHESIZER}`);
+      return 2;
+    }
+    const synthesize = deps.synthesize;
     const args = parseArgs(deps.argv);
     if (args.inlineKey) {
       deps.err('refused: a key on the command line ends up in shell history. Put it in a file (chmod 600) and pass --key-file <path>.');
@@ -180,7 +186,6 @@ export async function run(deps: RunDeps): Promise<number> {
     }
     const outDir = resolve(args.out ?? DEFAULT_OUT);
     mkdirSync(outDir, { recursive: true });
-    const synthesize = deps.synthesize ?? defaultSynthesize;
 
     for (const { file: name, language, text: raw } of jobs) {
       const text = raw as string;
