@@ -83,6 +83,7 @@ import { describeOpenAiKey, resolveOpenAiKey } from './src/openai-key.js';
 import { fetchOpenerPcm, pcmToFrameStream } from './src/greeting-player.js';
 import { runPrerenderedOpenerStep } from './src/opener-gate.js';
 import { logLangSniff, sniffLang } from './src/lang-sniff.js';
+import { languageReminder } from './src/language-reminder.js';
 import { callerLanguageOf, createCallerTurnTracker } from './src/caller-turn.js';
 import { createStallGate } from './src/stall-gate.js';
 import { detectOrigin, sipFromOf, sipToOf } from './src/origin.js';
@@ -1735,16 +1736,20 @@ export default defineAgent<ProcessUserData>({
         // Économise des tokens non-cachés ET évite de polluer chatCtx.
         // 8 tokens vs 80 — la directive courte suffit (le system prompt
         // initial a déjà la règle complète, ceci est juste un rappel).
-        if (userLang !== this.lastUserLang) {
-          const directive =
-            userLang === 'he'
-              ? '🇮🇱 RÉPONDS EN HÉBREU.'
-              : '🇫🇷 RÉPONDS DANS LA LANGUE DE LA PERSONNE QUI APPELLE.';
-          chatCtx.addMessage({ role: 'system', content: directive });
-          console.log(`[lang_enforce] transition → ${userLang}`);
-        }
+        // Voice v2: the Hebrew reminder only with the language unlocked, on an
+        // engine that speaks Hebrew NOW, for a full sentence (src/language-reminder.ts).
+        const reminder = languageReminder({
+          userLang,
+          lastLang: this.lastUserLang,
+          languageLock: profile.languageLock,
+          provider: engine.provider,
+          model: engine.model,
+          text,
+        });
+        if (reminder.directive) chatCtx.addMessage({ role: 'system', content: reminder.directive });
+        if (reminder.logLine) console.log(reminder.logLine);
 
-        this.lastUserLang = userLang;
+        this.lastUserLang = reminder.nextLang;
       }
     }
 

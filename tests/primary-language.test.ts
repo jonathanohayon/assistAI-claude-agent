@@ -192,7 +192,12 @@ assert.equal(count('buildPerCallContext(localFromNumber, cfg.perCallContextTempl
 for (const f of ['../src/greeting-player.ts']) {
   assert.doesNotMatch(readFileSync(new URL(f, import.meta.url), 'utf8'), /primaryLanguage/, `${f} does not read it`);
 }
-assert.match(agentSrc, /'🇮🇱 RÉPONDS EN HÉBREU\.'\s*:\s*'🇫🇷 RÉPONDS DANS LA LANGUE DE LA PERSONNE QUI APPELLE\.'/, 'lang_enforce is sniffed, not configured');
+// Voice v2: the directive moved to src/language-reminder.ts (gated by lock / engine / length, never by the primary language).
+const reminderSrc = readFileSync(new URL('../src/language-reminder.ts', import.meta.url), 'utf8');
+assert.match(reminderSrc, /'🇮🇱 RÉPONDS EN HÉBREU\.'/, 'presence control: the Hebrew directive is there');
+assert.match(reminderSrc, /'🇫🇷 RÉPONDS DANS LA LANGUE DE LA PERSONNE QUI APPELLE\.'/, 'presence control: the Latin directive is there');
+assert.doesNotMatch(reminderSrc, /primaryLanguage/, 'lang_enforce is sniffed, not configured');
+assert.match(agentSrc, /const userLang: 'he' \| 'lat' = sniffLang\(text\) \?\? 'lat';\n[\s\S]{0,800}languageReminder\(\{\n\s+userLang,/, 'lang_enforce reads the sniffed turn');
 
 // ── 5. The accepted set IS tamara-voice's CALL_START_LANGUAGES ──
 // primaryLanguageField reads the shared constant (no local copy): exactly the
