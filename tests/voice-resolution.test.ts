@@ -110,11 +110,7 @@ assert.deepEqual(seen, ['[voice] provider=openai voice=marin source=column']);
 const here = dirname(fileURLToPath(import.meta.url));
 const agent = readFileSync(resolve(here, '../agent.ts'), 'utf8');
 // B: one builder for the three engines; the first session gets the resolved voice.
-// OpenAI inline; Gemini and Grok through their builders (src/gemini-live.ts, src/grok-connection.ts),
-// whose voice argument is checked behaviourally in their own tests.
-assert.equal(agent.match(/voice: voiceName,/g)?.length, 1);
-assert.equal(agent.match(/geminiModelOptions\(geminiLiveOptions\(cfg, process\.env\), geminiMapped, voiceName\)/g)?.length, 1);
-assert.equal(agent.match(/grokModelOptions\(grokOptions\(cfg, process\.env\), grokMapped, voiceName\)/g)?.length, 1);
+assert.equal(agent.match(/voice: voiceName,/g)?.length, 3);
 assert.equal(agent.match(/buildRealtimeModel\(realtimeProvider, sessionVoice\.voice\)/g)?.length, 1);
 assert.ok(!/profile\.voiceOverrides\.(openai|gemini|xai)/.test(agent), 'no inline voice override left in agent.ts');
 const providerLog = agent.indexOf("'realtime_provider',");
