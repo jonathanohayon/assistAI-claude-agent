@@ -8,7 +8,6 @@
  * timeout, garbled body) runs the neutral message-taking fallback: an outage
  * on our side must not drop calls (src/config-fetcher.ts).
  */
-import { REFUSAL_LANGUAGES, type RefusalLanguage } from './refusal-message.js';
 
 /**
  * `config_unavailable`: an OUTBOUND call (campaign / outbound test) whose
@@ -16,26 +15,6 @@ import { REFUSAL_LANGUAGES, type RefusalLanguage } from './refusal-message.js';
  * take a message from: drop it before speaking (src/config-fetcher.ts).
  */
 export type ConfigRefusal = 'unknown_number' | 'trial_exhausted' | 'config_unavailable';
-
-/**
- * The language of the refusal message when the web did not say (an older web
- * without the field) or said something we have no recording for. Every
- * number sold today is an Israeli line.
- */
-export const REFUSAL_FALLBACK_LANGUAGE: RefusalLanguage = 'he';
-
-/**
- * The account's primary CALL language carried by a trial_exhausted 403
- * (`{"error":"trial_exhausted","language":"he"}`): fr / en / he, anything
- * else (missing, "de", garbage) → REFUSAL_FALLBACK_LANGUAGE.
- */
-export function refusalLanguageFromBody(body: unknown): RefusalLanguage {
-  const raw = body && typeof body === 'object' ? (body as { language?: unknown }).language : undefined;
-  const code = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
-  return (REFUSAL_LANGUAGES as readonly string[]).includes(code)
-    ? (code as RefusalLanguage)
-    : REFUSAL_FALLBACK_LANGUAGE;
-}
 
 export function refusalFromResponse(
   status: number,
@@ -48,16 +27,9 @@ export function refusalFromResponse(
   return null;
 }
 
-/**
- * Thrown by fetchConfig; caught in the entrypoint, which hangs up (after the
- * neutral recorded message on a trial_exhausted, src/config-refusal-play.ts).
- * `language` is the message's language; it only matters for trial_exhausted.
- */
+/** Thrown by fetchConfig; caught in the entrypoint, which hangs up. */
 export class ConfigRefusedError extends Error {
-  constructor(
-    readonly reason: ConfigRefusal,
-    readonly language: RefusalLanguage = REFUSAL_FALLBACK_LANGUAGE,
-  ) {
+  constructor(readonly reason: ConfigRefusal) {
     super(`config refused: ${reason}`);
     this.name = 'ConfigRefusedError';
   }
