@@ -89,6 +89,7 @@ import { languageReminder } from './src/language-reminder.js';
 import { callerLanguageOf, createCallerTurnTracker } from './src/caller-turn.js';
 import { createStallGate } from './src/stall-gate.js';
 import { detectOrigin, sipFromOf, sipToOf } from './src/origin.js';
+import { reportUnsuffixedSipRoom } from './src/sip-room-name.js';
 import { roomInputOptions } from './src/text-input.js';
 import { startHeartbeat } from './src/heartbeat.js';
 import { buildPerCallContext, buildSessionInstructions, callTimeZone, withClosingLanguageRule } from './src/per-call-context.js';
@@ -269,6 +270,10 @@ export default defineAgent<ProcessUserData>({
     // embeds the caller's number): stamped on every web request and event
     // of this call (src/session-context.ts).
     enterSession({ origin, ...callIds(ctx.job, ctx.room.name) });
+    // Inbound SIP: the call id is only safe while LiveKit adds its random
+    // suffix to the room name; one admin event if the dispatch rule dropped
+    // it (src/sip-room-name.ts). Never throws, never awaited.
+    reportUnsuffixedSipRoom(origin, ctx.room.name, remoteLog);
 
     // Outbound campaign: report live call progress (ringing / answered /
     // ended) to the admin console from the callee's `sip.callStatus`.
