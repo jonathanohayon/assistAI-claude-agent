@@ -31,6 +31,7 @@ import {
   ConfigRefusedError,
   configFallbackLog,
   refusalFromResponse,
+  refusalLanguageFromBody,
 } from './config-refusal.js';
 import { FALLBACK_GREETING, FALLBACK_INSTRUCTIONS } from './fallback-persona.js';
 import { remoteLog } from './remote-log.js';
@@ -279,11 +280,9 @@ export async function fetchConfig(
 
     const res = await webGet(path, { timeoutMs: CONFIG_FETCH_TIMEOUT_MS });
     if (!res.ok) {
-      const refusal = refusalFromResponse(
-        res.status,
-        await res.json().catch(() => null),
-      );
-      if (refusal) throw new ConfigRefusedError(refusal);
+      const body: unknown = await res.json().catch(() => null);
+      const refusal = refusalFromResponse(res.status, body);
+      if (refusal) throw new ConfigRefusedError(refusal, refusalLanguageFromBody(body));
       const log = configFallbackLog(res.status, path);
       if (log.level === 'error') console.error(log.message);
       else console.warn(log.message);
