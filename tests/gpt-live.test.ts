@@ -38,8 +38,6 @@ assert.deepEqual(opts, {
   model: 'gpt-live-1.1',
   voice: 'cedar',
   apiKey: 'k',
-  // Explicit connect options (src/gpt-live.ts GPT_LIVE_CONN_OPTIONS; behaviour in tests/gpt-live-session-failover.test.ts).
-  connOptions: { timeoutMs: 5_000, maxRetry: 1, retryIntervalMs: 2_000 },
   delegation: 'responses',
   responsesOptions: { model: 'gpt-6-luna', reasoning: { effort: 'low' }, instructions: 'Mock business rules.' },
 });
