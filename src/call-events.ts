@@ -42,9 +42,7 @@ export function originLabel(origin: SessionOrigin): string {
     ? `${origin.channel === 'whatsapp' ? 'WA' : 'SIP'} ${origin.calledNumber}`
     : origin.kind === 'web'
       ? `Web user ${origin.userId}`
-      : origin.kind === 'call_me'
-        ? `Call-me ${origin.userId}`
-        : '(origine inconnue)';
+      : '(origine inconnue)';
 }
 
 /** agent:call_started */

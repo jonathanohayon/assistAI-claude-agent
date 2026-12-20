@@ -70,7 +70,6 @@ import { readStoredVoice } from './src/voice-contract.js';
 import { reportUsage, usageCallId } from './src/usage-report.js';
 import { classifyRealtimeError, createFatalGate, geminiErrorCode } from './src/realtime-errors.js';
 import { fetchConfig, isFallbackConfig } from './src/config-fetcher.js';
-import { recapSkipped } from './src/call-me.js';
 import { canPromiseOwnerRecap, ownerChannelBlock, ownerChannelLogLine, ownerChannelServed } from './src/owner-channel.js';
 import { makeUnconfirmedWrites, withUnconfirmedWrites, type UnconfirmedWrites } from './src/unconfirmed-writes.js';
 import { ConfigRefusedError } from './src/config-refusal.js';
@@ -999,10 +998,7 @@ export default defineAgent<ProcessUserData>({
       // t.calledNumber = numéro nu (préfixe `whatsapp:` retiré) — cohérent
       // avec l'init depuis origin.calledNumber et avec ce qu'on POST à
       // /api/calls/end (jamais le préfixe whatsapp:).
-      // "Call me": the leg's trunk number is OUR caller id, not a dialled
-      // tenant line — never route tools by it (cross-tenant risk); they use
-      // the userId instead.
-      if (t.raw && origin.kind !== 'call_me') toNumber = t.calledNumber;
+      if (t.raw) toNumber = t.calledNumber;
     };
     for (const [, p] of ctx.room.remoteParticipants) captureNumbers(p);
     ctx.room.on(RoomEvent.ParticipantConnected, (p) => captureNumbers(p));
@@ -1191,9 +1187,7 @@ export default defineAgent<ProcessUserData>({
       if (recapSent) return;
       recapSent = true;
       // Test live d'un agent (dashboard) → aucun recap ni persistance.
-      // "Call me" (origin call_me, CALL_ME_ORIGIN=on): the owner testing their
-      // own receptionist → no recap (src/call-me.ts recapSkipped).
-      if (recapSkipped(origin)) return;
+      if (origin.kind === 'outbound_test') return;
       // Appel sortant de campagne → résultat vers /api/agent/campaign-result
       // (analyse IA + transition contact côté web), pas le pipeline inbound.
       if (origin.kind === 'campaign') {
@@ -1815,7 +1809,7 @@ export default defineAgent<ProcessUserData>({
     // tenantUserId : pour web LiveTest sessions, toNumber est vide.
     // On dérive du origin.userId (résolu par detectOrigin) pour que le
     // web puisse router vers le bon Google calendar via x-tenant-user-id.
-    const tenantUserId = origin.kind === 'web' || origin.kind === 'call_me' ? origin.userId : '';
+    const tenantUserId = origin.kind === 'web' ? origin.userId : '';
     // One log for the calendar and orders tools of THIS call.
     unconfirmedWrites = makeUnconfirmedWrites(callTimeZone(cfg.timeZone));
     const calendarTools = makeCalendarTools({
@@ -2325,8 +2319,7 @@ export default defineAgent<ProcessUserData>({
         outputTokens: outputTokensTotal,
         costUsd,
         durationSeconds: (Date.now() - sessionStartedAt) / 1000,
-        // "Call me": toNumber is never the leg's trunk number → attribute by userId.
-        userId: origin.kind === 'web' || origin.kind === 'call_me' ? origin.userId : undefined,
+        userId: origin.kind === 'web' ? origin.userId : undefined,
         toNumber: toNumber || undefined,
       });
       {

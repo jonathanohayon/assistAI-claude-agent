@@ -134,7 +134,7 @@ say('unsuffixed inbound SIP: one error event, no room name, no number');
 posted.length = 0;
 const quiet: Array<[Parameters<typeof reportUnsuffixedSipRoom>[0], string | undefined]> = [
   [SIP, SUFFIXED_ROOM],
-  [SIP, 'callme__mock-user__lx2k9a'], // a "call me" room is origin call_me (src/origin.ts); quiet even on a SIP origin
+  [SIP, 'callme__mock-user__lx2k9a'], // the "call me" callee is a SIP participant → origin sip
   [SIP, 'campaign__mock-camp__mock-contact__1'],
   [SIP, undefined],
   [SIP, ''],

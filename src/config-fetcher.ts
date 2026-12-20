@@ -281,8 +281,6 @@ export async function fetchConfig(
           }`
         : origin.kind === 'web'
           ? `/api/agent/config?userId=${encodeURIComponent(origin.userId)}${webVoiceTestSuffix(opts.voiceTest)}`
-          : origin.kind === 'call_me'
-            ? `/api/agent/config?userId=${encodeURIComponent(origin.userId)}`
           : origin.kind === 'campaign'
             ? `/api/agent/campaign-config?campaignId=${encodeURIComponent(origin.campaignId)}&contactId=${encodeURIComponent(origin.contactId)}`
             : origin.kind === 'outbound_test'
