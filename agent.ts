@@ -60,8 +60,9 @@ import {
   gptLiveOptions,
   grokOptions,
   providerLanguageWarning,
+  resolveRealtimeProvider,
+  withKeyFallback,
 } from './src/realtime-provider.js';
-import { buildFirstRealtimeModel, chooseRealtimeEngine, reportEngineChoice } from './src/engine-choice.js';
 import type { RealtimeProvider } from './src/realtime-provider.js';
 import { chooseSessionVoice, logSessionVoice } from './src/voice-resolution.js';
 import { callEndedEvent, callStartedEvent, connectPhasesEvent, originLabel } from './src/call-events.js';
@@ -128,6 +129,7 @@ import { createProviderRefusalReporter } from './src/provider-refusal.js';
 import { createFailoverOpenaiModel } from './src/failover-openai-model.js';
 import { GPTLiveModel } from '@livekit/agents/llm/openai_realtime/gpt_live_model';
 import {
+  gptLiveHebrewFallback,
   gptLiveModelOptions,
   gptLiveSeedsGreeting,
   initialAgentChatCtx,
@@ -578,17 +580,31 @@ export default defineAgent<ProcessUserData>({
     // REALTIME_PROVIDER as a worker-staging override. BYO external-brain mode
     // stays on OpenAI (it relies on create_response). A provider without its
     // API key falls back to OpenAI, loudly, rather than a silent call.
-    // Pure decision + its two loud lines: src/engine-choice.ts (unit-tested).
-    const engineChoice = chooseRealtimeEngine({
-      configProvider: cfg.realtimeProvider,
-      env: process.env,
-      webhookMode,
-      primaryLanguage: cfg.primaryLanguage,
-    });
-    const requestedProvider: RealtimeProvider = engineChoice.requested;
-    const missingKey = engineChoice.missingKey;
-    let realtimeProvider: RealtimeProvider = engineChoice.provider;
-    reportEngineChoice(engineChoice, remoteLog);
+    const requestedProvider: RealtimeProvider = webhookMode
+      ? 'openai'
+      : resolveRealtimeProvider(cfg.realtimeProvider, process.env);
+    const keyed = withKeyFallback(requestedProvider, process.env);
+    const missingKey = keyed.missingKey;
+    // #671: GPT-Live never takes a Hebrew call (OpenAI does not state Hebrew).
+    // The web never serves it for Hebrew; this is the worker's own net.
+    const liveHebrew = gptLiveHebrewFallback(keyed.provider, cfg.primaryLanguage);
+    let realtimeProvider: RealtimeProvider = liveHebrew ? 'openai' : keyed.provider;
+    if (liveHebrew) {
+      void remoteLog('agent', 'provider_language_fallback', 'GPT-Live asked for a Hebrew call: the call runs on OpenAI', 'warn', {
+        requested: 'openai_live',
+        language: 'he',
+      });
+    }
+    if (missingKey) {
+      console.error(`[provider_key_missing] ${requestedProvider} requested but ${missingKey} is not set: falling back to OpenAI`);
+      void remoteLog(
+        'agent',
+        'provider_key_missing',
+        `${requestedProvider} requested but ${missingKey} is not set — call runs on OpenAI`,
+        'error',
+        { requested: requestedProvider, missingKey },
+      );
+    }
     const languageWarning = providerLanguageWarning(realtimeProvider, cfg.primaryLanguage);
     if (languageWarning) {
       void remoteLog('agent', 'provider_language_warning', languageWarning, 'warn', {
@@ -744,23 +760,22 @@ export default defineAgent<ProcessUserData>({
     // #671 fail open: a GPT-Live model that can't be built → OpenAI on the failover's model (2.1),
     // the call's provider + records follow, one log line. Every other engine: as before.
     // The voice this session speaks (the voice-profile block's gender).
-    const firstModel = buildFirstRealtimeModel({
-      provider: realtimeProvider,
-      voice: sessionVoice.voice,
-      build: () => buildRealtimeModel(realtimeProvider, sessionVoice.voice),
-      failoverOpenaiModel: () => createFailoverOpenaiModel({ storedModel: cfg.model, engineModelFor, remoteLog }).openaiModel(),
-      // The account's own OpenAI voice (the GPT-Live one may not exist on OpenAI).
-      openaiVoice: cfg.voice || FALLBACK_DEFAULT_VOICE.openai,
-      buildOpenai: buildOpenaiModel,
-      remoteLog,
-    });
-    const rtModel = firstModel.model;
-    let servedVoice = firstModel.voice;
-    if (firstModel.failedOver) {
-      realtimeProvider = 'openai';
-      engine.provider = 'openai';
-      engine.model = firstModel.failedOver.openaiModel;
-    }
+    let servedVoice = sessionVoice.voice;
+    const rtModel = (() => {
+      if (realtimeProvider !== 'openai_live') return buildRealtimeModel(realtimeProvider, sessionVoice.voice);
+      try {
+        return buildRealtimeModel('openai_live', sessionVoice.voice);
+      } catch (e) {
+        const model = createFailoverOpenaiModel({ storedModel: cfg.model, engineModelFor, remoteLog }).openaiModel();
+        void remoteLog('agent', 'gpt_live_build_failed', `GPT-Live could not start (${(e as Error)?.name ?? 'Error'}): the call runs on OpenAI ${model}`, 'error', { model });
+        realtimeProvider = 'openai';
+        engine.provider = 'openai';
+        engine.model = model;
+        // The account's own OpenAI voice (the GPT-Live one may not exist on OpenAI).
+        servedVoice = cfg.voice || FALLBACK_DEFAULT_VOICE.openai;
+        return buildOpenaiModel(servedVoice, model);
+      }
+    })();
 
     void remoteLog(
       'agent',
