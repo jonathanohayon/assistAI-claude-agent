@@ -42,9 +42,10 @@ export interface FetchedConfig {
   agentName: string;
   /**
    * Speech-to-speech engine chosen by an admin for this tenant ('openai'
-   * when unset or when the web predates the field). See src/realtime-provider.
+   * when unset or when the web predates the field; 'openai_live' = OpenAI
+   * GPT-Live, #671). See src/realtime-provider and src/engine-choice.
    */
-  realtimeProvider?: 'openai' | 'gemini' | 'xai';
+  realtimeProvider?: 'openai' | 'gemini' | 'xai' | 'openai_live';
   /** Voice profile from the web (admin-only); resolved by src/voice-profile. */
   voiceProfile?: unknown;
   /**

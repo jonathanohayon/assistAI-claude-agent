@@ -44,6 +44,7 @@
  */
 import { refusalReasonOf, isSessionClosingProviderError, type RefusalMessage } from './refusal-message.js';
 import type { RealtimeProvider } from './realtime-provider.js';
+import { VOICE_IDS } from 'tamara-voice/public';
 
 type Env = Record<string, string | undefined>;
 
@@ -68,6 +69,24 @@ export const FALLBACK_DEFAULT_VOICE: Record<RealtimeProvider, string> = {
   // #671: GPT-Live's default (a failover never goes TO it: see fallbackProviderFor).
   openai_live: 'marin',
 };
+
+/**
+ * THE voice of a fallback session, for BOTH fallbacks: GPT-Live's build failure
+ * (src/engine-choice.ts) and this module's session failover. Onto OpenAI: the
+ * account's OpenAI voice (`cfg.voice`), else the rule's default (marin). Onto
+ * any other engine: that engine's default (the account's voice may not exist there).
+ * An account voice that is not an OpenAI voice → the default.
+ */
+export function fallbackVoiceFor(to: RealtimeProvider, accountVoice: string | null | undefined): string {
+  if (to !== 'openai') return FALLBACK_DEFAULT_VOICE[to];
+  // Only an OpenAI voice: the web serves `voice` = the stored voiceId on every engine
+  // (lib/voice/engine.ts v1EngineSettings), a free string; a Gemini / Grok / GPT-Live
+  // name there would make the OpenAI fallback session fail.
+  return accountVoice && OPENAI_VOICE_IDS.has(accountVoice) ? accountVoice : FALLBACK_DEFAULT_VOICE.openai;
+}
+
+/** The OpenAI voices an account can hold (tamara-voice's one voice table, VOICE_IDS). */
+const OPENAI_VOICE_IDS: ReadonlySet<string> = new Set(VOICE_IDS);
 
 export function providerConfigured(p: RealtimeProvider, env: Env = process.env): boolean {
   return Boolean(env[PROVIDER_KEY_ENV[p]]?.trim());
@@ -109,6 +128,8 @@ export interface ProviderFailoverDeps<M> {
   gateInstalled: boolean;
   /** True once any agent audio played on this call (greeting included). */
   hasAgentAudio: () => boolean;
+  /** The account's OpenAI voice (`cfg.voice`): the fallback voice onto OpenAI (fallbackVoiceFor). */
+  accountVoice?: string | null | undefined;
   /** Builds the fallback realtime model (injected: no provider call in tests). */
   buildModel: (provider: RealtimeProvider, voice: string) => M;
   /** Puts the new model in charge on the same AgentSession (updateAgent); runs the opener. */
@@ -186,7 +207,7 @@ export function createProviderFailover<M>(deps: ProviderFailoverDeps<M>): Provid
       // logging never blocks the fallback
     }
     try {
-      const model = deps.buildModel(to, FALLBACK_DEFAULT_VOICE[to]);
+      const model = deps.buildModel(to, fallbackVoiceFor(to, deps.accountVoice));
       const nextReporter = deps.makeRefusalReporter(to);
       const nextMessage = deps.makeRefusalMessage(to);
       deps.swapModel(model, to);

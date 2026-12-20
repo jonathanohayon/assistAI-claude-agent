@@ -154,7 +154,8 @@ export function resolveSessionVoice(
 }
 
 /** Public engine voice names are [A-Za-z0-9._-]; anything else is masked so the line stays one line. */
-function logSafe(name: unknown): string {
+/** A voice name safe for a log line (an account voice is tenant data). */
+export function logSafe(name: unknown): string {
   return String(name).replace(/[^A-Za-z0-9._-]/g, '?').slice(0, 40) || '?';
 }
 
