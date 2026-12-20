@@ -85,7 +85,7 @@ import { fetchOpenerPcm, pcmToFrameStream } from './src/greeting-player.js';
 import { runPrerenderedOpenerStep } from './src/opener-gate.js';
 import { logLangSniff, sniffLang } from './src/lang-sniff.js';
 import { languageReminder } from './src/language-reminder.js';
-import { callerLanguageOf, createCallerTurnTracker } from './src/caller-turn.js';
+import { callerLanguageOf, callerSaidLogLine, createCallerTurnTracker, finalAfterLogLine } from './src/caller-turn.js';
 import { createStallGate } from './src/stall-gate.js';
 import { detectOrigin, sipFromOf, sipToOf } from './src/origin.js';
 import { reportUnsuffixedSipRoom } from './src/sip-room-name.js';
@@ -882,7 +882,11 @@ export default defineAgent<ProcessUserData>({
     // served, else hasOwnerChannel; never true by default.
     const promiseOwnerRecap = canPromiseOwnerRecap(cfg.canDeliverOwnerRecap, cfg.hasOwnerChannel);
     /** T5c "lead": the caller's last final transcript, awaited when still in flight. */
-    const callerTurns = createCallerTurnTracker();
+    const callerTurns = createCallerTurnTracker({
+      // Lead calls only: the late final of a turn the tool did not wait for.
+      // Numbers only, never the caller's words.
+      ...(clientAgentLead ? { onLateFinal: (ms: number, turn: number) => console.log(finalAfterLogLine(ms, turn)) } : {}),
+    });
     /** T5c: the session is closed or closing; a finishing turn says nothing. */
     let voiceSessionClosed = false;
     const isSessionClosed = (): boolean =>
@@ -1940,7 +1944,7 @@ export default defineAgent<ProcessUserData>({
             getCallerSaid: async () => {
               const said = await callerTurns.callerSaidWithSource();
               // The source and the wait only, never the caller's words.
-              console.log(`[client_agent] caller_said from ${said.source} (waited ${said.waitedMs} ms)`);
+              console.log(callerSaidLogLine(said));
               return said.text;
             },
             getHistory: () =>
