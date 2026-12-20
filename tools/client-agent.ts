@@ -6,11 +6,11 @@ import {
   askClientAgent,
   buildClientAgentRequest,
   toolResultText,
-  type ClientAgentResult,
   type ClientAgentTurn,
 } from '../src/client-agent.js';
 import { createStallGate } from '../src/stall-gate.js';
 import type { ClientAgentReachTracker } from '../src/client-agent-reach.js';
+import { canPromiseOwnerRecap } from '../src/owner-channel.js';
 
 export interface ClientAgentToolDeps {
   webhook: { url: string; secret?: string };
@@ -31,11 +31,14 @@ export interface ClientAgentToolDeps {
    * consecutive tool calls.
    */
   startStall?: () => (() => void) | null;
-  /** Monitoring (/api/v1/turns), one call per tool call. */
-  onResult?: (r: ClientAgentResult & { turnId: number; question: string; callerSaid: string; language: string }) => void;
   ask?: typeof askClientAgent;
   /** Connectors B3: one record per tool call (answered or not). */
   reach?: ClientAgentReachTracker;
+  /** The served hasOwnerChannel (only a literal true counts: src/owner-channel.ts). */
+  hasOwnerChannel?: unknown;
+  /** The served canDeliverOwnerRecap; with hasOwnerChannel, read through the one
+   *  predicate canPromiseOwnerRecap (absent → hasOwnerChannel). */
+  canDeliverOwnerRecap?: unknown;
 }
 
 /**
@@ -106,12 +109,7 @@ export function makeClientAgentTools(deps: ClientAgentToolDeps) {
         } catch {
           /* tracking never changes what the model is told */
         }
-        try {
-          deps.onResult?.({ ...result, turnId: id, question, callerSaid, language });
-        } catch {
-          /* monitoring never changes what the model is told */
-        }
-        return toolResultText(result);
+        return toolResultText(result, { hasOwnerChannel: canPromiseOwnerRecap(deps.canDeliverOwnerRecap, deps.hasOwnerChannel) });
       } catch (e) {
         clearTimeout(stallTimer);
         stallGate.endTurn(stalled);
@@ -126,7 +124,7 @@ export function makeClientAgentTools(deps: ClientAgentToolDeps) {
           /* tracking never changes what the model is told */
         }
         console.log(`[client_agent] turn ${id} → error (${(e as Error)?.name ?? 'Error'})`);
-        return toolResultText({ answer: null, elapsedMs: 0, failure: 'network' });
+        return toolResultText({ answer: null, elapsedMs: 0, failure: 'network' }, { hasOwnerChannel: canPromiseOwnerRecap(deps.canDeliverOwnerRecap, deps.hasOwnerChannel) });
       }
     },
   });

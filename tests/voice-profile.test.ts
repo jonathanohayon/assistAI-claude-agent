@@ -15,9 +15,10 @@ const ctx = { model: 'gpt-realtime-2', speed: 1.1, primaryLanguage: 'he', webhoo
 const D = DEFAULT_VOICE_PROFILE;
 
 // ── SNAPSHOTS: the default profile reproduces today's options exactly ──
-// OpenAI: the turnDetection object that was hard-coded in agent.ts
+// OpenAI: the turnDetection object that was hard-coded in agent.ts, except the
+// prefix: voice v2 (tamara-voice 0.6.0, VP Q1) sends OpenAI's default 300 ms at every level.
 assert.deepEqual(mapOpenAI(D, ctx), {
-  turnDetection: { type: 'server_vad', threshold: 0.75, prefix_padding_ms: 150, silence_duration_ms: 350, create_response: true },
+  turnDetection: { type: 'server_vad', threshold: 0.75, prefix_padding_ms: 300, silence_duration_ms: 350, create_response: true },
   speed: 1.1,
   transcriptionLanguage: 'he',
 });
@@ -53,17 +54,17 @@ const p = resolveVoiceProfile({
 });
 const o = mapOpenAI(p, ctx);
 assert.deepEqual(o.turnDetection, { type: 'semantic_vad', eagerness: 'low', create_response: true, interrupt_response: false });
-assert.equal(o.speed, 1.26); // 1.1 x 1.15 = 1.2649..., rounded to 2 decimals
+assert.equal(o.speed, 1.1); // voice v2: 1.1 x 1.05 = 1.155, clamped into OpenAI's band [0.9, 1.1]
 assert.deepEqual(o.noiseReduction, { type: 'far_field' });
 assert.deepEqual(o.reasoning, { effort: 'high' });
 assert.equal(o.transcriptionLanguage, 'fr');
 // sensitivity 1 waits longer before answering
 assert.equal(mapOpenAI({ ...D, turnSensitivity: 1 }, ctx).turnDetection['silence_duration_ms'], 800);
 assert.equal(mapOpenAI({ ...D, turnSensitivity: 5 }, ctx).turnDetection['silence_duration_ms'], 180);
-// prefix padding per level (Fable): 300 / 200 / 150 / 120 / 100
+// prefix padding: voice v2 (VP Q1) 300 at every level (was 300 / 200 / 150 / 120 / 100)
 assert.deepEqual(
   [1, 2, 3, 4, 5].map((t) => mapOpenAI({ ...D, turnSensitivity: t }, ctx).turnDetection['prefix_padding_ms']),
-  [300, 200, 150, 120, 100],
+  [300, 300, 300, 300, 300],
 );
 // Gemini: start HIGH only at 5, end HIGH from 3
 assert.equal(mapGemini({ ...D, turnSensitivity: 5 }, ctx).automaticActivityDetection.startOfSpeechSensitivity, 'START_SENSITIVITY_HIGH');
@@ -76,14 +77,20 @@ assert.deepEqual(mapGrok(p, ctx).reasoningEffort, 'none');
 assert.equal(mapGrok(p, ctx).turnDetection?.['interrupt_response'], false);
 assert.deepEqual(mapSession(p), { interruption: { enabled: false, minDuration: 900 }, idleHangupMs: 45_000, maxDurationMs: 600_000 });
 assert.deepEqual(p.voiceOverrides, { xai: 'ara' }); // empty override ignored
+// Voice v2 (tamara-voice 0.6.0): Grok gets its pace natively (speed), no sentence;
+// the lock line is the block B text in the call language; the pronunciation
+// xAI takes natively (`replace`, sent by the worker) leaves Grok's prompt.
 const instr = profileInstructions(p, 'xai', ctx);
-assert.match(instr, /brisk/); // pace as an instruction on non-OpenAI engines
+assert.equal(mapGrok(p, ctx).speed, 1.1, 'Grok: native speed at the fast stop');
+assert.doesNotMatch(instr, /Parle un peu plus vite|brisk/);
 assert.match(instr, /Never use filler/);
-assert.match(instr, /Always answer in French/);
-assert.match(instr, /"Tamara" is pronounced "ta-MA-ra"/);
+assert.match(instr, /Langue : parle uniquement en français/);
+assert.doesNotMatch(instr, /"Tamara" is pronounced/);
+assert.match(profileInstructions(p, 'openai', ctx), /"Tamara" is pronounced "ta-MA-ra"/); // presence control
 assert.match(instr, /Botox/);
-assert.doesNotMatch(profileInstructions(p, 'openai', ctx), /brisk/); // OpenAI uses speed
-// speed stays within OpenAI's 0.5–1.5
-assert.equal(mapOpenAI({ ...D, pace: 'fast' }, { ...ctx, speed: 1.5 }).speed, 1.5);
+assert.match(profileInstructions(p, 'gemini', ctx), /Parle un peu plus vite/); // pace as a sentence on Gemini
+assert.match(profileInstructions(p, 'openai', ctx), /Parle un peu plus vite/); // and on OpenAI with the narrow speed
+// speed stays within OpenAI's v2 band [0.9, 1.1]
+assert.equal(mapOpenAI({ ...D, pace: 'fast' }, { ...ctx, speed: 1.5 }).speed, 1.1);
 
 console.log('ALL VOICE-PROFILE TESTS PASSED');

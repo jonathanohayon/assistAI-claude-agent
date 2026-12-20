@@ -17,6 +17,7 @@
 
 
 import { REMOTE_LOG_TIMEOUT_MS } from './constants.js';
+import { consoleMirrorArgs, postedMetadata, scrubRoomNamesInText } from './console-scrub.js';
 import { currentSession } from './session-context.js';
 import { webPost } from './web-api.js';
 
@@ -51,10 +52,17 @@ export async function remoteLog(
   if (ctx?.origin && finalMetadata['origin'] === undefined) finalMetadata['origin'] = ctx.origin;
   // Call id → the web ties this event (e.g. call_transfer) to its call.
   if (ctx?.callId && finalMetadata['callId'] === undefined) finalMetadata['callId'] = ctx.callId;
+  // Job id → the same `job_id` the SDK's own lines carry (src/session-context.ts).
+  if (ctx?.jobId && finalMetadata['job_id'] === undefined) finalMetadata['job_id'] = ctx.jobId;
 
-  // Toujours mirror localement pour qu'on voie les logs même si l'API
-  // distante est down. Format compact pour lisibilité dans Railway logs.
-  console.log(`[${source}:${event}]`, message, finalMetadata);
+  // Always mirrored locally so the logs exist even when the web is down. The
+  // console copy is SCRUBBED (no caller number, room name or caller name:
+  // src/console-scrub.ts); the POSTED event below stays unchanged.
+  try {
+    console.log(...consoleMirrorArgs(source, event, message, finalMetadata));
+  } catch {
+    // A console failure never stops the event.
+  }
 
   // Guard local : sans APP_URL/INTERNAL_SECRET on skip silencieusement
   // (le mirror stdout au-dessus suffit) au lieu de laisser webPost throw.
@@ -63,7 +71,8 @@ export async function remoteLog(
   try {
     await webPost(
       '/api/events',
-      { source, event, message, level, metadata: finalMetadata },
+      // No raw room name posted either (src/console-scrub.ts postedMetadata).
+      { source, event, message: scrubRoomNamesInText(message), level, metadata: postedMetadata(finalMetadata) },
       { timeoutMs: REMOTE_LOG_TIMEOUT_MS },
     );
   } catch {

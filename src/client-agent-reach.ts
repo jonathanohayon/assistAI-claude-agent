@@ -11,8 +11,8 @@
  *   asked (e.g. "lead" mode where the model never called the tool). So
  *   "unreachable" always means a real failed attempt.
  *
- * Only the T5c clientAgent is tracked: tamaravox numbers (voxAgentId) and the
- * legacy agentWebhook never set it, so their payloads are unchanged.
+ * Only the T5c clientAgent is tracked: the legacy agentWebhook never sets
+ * it, so its payloads are unchanged.
  */
 
 export interface ClientAgentReachTracker {

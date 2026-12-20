@@ -5,7 +5,10 @@
 // Mock data only; every HTTP call is a stubbed fetch.
 // Run with:  npx tsx tests/primary-language.test.ts
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { CALL_START_LANGUAGES } from 'tamara-voice/catalogue';
+import { languageRule } from 'tamara-voice/engine';
 
 process.env['INTERNAL_SECRET'] = 'mock';
 process.env['APP_URL'] = 'http://web.test';
@@ -108,7 +111,9 @@ const BEFORE = {
   geminiLiveOptionsLanguage: 'fr-FR',
   grokMapped: {},
   grokHebrewWarning: null,
-  languageLockLine: '### Voice profile\n- Always answer in French, even if the caller switches language.',
+  // Voice v2 (tamara-voice 0.6.0): the lock line is block B's lock text in the call language.
+  languageLockLine:
+    "### Voice profile\n- Langue : parle uniquement en français pendant tout l'appel, même si ton interlocuteur parle une autre langue ou te demande de changer.\n  - Si ton interlocuteur parle une autre langue ou te demande de changer, dis-lui une seule fois, poliment, que tu ne peux répondre qu'en français, puis continue en français.",
   defaultProfileInstructions: '',
   speakVerbatimTtsLanguage: 'fr',
   legacyWebhookLanguage: 'fr',
@@ -137,7 +142,7 @@ const after = (l: 'fr' | 'he' | 'en') => ({
   geminiLiveOptionsLanguage: BCP[l],
   grokMapped: {},
   grokHebrewWarning: l === 'he' ? 'Grok Voice does not list Hebrew as a supported language; quality may be poor' : null,
-  languageLockLine: `### Voice profile\n- Always answer in ${NAME[l]}, even if the caller switches language.`,
+  languageLockLine: `### Voice profile\n${languageRule({ call: l, supported: [l], lock: true, lang: l }).split('\n').map((x, i) => (i === 0 ? `- ${x}` : `  ${x}`)).join('\n')}`,
   defaultProfileInstructions: '',
   speakVerbatimTtsLanguage: l,
   legacyWebhookLanguage: l,
@@ -168,14 +173,93 @@ assert.deepEqual(changedForFr, [], 'fr: no setting changes');
 // ── 4. Source guards: the readers and their fallbacks are the ones above ──
 const agentSrc = readFileSync(new URL('../agent.ts', import.meta.url), 'utf8');
 const count = (s: string) => agentSrc.split(s).length - 1;
-assert.equal(count("cfg.primaryLanguage ?? 'fr'"), 7, "agent.ts: seven 'fr' fallbacks");
+// Six since the turn reports to the decommissioned vox service were removed
+// (their `language` field was the seventh reader; it reached no call setting).
+assert.equal(count("cfg.primaryLanguage ?? 'fr'"), 6, "agent.ts: six 'fr' fallbacks");
 assert.equal(count("cfg.primaryLanguage ?? 'en'"), 0, "agent.ts: no 'en' fallback");
 assert.equal(count('callerLanguageOf('), 1, 'agent.ts: one callerLanguage source (voice + lead)');
-assert.equal(count('cfg.primaryLanguage'), 12, 'agent.ts: no reader outside this table');
-// Per-call context, the pre-rendered opener and the lang_enforce directive do not read it.
-for (const f of ['../src/per-call-context.ts', '../src/greeting-player.ts']) {
+// + 1 (#671): the GPT-Live Hebrew net, gptLiveHebrewFallback(provider, cfg.primaryLanguage): GPT-Live never takes a Hebrew call.
+// Voice v2: the lock line's language is the prompt's (PROMPT_LANGUAGE, French), not a reader of this field.
+assert.equal(count('promptLanguage: PROMPT_LANGUAGE,'), 1, 'agent.ts: the prompt language is a constant');
+assert.equal(count('cfg.primaryLanguage'), 15, 'agent.ts: no reader outside this table');
+// The 14th: the calendar tools read every date back in the days-ahead list's
+// language (src/date-readback.ts, its own 'fr' fallback, tests/date-readback.test.ts).
+assert.equal(count('language: cfg.primaryLanguage,\n      timeZone: cfg.timeZone,\n    });'), 1, 'agent.ts: calendar read-back language');
+// The 13th: the provider-refusal message picks its recording with its own
+// 'fr' fallback (src/refusal-message.ts refusalLanguage, tests/refusal-message.test.ts).
+// B: built per provider (the one that refused last), same language reader.
+assert.equal(count('createRefusalMessage({\n        provider,\n        primaryLanguage: cfg.primaryLanguage,'), 1, 'agent.ts: refusal message language');
+// The per-call context reads it for the days-ahead list only (its own 'fr' fallback,
+// tests/days-ahead.test.ts); the rest of that context stays language-blind.
+// The call's zone follows it (tests/call-time-zone.test.ts).
+assert.equal(count('buildPerCallContext(localFromNumber, cfg.perCallContextTemplate, cfg.primaryLanguage, new Date(), cfg.timeZone)'), 1, 'agent.ts: days-ahead language');
+// The pre-rendered opener and the lang_enforce directive do not read it.
+for (const f of ['../src/greeting-player.ts']) {
   assert.doesNotMatch(readFileSync(new URL(f, import.meta.url), 'utf8'), /primaryLanguage/, `${f} does not read it`);
 }
-assert.match(agentSrc, /'🇮🇱 RÉPONDS EN HÉBREU\.'\s*:\s*'🇫🇷 RÉPONDS DANS LA LANGUE DE LA CLIENTE\.'/, 'lang_enforce is sniffed, not configured');
+// Voice v2: the directive moved to src/language-reminder.ts (gated by lock / engine / length, never by the primary language).
+const reminderSrc = readFileSync(new URL('../src/language-reminder.ts', import.meta.url), 'utf8');
+assert.match(reminderSrc, /'🇮🇱 RÉPONDS EN HÉBREU\.'/, 'presence control: the Hebrew directive is there');
+assert.match(reminderSrc, /'🇫🇷 RÉPONDS DANS LA LANGUE DE LA PERSONNE QUI APPELLE\.'/, 'presence control: the Latin directive is there');
+assert.doesNotMatch(reminderSrc, /primaryLanguage/, 'lang_enforce is sniffed, not configured');
+assert.match(agentSrc, /const userLang: 'he' \| 'lat' = sniffLang\(text\) \?\? 'lat';\n[\s\S]{0,800}languageReminder\(\{\n\s+userLang,/, 'lang_enforce reads the sniffed turn');
+
+// ── 5. The accepted set IS tamara-voice's CALL_START_LANGUAGES ──
+// primaryLanguageField reads the shared constant (no local copy): exactly the
+// languages a call can start in are accepted, everything else gives no key.
+assert.deepEqual([...CALL_START_LANGUAGES], ['fr', 'he', 'en'], 'CALL_START_LANGUAGES is fr / he / en');
+for (const l of CALL_START_LANGUAGES) assert.deepEqual(primaryLanguageField(l), { primaryLanguage: l }, `${l} accepted`);
+for (const bad of ['es', 'ar', 'ru', '', 'FR', 'He', ' en', null, undefined, 0, 1, NaN, true, {}, ['fr']]) {
+  assert.deepEqual(primaryLanguageField(bad), {}, `${JSON.stringify(bad)} refused → no key`);
+}
+const cfSrc = readFileSync(new URL('../src/config-fetcher.ts', import.meta.url), 'utf8');
+assert.match(cfSrc, /import \{ isCallStartLanguage, type CallStartLanguage \} from 'tamara-voice\/catalogue';/, 'config-fetcher imports the shared constant');
+assert.doesNotMatch(cfSrc, /\[\s*'fr',\s*'he',\s*'en'\s*\]/, 'config-fetcher keeps no local copy of the list');
+
+// ── 6. The served config is byte-identical to main for every input ──
+// fixtures/primary-language-config-main.json: sha256 of JSON.stringify(fetchConfig())
+// per origin × primaryLanguage input, captured with main's config-fetcher (the
+// local list) before the switch to the shared constant. Re-capture only on main:
+//   CAPTURE_PRIMARY_LANGUAGE_FIXTURE=1 npx tsx tests/primary-language.test.ts
+const PL_FIXTURE = new URL('./fixtures/primary-language-config-main.json', import.meta.url);
+const PL_ORIGINS = [
+  { kind: 'sip', calledNumber: '+15550000000', channel: 'pstn' },
+  { kind: 'web', userId: 'mock-user' },
+  { kind: 'campaign', campaignId: 'mock-c', contactId: 'mock-k', userId: '' },
+  { kind: 'outbound_test', agentId: 'mock-a' },
+] as const;
+const PL_INPUTS: Array<[string, unknown]> = [
+  ['absent', ABSENT], ['fr', 'fr'], ['he', 'he'], ['en', 'en'], ['es', 'es'], ['ar', 'ar'], ['ru', 'ru'],
+  ['empty', ''], ['FR', 'FR'], [' fr', ' fr'], ['he-IL', 'he-IL'], ['null', null], ['n0', 0], ['n1', 1],
+  ['true', true], ['obj', {}], ['arr', ['fr']],
+];
+const CAPTURE_PL = process.env['CAPTURE_PRIMARY_LANGUAGE_FIXTURE'] === '1';
+const { LEGACY_DEFAULT_OPENAI_MODEL, resolveOpenaiModel } = await import('tamara-voice/catalogue');
+const OFFERED = resolveOpenaiModel(undefined);
+assert.notEqual(OFFERED, LEGACY_DEFAULT_OPENAI_MODEL, 'the catalogue offers a model newer than the marker');
+assert.equal('model' in BASE, false, 'the mock payload carries no model (so the worker default is served)');
+const served: Record<string, string> = {};
+for (const origin of PL_ORIGINS) {
+  for (const [name, value] of PL_INPUTS) {
+    const cfg = await load(value, origin as never);
+    // ONE declared transform (the fixture stays untouched): the mock payload
+    // (BASE) carries no `model`, so every case serves the worker's OWN default
+    // model. Main served the default marker as-is; this branch serves the
+    // catalogue's offered latest (src/default-realtime-model.ts). Undo exactly
+    // that one leaf before hashing; every other byte must equal main's.
+    assert.equal(cfg.model, OFFERED, `${origin.kind}|${name}: the worker's default = the offered latest`);
+    const asMain = CAPTURE_PL ? cfg : { ...cfg, model: LEGACY_DEFAULT_OPENAI_MODEL };
+    served[`${origin.kind}|${name}`] = createHash('sha256').update(JSON.stringify(asMain)).digest('hex');
+  }
+}
+if (process.env['CAPTURE_PRIMARY_LANGUAGE_FIXTURE'] === '1') {
+  writeFileSync(PL_FIXTURE, `${JSON.stringify({ cases: served }, null, 1)}\n`);
+  console.log(`captured ${Object.keys(served).length} cases`);
+} else {
+  const plMain = JSON.parse(readFileSync(PL_FIXTURE, 'utf8')) as { cases: Record<string, string> };
+  assert.deepEqual(Object.keys(served).sort(), Object.keys(plMain.cases).sort(), 'same case set as main');
+  for (const [key, hash] of Object.entries(plMain.cases)) assert.equal(served[key], hash, `${key}: served config = main's, model transform only`);
+  assert.equal(Object.keys(plMain.cases).length, PL_ORIGINS.length * PL_INPUTS.length);
+}
 
 console.log('primary-language: all assertions passed');
