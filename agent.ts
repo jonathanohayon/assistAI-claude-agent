@@ -63,7 +63,7 @@ import {
 } from './src/realtime-provider.js';
 import { buildFirstRealtimeModel, chooseRealtimeEngine, reportEngineChoice } from './src/engine-choice.js';
 import type { RealtimeProvider } from './src/realtime-provider.js';
-import { chooseSessionVoice, logSessionVoice } from './src/voice-resolution.js';
+import { chooseSessionVoice, logSafe, logSessionVoice } from './src/voice-resolution.js';
 import { callEndedEvent, callStartedEvent, connectPhasesEvent, originLabel } from './src/call-events.js';
 import { configLoadedLog } from './src/config-loaded-log.js';
 import { readStoredVoice } from './src/voice-contract.js';
@@ -142,9 +142,9 @@ import { openaiSessionOptions } from './src/openai-session-options.js';
 import { createRefusalMessage } from './src/refusal-message.js';
 import { playPcmInRoom } from './src/refusal-playout.js';
 import {
-  FALLBACK_DEFAULT_VOICE,
   createProviderFailover,
   fallbackAgentOptions,
+  fallbackVoiceFor,
   installCloseGate,
   type ProviderFailover,
 } from './src/provider-fallback.js';
@@ -750,7 +750,7 @@ export default defineAgent<ProcessUserData>({
       build: () => buildRealtimeModel(realtimeProvider, sessionVoice.voice),
       failoverOpenaiModel: () => createFailoverOpenaiModel({ storedModel: cfg.model, engineModelFor, remoteLog }).openaiModel(),
       // The account's own OpenAI voice (the GPT-Live one may not exist on OpenAI).
-      openaiVoice: cfg.voice || FALLBACK_DEFAULT_VOICE.openai,
+      openaiVoice: fallbackVoiceFor('openai', cfg.voice),
       buildOpenai: buildOpenaiModel,
       remoteLog,
     });
@@ -837,6 +837,8 @@ export default defineAgent<ProcessUserData>({
       webhookMode,
       gateInstalled: closeGateInstalled,
       hasAgentAudio: () => agentProducedAudio,
+      // The fallback voice onto OpenAI: the account's (fallbackVoiceFor, the build-fail path's rule too).
+      accountVoice: cfg.voice,
       // A failover to OpenAI runs tamara-voice's OpenAI model rule, not the
       // stored legacy default (src/failover-openai-model.ts).
       buildModel: (provider, voiceName) =>
@@ -853,7 +855,7 @@ export default defineAgent<ProcessUserData>({
         session.updateAgent(fallbackAgent(model as typeof rtModel, provider));
         engine.provider = provider;
         engine.model = failoverModel.engineModel(provider);
-        logSessionVoice(`[voice] provider=${provider} voice=${FALLBACK_DEFAULT_VOICE[provider]} source=fallback_default`);
+        logSessionVoice(`[voice] provider=${provider} voice=${logSafe(fallbackVoiceFor(provider, cfg.voice))} source=fallback`);
       },
       makeRefusalMessage,
       makeRefusalReporter: (provider) => createProviderRefusalReporter({ provider, remoteLog }),
@@ -2039,7 +2041,7 @@ export default defineAgent<ProcessUserData>({
     const fallbackAgent = (model: typeof rtModel, provider: RealtimeProvider): TenantAgent =>
       new TenantAgent({
         ...fallbackAgentOptions(agentOptions, model),
-        instructions: sessionInstructionsWith(provider, FALLBACK_DEFAULT_VOICE[provider]),
+        instructions: sessionInstructionsWith(provider, fallbackVoiceFor(provider, cfg.voice)),
         chatCtx: llm.ChatContext.empty(),
       });
 

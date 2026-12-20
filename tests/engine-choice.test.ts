@@ -53,7 +53,7 @@ const { fetchConfig } = await import('../src/config-fetcher.js');
 const { buildFirstRealtimeModel, chooseRealtimeEngine, reportEngineChoice } = await import('../src/engine-choice.js');
 const { gptLiveModelOptions } = await import('../src/gpt-live.js');
 const { createFailoverOpenaiModel } = await import('../src/failover-openai-model.js');
-const { fallbackProviderFor } = await import('../src/provider-fallback.js');
+const { fallbackProviderFor, fallbackVoiceFor } = await import('../src/provider-fallback.js');
 const { resolveOpenAiKey } = await import('../src/openai-key.js');
 const { chooseSessionVoice } = await import('../src/voice-resolution.js');
 const { resolveVoiceProfile } = await import('../src/voice-profile.js');
@@ -107,7 +107,7 @@ async function firstSession(p: Record<string, unknown>, env: Record<string, stri
     },
     failoverOpenaiModel: () =>
       createFailoverOpenaiModel({ storedModel: cfg.model, engineModelFor: () => cfg.model, remoteLog: log.remoteLog }).openaiModel(),
-    openaiVoice: cfg.voice || 'marin',
+    openaiVoice: fallbackVoiceFor('openai', cfg.voice),
     buildOpenai: (voice, model) => new OpenAIRealtimeModel({ apiKey: 'mock-key', model, voice }),
     remoteLog: log.remoteLog,
   });
@@ -148,12 +148,13 @@ for (const lang of ['fr', 'en'] as const) {
 ok('a. payload openai_live → GPT-Live (real model, gpt-live-1.1) in fr / en; he → OpenAI + ONE provider_language_fallback');
 
 // ── b. the GPT-Live build throws → OpenAI Realtime answers ───────────────
-{
+// The voice: the ONE fallback rule (fallbackVoiceFor): the account's OpenAI voice, else marin.
+for (const [accountVoice, expectedVoice] of [['coral', 'coral'], ['', 'marin']] as const) {
   // The real constructor throws without a key: gptLiveModelOptions reads the key from
   // `env` only, and this process has no OPENAI_API_KEY. withKeyFallback is given a key
   // (the call's env), so only the BUILD fails.
   const cfgEnvForChoice = KEYED;
-  const cfg = await configFor({ realtimeProvider: 'openai_live', primaryLanguage: 'fr', voice: 'coral' });
+  const cfg = await configFor({ realtimeProvider: 'openai_live', primaryLanguage: 'fr', voice: accountVoice });
   assert.throws(() => new GPTLiveModel(gptLiveModelOptions(cfg, 'brise', {})), /API key is required/);
   const choice = chooseRealtimeEngine({ configProvider: cfg.realtimeProvider, env: cfgEnvForChoice, webhookMode: false, primaryLanguage: cfg.primaryLanguage });
   assert.equal(choice.provider, 'openai_live');
@@ -168,7 +169,7 @@ ok('a. payload openai_live → GPT-Live (real model, gpt-live-1.1) in fr / en; h
     },
     failoverOpenaiModel: () =>
       createFailoverOpenaiModel({ storedModel: cfg.model, engineModelFor: () => cfg.model, remoteLog: log.remoteLog }).openaiModel(),
-    openaiVoice: cfg.voice || 'marin',
+    openaiVoice: fallbackVoiceFor('openai', cfg.voice),
     buildOpenai: (voice, model) => new OpenAIRealtimeModel({ apiKey: 'mock-key', model, voice }),
     remoteLog: log.remoteLog,
   });
@@ -177,7 +178,8 @@ ok('a. payload openai_live → GPT-Live (real model, gpt-live-1.1) in fr / en; h
   assert.ok(first.model instanceof OpenAIRealtimeModel, 'the session starts on the real OpenAI Realtime model');
   assert.equal(first.model.model, failoverModel, "on the failover's OpenAI model");
   assert.equal(first.provider, 'openai');
-  assert.equal(first.voice, 'coral', "the account's OpenAI voice, not the GPT-Live one");
+  assert.equal(first.voice, expectedVoice, `account voice ${JSON.stringify(accountVoice)} → ${expectedVoice}`);
+  assert.equal((first.model as unknown as { _options: { voice: string } })._options.voice, expectedVoice, 'the OpenAI model speaks it');
   assert.deepEqual(first.failedOver, { openaiModel: failoverModel });
   assert.equal(log.count('gpt_live_build_failed'), 1, 'gpt_live_build_failed exactly once');
   assert.deepEqual(log.events.find((e) => e.event === 'gpt_live_build_failed'), { event: 'gpt_live_build_failed', level: 'error', metadata: { model: failoverModel } });
@@ -219,7 +221,7 @@ ok('a. payload openai_live → GPT-Live (real model, gpt-live-1.1) in fr / en; h
     assert.equal(l2.events.length, 0);
   }
 }
-ok('b. GPT-Live build throws → the real OpenAI Realtime model on the failover model, the account voice, ONE gpt_live_build_failed');
+ok('b. GPT-Live build throws → the real OpenAI Realtime model on the failover model, the account voice (unset → marin), ONE gpt_live_build_failed');
 
 // ── c. key absent ─────────────────────────────────────────────────────────
 {

@@ -41,6 +41,35 @@ export const GPT_LIVE_BACKEND_REASONING_EFFORT = 'low' as const;
 
 type Env = Record<string, string | undefined>;
 
+/**
+ * GPT-Live's connect options, set explicitly (the plugin's defaults are a 10 s
+ * timeout and 3 retries: @livekit/agents/dist/types.js:17-21). Option names and
+ * their use in the plugin (@livekit/agents/dist/llm/openai_realtime/gpt_live_model.js):
+ * - `timeoutMs` bounds BOTH the WebSocket handshake (`handshakeTimeout`, :367) and
+ *   the wait for `session.started` after `session.start` (startupTimer, :392-394);
+ * - `maxRetry`: a retryable failure is retried while `retries < maxRetry` (:318),
+ *   so 1 → two attempts in all; then the error is unrecoverable and the session
+ *   failover moves the call to OpenAI (src/provider-fallback.ts);
+ * - `retryIntervalMs`: the wait before the 2nd+ retry; the FIRST retry waits
+ *   FIRST_RETRY_INTERVAL_MS = 100 ms (types.js:22-28, used at :321). Unused with
+ *   maxRetry 1; the plugin keeps no default for a missing field (:68), so all three are set.
+ * Computed worst case before the failover (gptLiveWorstCaseStartMs):
+ * 2 attempts × (5 s handshake + 5 s session start) + 100 ms backoff = 20 100 ms.
+ * These apply to a mid-call reconnect too (2 attempts instead of 4).
+ */
+export const GPT_LIVE_CONN_OPTIONS = Object.freeze({ timeoutMs: 5_000, maxRetry: 1, retryIntervalMs: 2_000 });
+
+/** The plugin's first-retry wait (@livekit/agents/dist/types.js:22). */
+export const GPT_LIVE_FIRST_RETRY_INTERVAL_MS = 100;
+
+/** Worst-case time from session start to GPT-Live's unrecoverable error (no session ever started). */
+export function gptLiveWorstCaseStartMs(c: { timeoutMs: number; maxRetry: number; retryIntervalMs: number } = GPT_LIVE_CONN_OPTIONS): number {
+  const attempts = c.maxRetry + 1;
+  let backoff = 0;
+  for (let r = 0; r < c.maxRetry; r++) backoff += r === 0 ? GPT_LIVE_FIRST_RETRY_INTERVAL_MS : c.retryIntervalMs;
+  return attempts * 2 * c.timeoutMs + backoff;
+}
+
 /** A GPT-Live call asked in Hebrew → true: the call runs on OpenAI instead. */
 export function gptLiveHebrewFallback(provider: RealtimeProvider, primaryLanguage: string | null | undefined): boolean {
   return provider === 'openai_live' && (primaryLanguage ?? '').trim().toLowerCase().slice(0, 2) === 'he';
@@ -57,6 +86,7 @@ export function gptLiveModelOptions(
     model: base.model,
     voice,
     ...(base.apiKey ? { apiKey: base.apiKey } : {}),
+    connOptions: { ...GPT_LIVE_CONN_OPTIONS },
     delegation: 'responses',
     responsesOptions: {
       model: GPT_LIVE_BACKEND_MODEL,

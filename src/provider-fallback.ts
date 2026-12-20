@@ -69,6 +69,16 @@ export const FALLBACK_DEFAULT_VOICE: Record<RealtimeProvider, string> = {
   openai_live: 'marin',
 };
 
+/**
+ * THE voice of a fallback session, for BOTH fallbacks: GPT-Live's build failure
+ * (src/engine-choice.ts) and this module's session failover. Onto OpenAI: the
+ * account's OpenAI voice (`cfg.voice`), else the rule's default (marin). Onto
+ * any other engine: that engine's default (the account's voice may not exist there).
+ */
+export function fallbackVoiceFor(to: RealtimeProvider, accountVoice: string | null | undefined): string {
+  return to === 'openai' ? accountVoice || FALLBACK_DEFAULT_VOICE.openai : FALLBACK_DEFAULT_VOICE[to];
+}
+
 export function providerConfigured(p: RealtimeProvider, env: Env = process.env): boolean {
   return Boolean(env[PROVIDER_KEY_ENV[p]]?.trim());
 }
@@ -109,6 +119,8 @@ export interface ProviderFailoverDeps<M> {
   gateInstalled: boolean;
   /** True once any agent audio played on this call (greeting included). */
   hasAgentAudio: () => boolean;
+  /** The account's OpenAI voice (`cfg.voice`): the fallback voice onto OpenAI (fallbackVoiceFor). */
+  accountVoice?: string | null | undefined;
   /** Builds the fallback realtime model (injected: no provider call in tests). */
   buildModel: (provider: RealtimeProvider, voice: string) => M;
   /** Puts the new model in charge on the same AgentSession (updateAgent); runs the opener. */
@@ -186,7 +198,7 @@ export function createProviderFailover<M>(deps: ProviderFailoverDeps<M>): Provid
       // logging never blocks the fallback
     }
     try {
-      const model = deps.buildModel(to, FALLBACK_DEFAULT_VOICE[to]);
+      const model = deps.buildModel(to, fallbackVoiceFor(to, deps.accountVoice));
       const nextReporter = deps.makeRefusalReporter(to);
       const nextMessage = deps.makeRefusalMessage(to);
       deps.swapModel(model, to);
