@@ -149,7 +149,7 @@ ok('a. payload openai_live → GPT-Live (real model, gpt-live-1.1) in fr / en; h
 
 // ── b. the GPT-Live build throws → OpenAI Realtime answers ───────────────
 // The voice: the ONE fallback rule (fallbackVoiceFor): the account's OpenAI voice, else marin.
-for (const [accountVoice, expectedVoice] of [['coral', 'coral'], ['', 'marin']] as const) {
+for (const [accountVoice, expectedVoice] of [['coral', 'coral'], ['', 'marin'], ['Aoede', 'marin'], ['ara', 'marin']] as const) {
   // The real constructor throws without a key: gptLiveModelOptions reads the key from
   // `env` only, and this process has no OPENAI_API_KEY. withKeyFallback is given a key
   // (the call's env), so only the BUILD fails.

@@ -183,7 +183,8 @@ async function callOnGptLive(mode: Mode, opts: { agentSpoke: boolean; accountVoi
 }
 
 // ── 1. fatal error after session.start, before any audio ─────────────────
-for (const [accountVoice, expectedVoice] of [['coral', 'coral'], [null, 'marin'], ['', 'marin']] as const) {
+// Gemini / Grok / GPT-Live names are not OpenAI voices → marin (the web serves voiceId on every engine).
+for (const [accountVoice, expectedVoice] of [['coral', 'coral'], ['sage', 'sage'], [null, 'marin'], ['', 'marin'], ['Aoede', 'marin'], ['Kore', 'marin'], ['ara', 'marin'], ['eve', 'marin'], ['vesper', 'marin']] as const) {
   const r = await callOnGptLive('fatal_error', { agentSpoke: false, accountVoice });
   assert.deepEqual(r.builtVoices, [expectedVoice], `account voice ${JSON.stringify(accountVoice)} → ${expectedVoice} (the one fallback rule)`);
   assert.equal((r.swaps[0]!.model as unknown as { _options: { voice: string } })._options.voice, expectedVoice);
