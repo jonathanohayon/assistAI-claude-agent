@@ -116,15 +116,6 @@ export function realtimeModelField(raw: unknown): string {
   return typeof raw === 'string' && raw.trim() !== '' ? raw.trim() : REALTIME_CONFIG.model;
 }
 
-/**
- * The engine named by the payload: 'gemini', 'xai' and (#671) 'openai_live'
- * (OpenAI GPT-Live; the web sends it only behind its own switch) exactly as
- * written; anything else (absent, 'openai', unknown) → 'openai'.
- */
-export function realtimeProviderField(raw: unknown): NonNullable<FetchedConfig['realtimeProvider']> {
-  return raw === 'gemini' || raw === 'xai' || raw === 'openai_live' ? raw : 'openai';
-}
-
 export function primaryLanguageField(raw: unknown): { primaryLanguage?: CallStartLanguage } {
   return isCallStartLanguage(raw) ? { primaryLanguage: raw } : {};
 }
@@ -308,7 +299,10 @@ export async function fetchConfig(
       instructions: data.instructions,
       greetingInstructions: data.greetingInstructions ?? '',
       agentName: typeof data.agentName === 'string' ? data.agentName : '',
-      realtimeProvider: realtimeProviderField(data.realtimeProvider),
+      realtimeProvider:
+        data.realtimeProvider === 'gemini' || data.realtimeProvider === 'xai'
+          ? data.realtimeProvider
+          : 'openai',
       voiceProfile: data.voiceProfile,
       // Stored voice (v1 or v2), read only; absent in the payload -> no key (today's config).
       ...(data.voiceConfig !== undefined ? { voiceConfig: data.voiceConfig } : {}),
