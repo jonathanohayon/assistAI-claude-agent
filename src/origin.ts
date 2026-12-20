@@ -10,6 +10,7 @@
  * Cf. /api/livekit/web-token côté repo web qui injecte la metadata.
  */
 
+import { callMeOriginOn } from './call-me.js';
 import type { JobContext } from '@livekit/agents';
 
 import { ORIGIN_DETECTION_TIMEOUT_MS } from './constants.js';
@@ -286,9 +287,12 @@ export async function detectOrigin(
   // — le plus robuste, dispo immédiatement.
   const campaign = campaignOriginOf(ctx) ?? campaignFromRoomName(ctx.room?.name);
   if (campaign) return campaign;
-  // "Call me": checked before the participant loop — the owner's leg is a
-  // SIP participant and would otherwise be taken for an INBOUND call.
-  const callMe = parseCallMeMeta(ctx.job?.metadata ?? null) ?? callMeFromRoomName(ctx.room?.name);
+  // "Call me", behind CALL_ME_ORIGIN (src/call-me.ts; off → the callee leg
+  // is detected as an inbound SIP call, as before): checked before the
+  // participant loop — the owner's leg is a SIP participant and would
+  // otherwise be taken for an INBOUND call.
+  const callMeOn = callMeOriginOn();
+  const callMe = callMeOn ? (parseCallMeMeta(ctx.job?.metadata ?? null) ?? callMeFromRoomName(ctx.room?.name)) : null;
   if (callMe) return callMe;
 
   const start = Date.now();
@@ -299,7 +303,7 @@ export async function detectOrigin(
       //    pour un entrant (persona réceptionniste).
       const camp = parseCampaignMeta(p.metadata);
       if (camp) return camp;
-      const me = parseCallMeMeta(p.metadata);
+      const me = callMeOn ? parseCallMeMeta(p.metadata) : null;
       if (me) return me;
       // 1. SIP attributes (Twilio) — PSTN ou WhatsApp (préfixe `whatsapp:`)
       const sip = sipToOf(p);

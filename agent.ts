@@ -70,6 +70,7 @@ import { readStoredVoice } from './src/voice-contract.js';
 import { reportUsage, usageCallId } from './src/usage-report.js';
 import { classifyRealtimeError, createFatalGate, geminiErrorCode } from './src/realtime-errors.js';
 import { fetchConfig, isFallbackConfig } from './src/config-fetcher.js';
+import { recapSkipped } from './src/call-me.js';
 import { canPromiseOwnerRecap, ownerChannelBlock, ownerChannelLogLine, ownerChannelServed } from './src/owner-channel.js';
 import { makeUnconfirmedWrites, withUnconfirmedWrites, type UnconfirmedWrites } from './src/unconfirmed-writes.js';
 import { ConfigRefusedError } from './src/config-refusal.js';
@@ -1190,10 +1191,9 @@ export default defineAgent<ProcessUserData>({
       if (recapSent) return;
       recapSent = true;
       // Test live d'un agent (dashboard) → aucun recap ni persistance.
-      if (origin.kind === 'outbound_test') return;
-      // "Call me": the owner testing their own receptionist → no recap
-      // (no WhatsApp to themselves, no call row).
-      if (origin.kind === 'call_me') return;
+      // "Call me" (origin call_me, CALL_ME_ORIGIN=on): the owner testing their
+      // own receptionist → no recap (src/call-me.ts recapSkipped).
+      if (recapSkipped(origin)) return;
       // Appel sortant de campagne → résultat vers /api/agent/campaign-result
       // (analyse IA + transition contact côté web), pas le pipeline inbound.
       if (origin.kind === 'campaign') {
