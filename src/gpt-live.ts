@@ -54,10 +54,11 @@ type Env = Record<string, string | undefined>;
  *   FIRST_RETRY_INTERVAL_MS = 100 ms (types.js:22-28, used at :321). Unused with
  *   maxRetry 1; the plugin keeps no default for a missing field (:68), so all three are set.
  * Computed worst case before the failover (gptLiveWorstCaseStartMs):
- * 2 attempts × (5 s handshake + 5 s session start) + 100 ms backoff = 20 100 ms.
+ * 2 attempts × (3 s handshake + 3 s session start) + 100 ms backoff = 12 100 ms.
+ * (3 s, not less: a healthy but slow start must not fail over; a false failover still answers.)
  * These apply to a mid-call reconnect too (2 attempts instead of 4).
  */
-export const GPT_LIVE_CONN_OPTIONS = Object.freeze({ timeoutMs: 5_000, maxRetry: 1, retryIntervalMs: 2_000 });
+export const GPT_LIVE_CONN_OPTIONS = Object.freeze({ timeoutMs: 3_000, maxRetry: 1, retryIntervalMs: 2_000 });
 
 /** The plugin's first-retry wait (@livekit/agents/dist/types.js:22). */
 export const GPT_LIVE_FIRST_RETRY_INTERVAL_MS = 100;

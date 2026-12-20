@@ -115,7 +115,7 @@ type Ev = { event: string; metadata: Record<string, unknown> };
 async function callOnGptLive(mode: Mode, opts: { agentSpoke: boolean; accountVoice?: string | null; scale?: number }) {
   const service = await mockService(mode);
   const options = gptLiveModelOptions({ voice: 'coral', instructions: 'Mock business rules.' }, 'brise', { OPENAI_API_KEY: 'mock-key' });
-  // The REAL connect options of gptLiveModelOptions; their times divided by `scale` (same code path, no 5 s waits).
+  // The REAL connect options of gptLiveModelOptions; their times divided by `scale` (same code path, no 3 s waits).
   const real = options.connOptions as { timeoutMs: number; maxRetry: number; retryIntervalMs: number } | undefined;
   const connOptions = real && opts.scale ? { ...real, timeoutMs: real.timeoutMs / opts.scale, retryIntervalMs: real.retryIntervalMs / opts.scale } : real;
   const model = new GPTLiveModel({ ...options, baseURL: service.baseURL, ...(connOptions ? { connOptions } : {}) });
@@ -218,10 +218,10 @@ ok('fatal error at session start → OpenAI Realtime with the account voice (uns
 }
 
 // ── 2b. never acknowledged / handshake never answered → timeouts, then the failover within the bound ──
-// The explicit options (src/gpt-live.ts): 5 s × 2 attempts; worst case 2 × (5 s handshake + 5 s start) + 100 ms.
-assert.deepEqual({ ...GPT_LIVE_CONN_OPTIONS }, { timeoutMs: 5_000, maxRetry: 1, retryIntervalMs: 2_000 });
-assert.equal(gptLiveWorstCaseStartMs(), 20_100, 'the computed worst case');
-const SCALE = 25; // 5 s → 200 ms; the plugin's fixed 100 ms first-retry wait is not scaled (bound counts it as is)
+// The explicit options (src/gpt-live.ts): 3 s × 2 attempts; worst case 2 × (3 s handshake + 3 s start) + 100 ms.
+assert.deepEqual({ ...GPT_LIVE_CONN_OPTIONS }, { timeoutMs: 3_000, maxRetry: 1, retryIntervalMs: 2_000 });
+assert.equal(gptLiveWorstCaseStartMs(), 12_100, 'the computed worst case');
+const SCALE = 15; // 3 s → 200 ms; the plugin's fixed 100 ms first-retry wait is not scaled (bound counts it as is)
 for (const mode of ['silent', 'blackhole'] as const) {
   const r = await callOnGptLive(mode, { agentSpoke: false, accountVoice: 'coral', scale: SCALE });
   assert.ok(r.connOptions, 'gptLiveModelOptions sets connOptions');
