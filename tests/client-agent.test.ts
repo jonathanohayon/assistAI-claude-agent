@@ -1,5 +1,5 @@
-// tamaravox tool mode: ask_client_agent (src/client-agent.ts, tools/client-agent.ts,
-// src/vox-brain.ts). Mock URLs, ids and business data only.
+// T5c "lead" tool: ask_client_agent (src/client-agent.ts, tools/client-agent.ts).
+// Mock URLs, ids and business data only.
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -11,34 +11,29 @@ import {
   CLIENT_AGENT_HISTORY_TURNS,
   askClientAgent,
   buildClientAgentRequest,
-  isVoxToolCall,
   toolResultText,
 } from '../src/client-agent.js';
 import { createAgentPool, MAX_RESPONSE_BYTES } from '../src/net/agent-post.js';
 import type { ResolvedAddress, Resolver } from '../src/net/safe-url.js';
-import { voxBrainInstructions } from '../src/vox-brain.js';
+import { selectBrainPlan } from '../src/brain-mode.js';
 import { makeClientAgentTools } from '../tools/client-agent.js';
 import { depsWith, startServer } from './helpers/agent-test-server.js';
 
 const hook = { url: 'https://agent.example.test/hook', secret: 'test-secret' };
 
-// ── 1. aitamara calls are untouched: only a tamaravox config turns tool mode on
-assert.equal(isVoxToolCall({}, {}), false, 'plain aitamara tenant');
-assert.equal(isVoxToolCall({ agentWebhook: hook }, {}), false, 'aitamara tenant with its own webhook keeps the legacy path');
-assert.equal(isVoxToolCall({ voxAgentId: 'agent-1' }, {}), false, 'no webhook, no tool');
-assert.equal(isVoxToolCall({ voxAgentId: 'agent-1', agentWebhook: hook }, {}), true);
-assert.equal(isVoxToolCall({ voxAgentId: 'agent-1', agentWebhook: hook }, { VOX_VERBATIM: '1' }), false, 'rollback switch');
+// ── 1. only a served clientAgent in "lead" mode turns the tool on
+assert.equal(selectBrainPlan({}).plan.kind, 'own', 'plain tenant');
+assert.equal(selectBrainPlan({ agentWebhook: hook }).plan.kind, 'verbatim', 'a tenant with its own webhook keeps the legacy path');
 {
-  // the default config (no tamaravox, no web) is not a tool call and keeps its prompt
+  // the default config (no web) is not a tool call and keeps its prompt
   const saved = { ...process.env };
-  delete process.env['TAMARAVOX_URL'];
   delete process.env['APP_URL'];
   const { fetchConfig } = await import('../src/config-fetcher.js');
   const origLog = console.warn;
   console.warn = () => {};
   const cfg = await fetchConfig({ kind: 'sip', calledNumber: '+97220000000' } as never);
   console.warn = origLog;
-  assert.equal(isVoxToolCall(cfg as never, {}), false);
+  assert.equal(selectBrainPlan(cfg).plan.kind, 'own');
   assert.doesNotMatch(cfg.instructions, /ask_client_agent/);
   process.env = saved;
 }
@@ -210,12 +205,20 @@ assert.equal((await answerWith(200, '{"answer":""}')).failure, 'shape');
 const text = toolResultText({ answer: 'Prête, retrait dès 14 h, 12,50 €.', elapsedMs: 1 });
 assert.ok(text.includes('Prête, retrait dès 14 h, 12,50 €.'), 'answer passed unchanged');
 assert.match(text, /EXACTLY.*prices, dates, times, numbers, names, quantities and any yes\/no/);
-assert.match(toolResultText({ answer: null, elapsedMs: 1, failure: 'timeout' }), /take a message/);
+// With an owner channel (#64): offer to take a message, as before.
+assert.match(toolResultText({ answer: null, elapsedMs: 1, failure: 'timeout' }, { hasOwnerChannel: true }), /offer to take a message/);
+// Without one (false, absent): never offer a message, no promise; note the request for the team.
+for (const opts of [{ hasOwnerChannel: false }, {}]) {
+  const t = toolResultText({ answer: null, elapsedMs: 1, failure: 'timeout' }, opts);
+  assert.match(t, /you note their request for the team/);
+  assert.match(t, /Do NOT offer to take or pass on a message/);
+  assert.doesNotMatch(t, /offer to take a message \(/);
+  assert.match(t, /can't check this right now/);
+}
 
-// ── 5. the tool: stall after 1.5 s only when slow, cancelled on answer, one report per call
+// ── 5. the tool: stall after 1.5 s only when slow, cancelled on answer
 {
   const events: string[] = [];
-  const reports: unknown[] = [];
   const mk = (delayMs: number) =>
     makeClientAgentTools({
       webhook: hook,
@@ -227,7 +230,6 @@ assert.match(toolResultText({ answer: null, elapsedMs: 1, failure: 'timeout' }),
         events.push('stall');
         return () => events.push('cancel');
       },
-      onResult: (r) => reports.push(r),
       ask: async (_h, r) => {
         assert.equal(r.caller_said, 'raw caller words');
         await new Promise((res) => setTimeout(res, delayMs));
@@ -242,14 +244,32 @@ assert.match(toolResultText({ answer: null, elapsedMs: 1, failure: 'timeout' }),
   await (mk(1600) as unknown as { execute: (a: unknown, o: unknown) => Promise<string> }).execute({ question: 'q' }, {});
   console.log = log;
   assert.deepEqual(events, ['stall', 'cancel']);
-  assert.equal(reports.length, 2, 'one /api/v1/turns report per tool call');
 }
 
-// ── 6. instructions: Tamara is the brain, business facts only via the tool
-const ins = voxBrainInstructions({ name: 'Mock Bot', primaryLanguage: 'fr', languages: ['fr', 'en'], deliveryStyle: '' });
-assert.match(ins, /You are Mock Bot/);
-assert.match(ins, /call the tool ask_client_agent/);
-assert.match(ins, /NOTHING spoken in the same turn/);
-assert.match(ins, /Never guess, never invent/);
+// ── 5b. the tool's "no answer" text follows the served hasOwnerChannel (#64)
+{
+  const run = async (hasOwnerChannel: unknown) =>
+    (makeClientAgentTools({
+      webhook: hook,
+      getCallId: () => 'f39f8112641da664',
+      getLanguage: () => 'fr',
+      getCallerSaid: () => 'raw caller words',
+      getHistory: () => [],
+      hasOwnerChannel,
+      ask: async () => ({ answer: null, elapsedMs: 2500, failure: 'timeout' as const }),
+    }).ask_client_agent as unknown as { execute: (a: unknown, o: unknown) => Promise<string> }).execute({ question: 'q' }, {});
+  const log = console.log;
+  console.log = () => {};
+  const withChannel = await run(true);
+  const noChannel = await run(false);
+  const absent = await run(undefined);
+  const notLiteral = await run('true');
+  console.log = log;
+  assert.match(withChannel, /offer to take a message/, 'a channel: offer a message, as before');
+  for (const t of [noChannel, absent, notLiteral]) {
+    assert.match(t, /you note their request for the team/, 'no channel: note the request');
+    assert.doesNotMatch(t, /offer to take a message \(/, 'no channel: never offer a message');
+  }
+}
 
 console.log('ALL CLIENT-AGENT TESTS PASSED');

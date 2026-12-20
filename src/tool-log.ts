@@ -14,10 +14,12 @@
  * key is allowlisted.
  */
 
-/** A key is either kept as a short token, or only when its value is in an enum. */
-export type AllowRule = string | { key: string; oneOf: readonly string[] };
+import { DAY_SAID_VALUES, LIST_DAY_SAID_VALUES, WEEKDAY_CODES } from './resolve-day.js';
 
-const END_CALL_REASONS = [
+/** A key is either kept as a short token, only when its value is in an enum, or only when it is a boolean. */
+export type AllowRule = string | { key: string; oneOf: readonly string[] } | { key: string; boolean: true };
+
+export const END_CALL_REASONS = [
   'appointment_booked',
   'appointment_cancelled',
   'appointment_rescheduled',
@@ -28,12 +30,32 @@ const END_CALL_REASONS = [
   'llm_end',
 ] as const;
 
-const TRANSFER_REASONS = [
+export const TRANSFER_REASONS = [
   'caller_asked_for_person',
   'cannot_help',
   'complaint',
   'urgent',
 ] as const;
+
+/**
+ * A tool's free-text `reason` as a CLOSED token for the events and the
+ * console: one of `allowed` (trimmed, as written), the default when empty,
+ * else "other". The model is asked for these values but the schema is a free
+ * string (tools/call-control.ts); a sentence it writes never reaches a log.
+ */
+export function reasonToken(reason: string | null | undefined, allowed: readonly string[], fallback: string): string {
+  const r = (reason ?? '').trim();
+  if (!r) return fallback;
+  return allowed.includes(r) ? r : 'other';
+}
+
+// What the model says the caller said about the day (calendar tools): enum
+// values only, so the line shows whether the model filled them (the
+// measurement of how the model uses the date tools reads this line).
+const DAY_SAID_RULE: AllowRule = { key: 'day_said', oneOf: DAY_SAID_VALUES };
+const LIST_DAY_SAID_RULE: AllowRule = { key: 'day_said', oneOf: LIST_DAY_SAID_VALUES };
+const NEXT_SAID_RULE: AllowRule = { key: 'next_said', boolean: true };
+const WEEKDAY_SAID_RULE: AllowRule = { key: 'weekday_said', oneOf: WEEKDAY_CODES };
 
 /**
  * Per-tool allowlist. A tool missing from this map logs `args={}`.
@@ -42,13 +64,13 @@ const TRANSFER_REASONS = [
  */
 export const TOOL_LOG_ALLOWLIST: Readonly<Record<string, readonly AllowRule[]>> = {
   // tools/calendar.ts
-  list_available_dates: ['location_id', 'count', 'after'],
-  check_availability: ['date', 'location_id', 'duration'],
-  book_appointment: ['date', 'time', 'location_id', 'duration'],
+  list_available_dates: ['place', 'count', 'after', LIST_DAY_SAID_RULE, NEXT_SAID_RULE, WEEKDAY_SAID_RULE],
+  check_availability: ['date', 'place', 'duration', DAY_SAID_RULE, NEXT_SAID_RULE, WEEKDAY_SAID_RULE, 'time'],
+  book_appointment: ['date', 'time', 'place', 'duration', DAY_SAID_RULE, NEXT_SAID_RULE, WEEKDAY_SAID_RULE],
   save_contact: [],
   find_appointment: ['date'],
   cancel_appointment: ['event_id'],
-  reschedule_appointment: ['event_id', 'new_date', 'new_time', 'location_id', 'duration'],
+  reschedule_appointment: ['event_id', 'new_date', 'new_time', 'place', 'duration', DAY_SAID_RULE, NEXT_SAID_RULE, WEEKDAY_SAID_RULE],
   // tools/orders.ts
   record_order: ['quantity', 'center'],
   // tools/business.ts
@@ -107,7 +129,8 @@ export const scrubToolArgs = (
     if (!Object.prototype.hasOwnProperty.call(src, key)) continue;
     const v = safeValue(src[key]);
     if (v === undefined) continue;
-    if (typeof rule !== 'string' && !(typeof v === 'string' && rule.oneOf.includes(v))) continue;
+    if (typeof rule !== 'string' && 'oneOf' in rule && !(typeof v === 'string' && rule.oneOf.includes(v))) continue;
+    if (typeof rule !== 'string' && 'boolean' in rule && typeof v !== 'boolean') continue;
     out[key] = v;
   }
   return out;

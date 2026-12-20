@@ -13,6 +13,7 @@
 import type { JobContext } from '@livekit/agents';
 
 import { ORIGIN_DETECTION_TIMEOUT_MS } from './constants.js';
+import { isVoiceTestMaxSeconds, isVoiceTestScope, type VoiceTestScope } from './voice-test.js';
 import type { CallChannel, ProcessUserData, SessionOrigin } from './types.js';
 
 /**
@@ -115,6 +116,79 @@ export function outboundTestOf(
   return null;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The voice module's test microphone (src/voice-test.ts), from the participant
+ * metadata the web sets INSIDE OUR LiveKit access token (the anchor is our
+ * LiveKit token, verified by the LiveKit server at join; the worker verifies
+ * nothing itself and the metadata carries no HMAC):
+ *   `{ "source": "voice_test", "userId": "<uuid>", "connectorId"?: "<uuid>", "profile"?: {…}, "maxSeconds"?: <int>, "scope"?: "reception" }`
+ * Anything else (no metadata, not JSON, another source, a missing or
+ * non-uuid userId, a connectorId present but not a uuid) → null, and the
+ * detection continues exactly as before. Never throws.
+ * `profile` is opaque to the worker: kept verbatim only when it is a plain
+ * JSON object (anything else is dropped, the session stays a test); the
+ * worker forwards it to the web's session-config and never interprets it.
+ * `maxSeconds` (the session's cap, decided by the web at mint: the vox voice
+ * try) is kept ONLY as an integer in [VOICE_TEST_MIN_SECONDS,
+ * VOICE_TEST_MAX_SECONDS]; absent or anything else is dropped, so the session
+ * keeps the 2-minute cap (never longer). It is read from this signed token
+ * metadata only, which the participant cannot update (canUpdateOwnMetadata
+ * false in the web's grant).
+ * `scope` is a CLOSED enum: kept only when it is exactly "reception"
+ * (isVoiceTestScope); anything else is dropped and the session is today's test.
+ */
+export function voiceTestOf(
+  p: { metadata?: string },
+): {
+  userId: string;
+  connectorId?: string;
+  profile?: Record<string, unknown>;
+  maxSeconds?: number;
+  scope?: VoiceTestScope;
+} | null {
+  if (!p.metadata) return null;
+  try {
+    const parsed = JSON.parse(p.metadata) as {
+      source?: unknown;
+      userId?: unknown;
+      connectorId?: unknown;
+      profile?: unknown;
+      maxSeconds?: unknown;
+      scope?: unknown;
+    } | null;
+    if (!parsed || typeof parsed !== 'object' || parsed.source !== 'voice_test') return null;
+    if (typeof parsed.userId !== 'string' || !UUID_RE.test(parsed.userId)) return null;
+    if (
+      parsed.connectorId !== undefined &&
+      (typeof parsed.connectorId !== 'string' || !UUID_RE.test(parsed.connectorId))
+    ) {
+      return null;
+    }
+    return {
+      userId: parsed.userId,
+      ...(parsed.connectorId !== undefined ? { connectorId: parsed.connectorId } : {}),
+      ...(isPlainObject(parsed.profile) ? { profile: parsed.profile } : {}),
+      ...(isVoiceTestMaxSeconds(parsed.maxSeconds) ? { maxSeconds: parsed.maxSeconds } : {}),
+      ...(isVoiceTestScope(parsed.scope) ? { scope: parsed.scope } : {}),
+    };
+  } catch {
+    // not JSON → not a test session
+  }
+  return null;
+}
+
+/** A plain JSON object (not null, not an array, Object prototype). */
+export function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return (
+    typeof v === 'object' &&
+    v !== null &&
+    !Array.isArray(v) &&
+    Object.getPrototypeOf(v) === Object.prototype
+  );
+}
+
 /**
  * Détecte l'origine de la session en pollant les remoteParticipants
  * jusqu'à ce que les attributes / metadata arrivent. Le SDK LiveKit
@@ -207,6 +281,10 @@ export async function detectOrigin(
       //    générique car la metadata est aussi posée côté participant web.
       const otest = outboundTestOf(p);
       if (otest) return { kind: 'outbound_test', ...otest };
+      // 2b. Test microphone of the voice module: metadata only (never the
+      //     room name); malformed → falls through to the web check below.
+      const vtest = voiceTestOf(p);
+      if (vtest) return { kind: 'voice_test', ...vtest };
       // 3. Web metadata (Phase 2 LiveTest entrant)
       const userId = webUserIdOf(p);
       if (userId) return { kind: 'web', userId };

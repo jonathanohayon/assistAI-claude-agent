@@ -42,11 +42,18 @@ export interface FetchedConfig {
   agentName: string;
   /**
    * Speech-to-speech engine chosen by an admin for this tenant ('openai'
-   * when unset or when the web predates the field). See src/realtime-provider.
+   * when unset or when the web predates the field; 'openai_live' = OpenAI
+   * GPT-Live, #671). See src/realtime-provider and src/engine-choice.
    */
-  realtimeProvider?: 'openai' | 'gemini' | 'xai';
+  realtimeProvider?: 'openai' | 'gemini' | 'xai' | 'openai_live';
   /** Voice profile from the web (admin-only); resolved by src/voice-profile. */
   voiceProfile?: unknown;
+  /**
+   * Stored voice (contract v1 or v2) as the web serves it (`voiceConfig`).
+   * Read only (src/voice-contract.ts): nothing on the call is built from it yet.
+   * Absent when the web does not send it.
+   */
+  voiceConfig?: unknown;
   /** Loyalty v1: caller's visit history with this tenant (null = unknown). See src/client-profile. */
   clientProfile?: import('./client-profile.js').ClientProfile | null;
   /** Per-tenant call-transfer number (E.164, '' = none), web #152. */
@@ -73,8 +80,6 @@ export interface FetchedConfig {
    * endpoint. Absent = comportement historique (le modèle répond lui-même).
    */
   agentWebhook?: { url: string; secret?: string };
-  /** Identifiant de l'agent Tamara, pour rattacher les tours au monitoring. */
-  voxAgentId?: string;
   /**
    * T5 "Ask your agent": the customer's own agent, served by the web only
    * when the CLIENT_AGENT capability is active (already SSRF-checked there).
@@ -95,6 +100,25 @@ export interface FetchedConfig {
    */
   ordersEnabled?: boolean;
   /**
+   * The business owner receives the end-of-call recap (WhatsApp or email).
+   * Set only when the web served a literal true; absent = false: the agent
+   * then never offers to pass a message on (src/owner-channel.ts).
+   */
+  hasOwnerChannel?: boolean;
+  /**
+   * The web can deliver the owner recap's "to check" line for this account
+   * (same function as the recap sender). Kept only when served as a boolean;
+   * absent → no key: a NOT_KNOWN write then falls back to hasOwnerChannel
+   * (src/owner-channel.ts canPromiseOwnerRecap).
+   */
+  canDeliverOwnerRecap?: boolean;
+  /**
+   * A2b: the caller is the account's owner or a platform admin (web, inbound
+   * payload). Set only when the web served a literal true; absent = false:
+   * a provider refusal then plays the neutral message (src/refusal-message.ts).
+   */
+  callerIsAccountStaff?: boolean;
+  /**
    * Slider 1-10 piloté depuis `/dashboard`. Mappé vers `enhancementLevel`
    * 0.1-1.0 du QVF 2.1 L à la création de la session.
    */
@@ -109,12 +133,35 @@ export interface FetchedConfig {
    */
   perCallContextTemplate?: string;
   /**
+   * The account's IANA time zone (users.time_zone), served only when an admin
+   * set one: absent → Asia/Jerusalem (src/per-call-context.ts
+   * DEFAULT_TIME_ZONE). Kept only when Intl accepts it (timeZoneField).
+   */
+  timeZone?: string;
+  /**
    * Données business structurées du tenant : identité + centres (avec
    * horaires hebdo) + soins/tarifs. Exposé via 5 tools fixes côté worker
    * (list_centres, get_centre_info, get_opening_hours, list_services,
    * find_service) — voir `tools/business.ts`.
    */
   business?: BusinessConfig;
+  /**
+   * The account's places for the booking tools (`calendarPlaces` in the
+   * session config). Served by the web only for accounts with places,
+   * behind its BOOKING_HOURS switch. Deliberately NOT `business`: the
+   * business tools read `business` and stay off. Absent = no place.
+   */
+  calendarPlaces?: CalendarPlace[];
+}
+
+/** One place the booking tools can book at, with its weekly hours. */
+export interface CalendarPlace {
+  id: string;
+  name: string;
+  /** null: the web found this place's hours invalid (and alerted the
+   *  admins); the place stays bookable by name, the web applies its
+   *  no-place fallback for the slots. */
+  hours: Record<BusinessWeekDay, { open: boolean; openTime: string; closeTime: string }> | null;
 }
 
 export type BusinessWeekDay =
@@ -186,6 +233,23 @@ export type SessionOrigin =
   // vient de /api/agent/outbound-test-config (voix/persona/connaissance de
   // l'agent). Aucun recap (c'est un test).
   | { kind: 'outbound_test'; agentId: string; userId: string }
+  // The voice module's test microphone (src/voice-test.ts): detected ONLY from
+  // the participant metadata the web sets inside our LiveKit access token
+  // (verified by the LiveKit server at join, no HMAC) { source:'voice_test', userId,
+  // connectorId?, profile?, maxSeconds? }. Runs as the tenant's web call; ends
+  // with a marked test end (no recap, no transcript) and a 2-minute cap, or the
+  // shorter `maxSeconds` the web minted (src/voice-test.ts). `profile` is opaque
+  // (forwarded to the web's session-config, never interpreted here).
+  | {
+      kind: 'voice_test';
+      userId: string;
+      connectorId?: string;
+      profile?: Record<string, unknown>;
+      maxSeconds?: number;
+      // Exactly 'reception' (a closed enum, src/voice-test.ts isVoiceTestScope):
+      // the test runs with the account's own cap; forwarded to the web.
+      scope?: 'reception';
+    }
   | { kind: 'unknown' };
 
 /** T5: who speaks for the customer's agent. */

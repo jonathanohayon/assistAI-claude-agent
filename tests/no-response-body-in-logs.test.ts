@@ -21,5 +21,7 @@ test('the recap / campaign / orders log lines keep status + ids only', () => {
   const pc = src('src/post-call.ts');
   assert.match(pc, /\[recap\] \/api\/calls\/end → \$\{res\.status\} call=\$\{payload\.callId \?\? 'none'\}/);
   assert.match(pc, /\[campaign\] \/api\/agent\/campaign-result → \$\{res\.status\} campaign=\$\{campaignId\} contact=\$\{contactId\}/);
-  assert.match(src('tools/orders.ts'), /\[orders\] record_order → HTTP \$\{res\.status\}`\)/);
+  // orders: the shared outcome line (tool, kind, status), never a body; the
+  // behaviour is tested in tests/tool-outcome.test.ts.
+  assert.match(src('tools/orders.ts'), /console\.log\(notKnownLogLine\('record_order', why, status\)\)/);
 });

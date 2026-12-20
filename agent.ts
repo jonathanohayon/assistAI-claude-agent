@@ -1,6 +1,12 @@
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config as loadDotenv } from 'dotenv';
+import { installPiiStdoutFilter } from './src/pii-stdout-filter.js';
+
+// No conversation text in stdout from the LiveKit SDK's own logger (its
+// `lk.pii.*` fields: tool arguments, transcripts). Before anything logs; every
+// job process loads this file too (src/pii-stdout-filter.ts).
+installPiiStdoutFilter();
 
 // Single source of truth: load the project's .env.local from the repo root.
 loadDotenv({
@@ -31,30 +37,43 @@ import { audioEnhancement } from '@livekit/plugins-ai-coustics';
 import { RoomEvent } from '@livekit/rtc-node';
 
 import {
+  DEFAULT_REALTIME_MODEL,
   REALTIME_CONFIG,
   resolveAgentName,
 } from './config.js';
+import { reportDefaultModelFallback } from './src/default-realtime-model.js';
 import {
   callAgentWebhook,
   stallLine,
   type WebhookTurn,
 } from './src/agent-webhook.js';
 import { getTtsEngine } from './src/tts/index.js';
+import { makeSpeakVerbatim } from './src/speak-verbatim.js';
+import { makeHoldingLine } from './src/holding-line.js';
 import { closeWithTimeout, createZombieWatch } from './src/realtime-shutdown.js';
+import { withSessionHook } from './src/session-hook.js';
+import { grokSpeedOption, grokTranscriptionOption, installGrokReplace } from './src/grok-native.js';
+import { servedVoiceGender } from './src/voice-gender.js';
 import type { ClosableSession } from './src/realtime-shutdown.js';
 import {
   geminiLiveOptions,
+  gptLiveOptions,
   grokOptions,
   providerLanguageWarning,
-  resolveRealtimeProvider,
-  withKeyFallback,
 } from './src/realtime-provider.js';
+import { buildFirstRealtimeModel, chooseRealtimeEngine, reportEngineChoice } from './src/engine-choice.js';
 import type { RealtimeProvider } from './src/realtime-provider.js';
-import { reportUsage } from './src/usage-report.js';
+import { chooseSessionVoice, logSafe, logSessionVoice } from './src/voice-resolution.js';
+import { callEndedEvent, callStartedEvent, connectPhasesEvent, originLabel } from './src/call-events.js';
+import { configLoadedLog } from './src/config-loaded-log.js';
+import { readStoredVoice } from './src/voice-contract.js';
+import { reportUsage, usageCallId } from './src/usage-report.js';
 import { classifyRealtimeError, createFatalGate, geminiErrorCode } from './src/realtime-errors.js';
-import { reportTurn } from './src/vox-config.js';
 import { fetchConfig, isFallbackConfig } from './src/config-fetcher.js';
+import { canPromiseOwnerRecap, ownerChannelBlock, ownerChannelLogLine, ownerChannelServed } from './src/owner-channel.js';
+import { makeUnconfirmedWrites, withUnconfirmedWrites, type UnconfirmedWrites } from './src/unconfirmed-writes.js';
 import { ConfigRefusedError } from './src/config-refusal.js';
+import { handleConfigRefusal } from './src/config-refusal-play.js';
 import { deleteRoom } from './src/hangup.js';
 import {
   END_CALL_HARD_CAP_MS,
@@ -63,14 +82,19 @@ import {
 } from './src/constants.js';
 import { describeOpenAiKey, resolveOpenAiKey } from './src/openai-key.js';
 import { fetchOpenerPcm, pcmToFrameStream } from './src/greeting-player.js';
-import { sniffLang } from './src/lang-sniff.js';
+import { runPrerenderedOpenerStep } from './src/opener-gate.js';
+import { logLangSniff, sniffLang } from './src/lang-sniff.js';
+import { languageReminder } from './src/language-reminder.js';
 import { callerLanguageOf, createCallerTurnTracker } from './src/caller-turn.js';
 import { createStallGate } from './src/stall-gate.js';
 import { detectOrigin, sipFromOf, sipToOf } from './src/origin.js';
+import { reportUnsuffixedSipRoom } from './src/sip-room-name.js';
+import { roomInputOptions } from './src/text-input.js';
 import { startHeartbeat } from './src/heartbeat.js';
-import { buildPerCallContext, buildSessionInstructions } from './src/per-call-context.js';
+import { buildPerCallContext, buildSessionInstructions, callTimeZone, withClosingLanguageRule } from './src/per-call-context.js';
 import { clientProfileLine } from './src/client-profile.js';
 import { findSipCallerIdentity, transferCall, transferEligible } from './src/transfer.js';
+import { makeTransferFlow } from './src/transfer-flow.js';
 import {
   DEFAULT_VOICE_PROFILE,
   mapGemini,
@@ -78,10 +102,19 @@ import {
   mapOpenAI,
   mapSession,
   profileInstructions,
+  PROMPT_LANGUAGE,
+  grokNative,
   resolveVoiceProfile,
 } from './src/voice-profile.js';
 import { toIsraeliLocal } from './src/phone.js';
-import { postCallEnd, postCampaignResult } from './src/post-call.js';
+import { postCallEnd, postCampaignResult, postVoiceTestEnd } from './src/post-call.js';
+import {
+  inboundTestEndOf,
+  maxDurationReached,
+  sendInboundCallEnd,
+  sessionMaxDurationMs,
+  splitVoiceTest,
+} from './src/voice-test.js';
 import {
   callEndExtras,
   clientAgentReachLogLine,
@@ -91,8 +124,32 @@ import { createCampaignProgressReporter } from './src/campaign-progress.js';
 import { computeCallCostUsd } from './src/pricing.js';
 import { probeRegionsAtStartup } from './src/region-probe.js';
 import { enterSession, remoteLog } from './src/remote-log.js';
-import { logToolCall } from './src/tool-log.js';
-import { callIdFromRoomName, currentCallId } from './src/session-context.js';
+import { createProviderRefusalReporter } from './src/provider-refusal.js';
+import { createFailoverOpenaiModel } from './src/failover-openai-model.js';
+import { GPTLiveModel } from '@livekit/agents/llm/openai_realtime/gpt_live_model';
+import {
+  gptLiveModelOptions,
+  gptLiveSeedsGreeting,
+  initialAgentChatCtx,
+  installGreetingOnce,
+  withGptLiveRecap,
+  type GreetingOnceState,
+} from './src/gpt-live.js';
+import { grokModelOptions } from './src/grok-connection.js';
+import { installConnectGuard } from './src/connect-guard.js';
+import { geminiModelOptions } from './src/gemini-live.js';
+import { openaiSessionOptions } from './src/openai-session-options.js';
+import { createRefusalMessage } from './src/refusal-message.js';
+import { playPcmInRoom } from './src/refusal-playout.js';
+import {
+  createProviderFailover,
+  fallbackAgentOptions,
+  fallbackVoiceFor,
+  installCloseGate,
+  type ProviderFailover,
+} from './src/provider-fallback.js';
+import { logToolCall, END_CALL_REASONS, reasonToken } from './src/tool-log.js';
+import { callIdFromRoomName, callIds, currentCallId } from './src/session-context.js';
 import {
   callMetricsFields,
   createTurnMetricsTracker,
@@ -108,13 +165,14 @@ import type {
 import { makeBusinessTools } from './tools/business.js';
 import { makeCalendarTools } from './tools/calendar.js';
 import { demoFallbackWarnings } from './src/demo-fallback-warning.js';
-import { makeClientAgentTools, type ClientAgentToolDeps } from './tools/client-agent.js';
+import { makeClientAgentTools } from './tools/client-agent.js';
 import {
   clientAgentOpening,
   createVoiceTurnQueue,
   runClientAgentVoiceTurn,
   selectBrainPlan,
   urlHost,
+  urlOrigin,
 } from './src/brain-mode.js';
 import { makeOrdersTools } from './tools/orders.js';
 import { END_CALL_SPEC, TRANSFER_CALL_SPEC } from './tools/call-control.js';
@@ -151,6 +209,9 @@ export default defineAgent<ProcessUserData>({
   },
 
   entry: async (ctx: JobContext<ProcessUserData>) => {
+    // The job id + call id on every event from the first one (connect_phases):
+    // the same job_id as the SDK's own lines (src/session-context.ts).
+    enterSession(callIds(ctx.job));
     const apiKey = resolveOpenAiKey().key;
 
     // Phase timings — Date.now() pris à chaque transition pour identifier
@@ -186,20 +247,24 @@ export default defineAgent<ProcessUserData>({
       serverUrl: ctx.room.serverUrl ?? null,
       remoteParticipantCount: ctx.room.remoteParticipants.size,
     };
-    void remoteLog(
-      'latency',
-      'connect_phases',
-      `Connect breakdown · ${Object.entries(connectPhases).map(([k,v]) => `${k}=${v}ms`).join(' · ')} · room=${roomDiag.name}`,
-      'info',
-      { phases: connectPhases, totalMs: tConnectDone - phaseT0, room: roomDiag },
-    );
+    {
+      // Posted unchanged; the console mirror shows the call id, not the room name.
+      const e = connectPhasesEvent(connectPhases, tConnectDone - phaseT0, roomDiag);
+      void remoteLog('latency', 'connect_phases', e.message, 'info', e.metadata);
+    }
 
     // Résout l'origine (SIP Twilio ou Web LiveTest) AVANT le fetch config.
     // Les attributes/metadata arrivent un beat après `connect()` — on
     // wait briefly. Réduit à 1.5s : sur les tests prod les attrs SIP
     // arrivent en <500ms. Au-delà de 1.5s on tombe sur 'unknown' →
     // fetchConfig fallback default-tenant.
-    const origin = await detectOrigin(ctx, 1_500);
+    // A voice_test (test microphone, src/voice-test.ts) runs as the tenant's
+    // web call: `origin` is never 'voice_test'; `voiceTest` marks the session
+    // (marked test end, 2-minute cap). Any other origin passes unchanged.
+    const { origin, voiceTest } = splitVoiceTest(await detectOrigin(ctx, 1_500));
+    if (voiceTest) {
+      console.log(`[voice_test] test microphone session${voiceTest.connectorId ? ' (connector)' : ''}`);
+    }
     tSipResolved = Date.now();
     // Propage origin à tous les remoteLog suivants via AsyncLocalStorage —
     // permet à lib/logger.ts côté web de résoudre user_id même sur les
@@ -209,7 +274,11 @@ export default defineAgent<ProcessUserData>({
     // callId = hash of the LiveKit room name (unique per call; the raw name
     // embeds the caller's number): stamped on every web request and event
     // of this call (src/session-context.ts).
-    enterSession({ origin, ...(ctx.room.name ? { callId: callIdFromRoomName(ctx.room.name) } : {}) });
+    enterSession({ origin, ...callIds(ctx.job, ctx.room.name) });
+    // Inbound SIP: the call id is only safe while LiveKit adds its random
+    // suffix to the room name; one admin event if the dispatch rule dropped
+    // it (src/sip-room-name.ts). Never throws, never awaited.
+    reportUnsuffixedSipRoom(origin, ctx.room.name, remoteLog);
 
     // Outbound campaign: report live call progress (ringing / answered /
     // ended) to the admin console from the callee's `sip.callStatus`.
@@ -233,20 +302,12 @@ export default defineAgent<ProcessUserData>({
         if (isCallee(p)) campaignProgress.ended();
       });
     }
-    const originLabel =
-      origin.kind === 'sip'
-        ? `${origin.channel === 'whatsapp' ? 'WA' : 'SIP'} ${origin.calledNumber}`
-        : origin.kind === 'web'
-          ? `Web user ${origin.userId}`
-          : '(origine inconnue)';
     // fire-and-forget : ne jamais bloquer le chemin d'appel sur la télémétrie
-    void remoteLog(
-      'agent',
-      'call_started',
-      `Session démarrée — ${originLabel}`,
-      'info',
-      { origin, roomName: ctx.room.name },
-    );
+    {
+      // Posted unchanged; the console mirror shows the call id, not the room name.
+      const e = callStartedEvent(origin, ctx.room.name);
+      void remoteLog('agent', 'call_started', e.message, 'info', e.metadata);
+    }
 
     let cfg: Awaited<ReturnType<typeof fetchConfig>>;
     try {
@@ -254,22 +315,29 @@ export default defineAgent<ProcessUserData>({
       // detectOrigin resolved; withheld number → no profile.
       let caller = '';
       for (const [, p] of ctx.room.remoteParticipants) caller ||= sipFromOf(p);
-      cfg = await fetchConfig(origin, { caller });
+      cfg = await fetchConfig(origin, { caller, voiceTest });
     } catch (e) {
       if (!(e instanceof ConfigRefusedError)) throw e;
       // The web refused this call (unknown number, trial over), or an
       // outbound call has no config: one error event, then drop the line.
-      await remoteLog(
-        'agent',
-        'call_refused',
-        `Appel refusé (${e.reason}) — ${originLabel}`,
-        'error',
-        { reason: e.reason, origin },
-      );
+      // An inbound trial_exhausted first plays the neutral recorded message
+      // in the web's language (src/config-refusal-play.ts). Nothing else is
+      // posted: no transcript, no recap, no minutes.
       // An outbound call dropped for lack of config (config_unavailable) must
       // not stay "in call" on the console. Idempotent.
-      campaignProgress?.ended();
-      await deleteRoom(ctx.room.name ?? '');
+      await handleConfigRefusal({
+        reason: e.reason,
+        language: e.language,
+        outbound: origin.kind === 'campaign' || origin.kind === 'outbound_test',
+        message: `Appel refusé (${e.reason}) — ${originLabel(origin)}`,
+        metadata: { reason: e.reason, origin },
+        play: (pcm) => playPcmInRoom(ctx.room, pcm, 'config-refusal-message'),
+        hangup: async () => {
+          campaignProgress?.ended();
+          await deleteRoom(ctx.room.name ?? '');
+        },
+        remoteLog,
+      });
       return;
     }
 
@@ -277,14 +345,10 @@ export default defineAgent<ProcessUserData>({
     // Quand le tenant a branché son propre agent, le modèle Realtime cesse
     // d'être le cerveau : il transcrit et il parle, et chaque tour part vers
     // le endpoint du client. Absent → comportement historique intact.
-    // Brain selection (src/brain-mode.ts): tamaravox keeps #31's behaviour;
-    // T5c clientAgent ("lead" = tool, "voice" = verbatim) wins over the legacy
-    // agentWebhook; no clientAgent → exactly the previous selection.
+    // Brain selection (src/brain-mode.ts): T5c clientAgent ("lead" = tool,
+    // "voice" = verbatim) wins over the legacy agentWebhook; no clientAgent →
+    // exactly the previous selection.
     const { plan: brainPlan, overridesLegacyWebhook } = selectBrainPlan(cfg);
-    // tamaravox tool mode (src/client-agent.ts): Tamara stays the brain and
-    // the client's agent is the ask_client_agent tool. Only for tamaravox
-    // configs; then the legacy verbatim mode below is OFF for this call.
-    const voxToolMode = brainPlan.kind === 'tool' && brainPlan.source === 'vox';
     // T5c "lead": same tool, pointed at clientAgent.url.
     const clientAgentLead = brainPlan.kind === 'tool' && brainPlan.source === 'client_agent';
     const toolEndpoint = brainPlan.kind === 'tool' ? brainPlan.endpoint : undefined;
@@ -294,23 +358,20 @@ export default defineAgent<ProcessUserData>({
     const clientAgentVoice = brainPlan.kind === 'verbatim' && brainPlan.contract === 'client_agent';
     // Connectors B3: whether this call reached the T5c clientAgent, sent as
     // `clientAgentReached` in /api/calls/end (src/client-agent-reach.ts).
-    // Only T5c lead/voice record into it: tamaravox and the legacy webhook
-    // never do, so their payloads are unchanged.
+    // Only T5c lead/voice record into it: the legacy webhook never does, so
+    // its payloads are unchanged.
     // Per-turn response times (src/turn-metrics.ts), t_ms from the room join.
     const turnMetrics = createTurnMetricsTracker({ callStartMs: tConnectDone || phaseT0, mode: brainPlan.kind });
     const clientAgentReach = createClientAgentReachTracker({
       onAgentTiming: (timing) => turnMetrics.agentAnswered(timing),
     });
-    if (voxToolMode) {
-      console.log(`[client_agent] tool mode → ${toolEndpoint!.url}`);
-    }
     if (clientAgentLead) {
       console.log(`[client_agent] lead mode → ${urlHost(toolEndpoint!.url)}`);
     }
     if (clientAgentVoice) {
       console.log(`[client_agent] voice mode → ${urlHost(agentWebhook!.url)}`);
     } else if (webhookMode) {
-      console.log(`[webhook_agent] mode actif → ${agentWebhook!.url}`);
+      console.log(`[webhook_agent] mode actif → ${urlOrigin(agentWebhook!.url)}`);
     }
     if (overridesLegacyWebhook) {
       // Ids only: the hashed call id, never a url, a secret or the room name.
@@ -325,13 +386,19 @@ export default defineAgent<ProcessUserData>({
     }
     tConfigFetched = Date.now();
     // fire-and-forget : ne jamais bloquer le chemin d'appel sur la télémétrie
+    // The model and voice here are the account's column values; the served
+    // engine + voice are the `[voice]` line logged once chooseSessionVoice
+    // has run (below).
+    const configLoaded = configLoadedLog(cfg);
     void remoteLog(
       'agent',
       'config_loaded',
-      `Config chargée : ${cfg.model} / ${cfg.voice}`,
+      configLoaded.message,
       'info',
-      { model: cfg.model, voice: cfg.voice },
+      configLoaded.metadata,
     );
+    // Once per process: the default model fell back (catalogue resolver failed).
+    reportDefaultModelFallback(DEFAULT_REALTIME_MODEL, remoteLog);
 
     // Accueil instantané : on lance le fetch de l'opener pré-généré DÈS
     // maintenant (en parallèle du reste du setup) pour qu'il soit prêt à
@@ -380,7 +447,7 @@ export default defineAgent<ProcessUserData>({
     // Generic OpenAI server-event listener : capture les timings clés pour
     // l'instrumentation latence, et log les errors serveur.
     // Captured ref to the active RealtimeSession, for custom ClientEvents.
-    // Set by the LoggingRealtimeModel.session() override.
+    // Set by the withSessionHook callbacks (src/session-hook.ts).
     let capturedRtSession: ClosableSession | null = null;
     // Flags a Realtime WebSocket that outlives the job (src/realtime-shutdown).
     const zombieWatch = createZombieWatch();
@@ -397,126 +464,142 @@ export default defineAgent<ProcessUserData>({
     });
     // Fires once per call on a non-retryable OpenAI error (src/realtime-errors).
     const fatalGate = createFatalGate();
+    // B (src/provider-fallback.ts): set once the session exists. A fatal error
+    // from a provider that no longer serves the call (replaced by the
+    // fallback) closes nothing; while a fallback is still possible, the close
+    // waits a short grace so the AgentSession error path can start it.
+    let failover: ProviderFailover | null = null;
+    const FATAL_CLOSE_GRACE_MS = 1_000;
+    const fatalClose = (provider: RealtimeProvider, reason: string): void => {
+      const f = failover;
+      if (f && f.provider() !== provider) {
+        console.warn(`[realtime] fatal from the replaced provider ${provider} ignored (${reason})`);
+        return;
+      }
+      if (f && f.eligible()) {
+        setTimeout(() => {
+          if (!f.fallbackStarted()) void closeSession(reason);
+        }, FATAL_CLOSE_GRACE_MS);
+        return;
+      }
+      void closeSession(reason);
+    };
 
-    class LoggingRealtimeModel extends openai.realtime.RealtimeModel {
-      override session(): openai.realtime.RealtimeSession {
-        const sess = super.session();
-        capturedRtSession = sess;
-        sess.on('openai_server_event_received', (event: unknown) => {
-          if (zombieWatch.onEvent()) {
-            // The job is over but OpenAI is still talking to us: a surviving
-            // WebSocket. Reported once; close it again.
-            void remoteLog(
-              'agent',
-              'realtime_zombie_detected',
-              'OpenAI Realtime event received after job shutdown — closing the session again',
-              'error',
-              { eventType: (event as { type?: string })?.type ?? null },
-            );
-            void closeWithTimeout(sess, 3_000);
-          }
-          const e = event as {
-            type?: string;
-            error?: { code?: string; message?: string; param?: string };
-          };
-          const now = Date.now();
-          switch (e?.type) {
-            case 'input_audio_buffer.speech_stopped':
-              speechStoppedForEouMs = now;
-              speechStoppedForTransMs = now;
-              break;
-            case 'conversation.item.input_audio_transcription.completed':
-              if (speechStoppedForTransMs !== null) {
-                const delta = now - speechStoppedForTransMs;
-                if (delta >= 0) serverTranscriptionDelayMs.push(delta);
-                speechStoppedForTransMs = null;
-              }
-              break;
-            case 'response.created':
-              if (speechStoppedForEouMs !== null) {
-                const delta = now - speechStoppedForEouMs;
-                if (delta >= 0) serverEouDelayMs.push(delta);
-                speechStoppedForEouMs = null;
-              }
-              lastResponseCreatedAtMs = now;
-              firstAudioCapturedForResponse = false;
-              break;
-            case 'response.output_audio.delta':
-              // OpenAI envoie plusieurs deltas par réponse, on garde
-              // uniquement le 1er pour mesurer la latence "time to first
-              // audio chunk côté serveur".
-              if (!firstAudioCapturedForResponse && lastResponseCreatedAtMs !== null) {
-                const delta = now - lastResponseCreatedAtMs;
-                if (delta >= 0) serverFirstAudioDelayMs.push(delta);
-                firstAudioCapturedForResponse = true;
-              }
-              break;
-            case 'error': {
-              const errCode = e.error?.code ?? '';
-              const errMsg = e.error?.message ?? 'erreur inconnue';
-              const kind = classifyRealtimeError(errCode);
-              if (kind === 'fatal') {
-                // Non-retryable (bad key, no quota…): report once, end the
-                // call. Repeats until teardown are dropped on purpose.
-                if (fatalGate(errCode)) {
-                  console.error('[realtime_fatal_error]', errCode, errMsg);
-                  void remoteLog(
-                    'agent',
-                    'realtime_fatal_error',
-                    `OpenAI Realtime fatal (${errCode}) — call ended: ${errMsg.slice(0, 200)}`,
-                    'error',
-                    { code: errCode, rawEvent: event },
-                  );
-                  void closeSession(`openai_fatal:${errCode}`);
-                }
-                break;
-              }
-              // Benign: cancel/response races between the SDK and OpenAI,
-              // no runtime impact. Kept visible as warn, not error.
-              if (kind === 'benign') {
+    const LoggingRealtimeModel = withSessionHook(openai.realtime.RealtimeModel, (sess) => {
+      capturedRtSession = sess;
+      // A connection closed again and again before the agent spoke → one
+      // unrecoverable error → the failover (src/connect-guard.ts).
+      installConnectGuard(sess, { engine: 'openai', hasAgentAudio: () => agentProducedAudio });
+      sess.on('openai_server_event_received', (event: unknown) => {
+        if (zombieWatch.onEvent()) {
+          // The job is over but OpenAI is still talking to us: a surviving
+          // WebSocket. Reported once; close it again.
+          void remoteLog(
+            'agent',
+            'realtime_zombie_detected',
+            'OpenAI Realtime event received after job shutdown — closing the session again',
+            'error',
+            { eventType: (event as { type?: string })?.type ?? null },
+          );
+          void closeWithTimeout(sess, 3_000);
+        }
+        const e = event as {
+          type?: string;
+          error?: { code?: string; message?: string; param?: string };
+        };
+        const now = Date.now();
+        switch (e?.type) {
+          case 'input_audio_buffer.speech_stopped':
+            speechStoppedForEouMs = now;
+            speechStoppedForTransMs = now;
+            break;
+          case 'conversation.item.input_audio_transcription.completed':
+            if (speechStoppedForTransMs !== null) {
+              const delta = now - speechStoppedForTransMs;
+              if (delta >= 0) serverTranscriptionDelayMs.push(delta);
+              speechStoppedForTransMs = null;
+            }
+            break;
+          case 'response.created':
+            if (speechStoppedForEouMs !== null) {
+              const delta = now - speechStoppedForEouMs;
+              if (delta >= 0) serverEouDelayMs.push(delta);
+              speechStoppedForEouMs = null;
+            }
+            lastResponseCreatedAtMs = now;
+            firstAudioCapturedForResponse = false;
+            break;
+          case 'response.output_audio.delta':
+            // OpenAI envoie plusieurs deltas par réponse, on garde
+            // uniquement le 1er pour mesurer la latence "time to first
+            // audio chunk côté serveur".
+            if (!firstAudioCapturedForResponse && lastResponseCreatedAtMs !== null) {
+              const delta = now - lastResponseCreatedAtMs;
+              if (delta >= 0) serverFirstAudioDelayMs.push(delta);
+              firstAudioCapturedForResponse = true;
+            }
+            break;
+          case 'error': {
+            const errCode = e.error?.code ?? '';
+            const errMsg = e.error?.message ?? 'erreur inconnue';
+            const kind = classifyRealtimeError(errCode);
+            if (kind === 'fatal') {
+              // Non-retryable (bad key, no quota…): report once, end the
+              // call. Repeats until teardown are dropped on purpose.
+              if (fatalGate(errCode)) {
+                console.error('[realtime_fatal_error]', errCode, errMsg);
                 void remoteLog(
                   'agent',
-                  'realtime_server_warning',
-                  `OpenAI bénin (${errCode}) : ${errMsg.slice(0, 200)}`,
-                  'warn',
-                  { rawEvent: event },
+                  'realtime_fatal_error',
+                  `OpenAI Realtime fatal (${errCode}) — call ended: ${errMsg.slice(0, 200)}`,
+                  'error',
+                  { code: errCode, rawEvent: event },
                 );
-                break;
+                fatalClose('openai', `openai_fatal:${errCode}`);
               }
-              console.warn('[realtime_server_error]', errMsg);
+              break;
+            }
+            // Benign: cancel/response races between the SDK and OpenAI,
+            // no runtime impact. Kept visible as warn, not error.
+            if (kind === 'benign') {
               void remoteLog(
                 'agent',
-                'realtime_server_error',
-                `OpenAI Realtime error : ${errMsg.slice(0, 300)}`,
-                'error',
+                'realtime_server_warning',
+                `OpenAI bénin (${errCode}) : ${errMsg.slice(0, 200)}`,
+                'warn',
                 { rawEvent: event },
               );
               break;
             }
+            console.warn('[realtime_server_error]', errMsg);
+            void remoteLog(
+              'agent',
+              'realtime_server_error',
+              `OpenAI Realtime error : ${errMsg.slice(0, 300)}`,
+              'error',
+              { rawEvent: event },
+            );
+            break;
           }
-        });
-        return sess;
-      }
-    }
+        }
+      });
+    });
 
     // Engine: the tenant's admin-only setting (cfg.realtimeProvider), with
     // REALTIME_PROVIDER as a worker-staging override. BYO external-brain mode
     // stays on OpenAI (it relies on create_response). A provider without its
     // API key falls back to OpenAI, loudly, rather than a silent call.
-    const requestedProvider: RealtimeProvider = webhookMode
-      ? 'openai'
-      : resolveRealtimeProvider(cfg.realtimeProvider);
-    const { provider: realtimeProvider, missingKey } = withKeyFallback(requestedProvider);
-    if (missingKey) {
-      console.error(`[provider_key_missing] ${requestedProvider} requested but ${missingKey} is not set: falling back to OpenAI`);
-      void remoteLog(
-        'agent',
-        'provider_key_missing',
-        `${requestedProvider} requested but ${missingKey} is not set — call runs on OpenAI`,
-        'error',
-        { requested: requestedProvider, missingKey },
-      );
-    }
+    // Pure decision + its two loud lines: src/engine-choice.ts (unit-tested).
+    const engineChoice = chooseRealtimeEngine({
+      configProvider: cfg.realtimeProvider,
+      env: process.env,
+      webhookMode,
+      primaryLanguage: cfg.primaryLanguage,
+    });
+    const requestedProvider: RealtimeProvider = engineChoice.requested;
+    const missingKey = engineChoice.missingKey;
+    let realtimeProvider: RealtimeProvider = engineChoice.provider;
+    reportEngineChoice(engineChoice, remoteLog);
     const languageWarning = providerLanguageWarning(realtimeProvider, cfg.primaryLanguage);
     if (languageWarning) {
       void remoteLog('agent', 'provider_language_warning', languageWarning, 'warn', {
@@ -533,61 +616,64 @@ export default defineAgent<ProcessUserData>({
     });
     // Grok Voice (xAI): OpenAI-compatible Realtime. Session captured for the
     // shutdown close (#14); its error events go through the same fatal gate.
-    class LoggingGrokModel extends xai.realtime.RealtimeModel {
-      override session(): ReturnType<xai.realtime.RealtimeModel['session']> {
-        const sess = super.session();
-        capturedRtSession = sess;
-        // xAI reasoning.effort (session.update; default "high"). plugin-xai
-        // 1.9.5 doesn't send it, so we do, only when the profile says "none".
-        if (grokMapped.reasoningEffort) {
-          sess.sendEvent({ type: 'session.update', session: { reasoning: { effort: grokMapped.reasoningEffort } } } as never);
-        }
-        sess.on('error', (ev: { error?: { code?: string; message?: string; body?: { code?: string } } }) => {
-          const errCode = ev?.error?.code ?? ev?.error?.body?.code ?? '';
-          const errMsg = ev?.error?.message ?? 'unknown error';
-          if (errCode && fatalGate(errCode)) {
-            console.error('[realtime_fatal_error]', errCode, errMsg);
-            void remoteLog(
-              'agent',
-              'realtime_fatal_error',
-              `Grok Voice fatal (${errCode}) — call ended: ${errMsg.slice(0, 200)}`,
-              'error',
-              { code: errCode, provider: 'xai' },
-            );
-            void closeSession(`xai_fatal:${errCode}`);
-          }
-        });
-        return sess;
+    const LoggingGrokModel = withSessionHook(xai.realtime.RealtimeModel, (sess) => {
+      capturedRtSession = sess;
+      // Same reconnect loop as OpenAI's base session: same guard (src/connect-guard.ts).
+      installConnectGuard(sess, { engine: 'xai', hasAgentAudio: () => agentProducedAudio });
+      // xAI reasoning.effort (session.update; default "high"). plugin-xai
+      // 1.9.5 to 1.12.0 does not send it, so we do, only when the profile says "none".
+      // This update reaches the FIRST socket only: the same effort also rides on
+      // the connection URL (grokModelOptions, src/grok-connection.ts), which every reconnect keeps.
+      if (grokMapped.reasoningEffort) {
+        sess.sendEvent({ type: 'session.update', session: { reasoning: { effort: grokMapped.reasoningEffort } } } as never);
       }
-    }
+      // Pronunciations (xAI `replace`): at start and after every 20-min reconnect.
+      installGrokReplace(sess as never, grokNativeFields.replace);
+      sess.on('error', (ev: { error?: { code?: string; message?: string; body?: { code?: string } } }) => {
+        const errCode = ev?.error?.code ?? ev?.error?.body?.code ?? '';
+        const errMsg = ev?.error?.message ?? 'unknown error';
+        if (errCode && fatalGate(errCode)) {
+          console.error('[realtime_fatal_error]', errCode, errMsg);
+          void remoteLog(
+            'agent',
+            'realtime_fatal_error',
+            `Grok Voice fatal (${errCode}) — call ended: ${errMsg.slice(0, 200)}`,
+            'error',
+            { code: errCode, provider: 'xai' },
+          );
+          fatalClose('xai', `xai_fatal:${errCode}`);
+        }
+      });
+    });
+
+    // GPT-Live: the seeded greeting goes out once per CALL, never again on a
+    // reconnect (src/gpt-live.ts installGreetingOnce). No-op without a seed.
+    const greetingOnce: GreetingOnceState = { greeted: false };
+    const GreetOnceGPTLiveModel = withSessionHook(GPTLiveModel, (sess) => installGreetingOnce(sess, greetingOnce));
 
     // Gemini Live: same capture of the session for the shutdown close (#14).
     // The OpenAI-only raw-event latency breakdown and the fatal-error gate
     // (#11) do not apply to it; TTFA and tokens still come from MetricsCollected.
-    class LoggingGeminiModel extends google.realtime.RealtimeModel {
-      override session(): ReturnType<google.realtime.RealtimeModel["session"]> {
-        const sess = super.session();
-        capturedRtSession = sess;
-        // Same fatal gate as OpenAI (#11): bad key / no billing / unknown
-        // model ends the call once, loudly, instead of a silent line.
-        sess.on('error', (ev: { error?: unknown }) => {
-          const errCode = geminiErrorCode(ev?.error);
-          const errMsg = (ev?.error as { message?: string } | undefined)?.message ?? 'unknown error';
-          if (errCode && fatalGate(errCode)) {
-            console.error('[realtime_fatal_error]', errCode, errMsg);
-            void remoteLog(
-              'agent',
-              'realtime_fatal_error',
-              `Gemini Live fatal (${errCode}) — call ended: ${errMsg.slice(0, 200)}`,
-              'error',
-              { code: errCode, provider: 'gemini' },
-            );
-            void closeSession(`gemini_fatal:${errCode}`);
-          }
-        });
-        return sess;
-      }
-    }
+    const LoggingGeminiModel = withSessionHook(google.realtime.RealtimeModel, (sess) => {
+      capturedRtSession = sess;
+      // Same fatal gate as OpenAI (#11): bad key / no billing / unknown
+      // model ends the call once, loudly, instead of a silent line.
+      sess.on('error', (ev: { error?: unknown }) => {
+        const errCode = geminiErrorCode(ev?.error);
+        const errMsg = (ev?.error as { message?: string } | undefined)?.message ?? 'unknown error';
+        if (errCode && fatalGate(errCode)) {
+          console.error('[realtime_fatal_error]', errCode, errMsg);
+          void remoteLog(
+            'agent',
+            'realtime_fatal_error',
+            `Gemini Live fatal (${errCode}) — call ended: ${errMsg.slice(0, 200)}`,
+            'error',
+            { code: errCode, provider: 'gemini' },
+          );
+          fatalClose('gemini', `gemini_fatal:${errCode}`);
+        }
+      });
+    });
 
     // Voice profile (admin-only): per-engine options. The default profile maps
     // to exactly the options used before (tests/voice-profile.test.ts).
@@ -597,79 +683,95 @@ export default defineAgent<ProcessUserData>({
       speed: cfg.speed,
       primaryLanguage: cfg.primaryLanguage,
       webhookMode,
+      // v2 (tamara-voice 0.6.0): the holding sentence when a slow lookup tool is
+      // registered (the same conditions as the tool maps below). Its gender is the
+      // SERVED voice's, added per engine where the voice-profile block is built.
+      slowTools: cfg.features.calendar !== false || cfg.ordersEnabled === true,
+      // The language block is written in the PROMPT's language (VP Q10): our
+      // prompts are French (PROMPT_LANGUAGE, as the web's), whatever the call's language.
+      promptLanguage: PROMPT_LANGUAGE,
     };
     const oaMapped = mapOpenAI(profile, mapCtx);
+    // Grok native fields (tamara-voice grokNative; wiring in src/grok-native.ts):
+    // pronunciations → `replace`, key terms + call language → input transcription.
+    // On Grok the prompt keeps only the pronunciations `replace` could not take.
+    const grokNativeFields = grokNative(profile, mapCtx);
     const geminiMapped = mapGemini(profile, mapCtx);
     const sessionMapped = mapSession(profile);
     const reasoning = oaMapped.reasoning;
     // The engine that actually takes this call, with its real model id: on
     // every per-call event (Monitoring card, Finance, calls row).
-    const engine = {
+    const engineModelFor = (p: RealtimeProvider): string =>
+      p === 'gemini'
+        ? geminiLiveOptions(cfg, process.env).model
+        : p === 'xai'
+          ? grokOptions(cfg, process.env).model
+          : p === 'openai_live'
+            ? gptLiveOptions(cfg, process.env).model
+            : cfg.model;
+    // Mutable: B's fallback (src/provider-fallback.ts) points it at the
+    // provider that really served the call (cost, usage, call_ended).
+    const engine: { provider: RealtimeProvider; model: string } = {
       provider: realtimeProvider,
-      model:
-        realtimeProvider === 'gemini'
-          ? geminiLiveOptions(cfg).model
-          : realtimeProvider === 'xai'
-            ? grokOptions(cfg).model
-            : cfg.model,
+      model: engineModelFor(realtimeProvider),
     };
-    const rtModel = realtimeProvider === 'gemini'
-      ? new LoggingGeminiModel({
-          ...geminiLiveOptions(cfg),
-          language: geminiMapped.language,
-          realtimeInputConfig: {
-            automaticActivityDetection: geminiMapped.automaticActivityDetection,
-            ...(geminiMapped.activityHandling ? { activityHandling: geminiMapped.activityHandling } : {}),
-          },
-          ...(profile.voiceOverrides.gemini ? { voice: profile.voiceOverrides.gemini } : {}),
-        })
-      : realtimeProvider === 'xai'
+    // The voice the session really speaks, with its source, logged as one
+    // `[voice]` line after the provider log. Fail-open: today's voice on error.
+    const sessionVoice = chooseSessionVoice(realtimeProvider, cfg, profile);
+    // Stored voice contract (v1 / v2), read only: logged, never applied yet.
+    // Fail-open: 0 when absent, unreadable or on any throw.
+    const storedVoice = readStoredVoice(cfg.voiceConfig);
+    // One builder for the first model and B's fallback model (same options,
+    // the voice given by the caller). The OpenAI model is the call's own
+    // (cfg.model) unless the caller names another (a failover, below).
+    const buildOpenaiModel = (voiceName: string, openaiModel: string) =>
+      new LoggingRealtimeModel(
+        openaiSessionOptions({
+          apiKey,
+          baseURL: REALTIME_CONFIG.apiBase,
+          model: openaiModel,
+          modalities: REALTIME_CONFIG.modalities,
+          voice: voiceName,
+          transcriptionModel: REALTIME_CONFIG.transcriptionModel,
+          profile,
+          mapCtx,
+        }),
+      );
+    const buildRealtimeModel = (rtProvider: RealtimeProvider, voiceName: string, openaiModel: string = cfg.model) => rtProvider === 'openai_live'
+      ? // #671: GPT-Live, the tools through the backend Responses model (delegation 'responses');
+        // its business rules = the account's instructions. `voiceName` is already GPT-Live's
+        // (resolveSessionVoice). May THROW (no key / bad options): the caller falls back (rtModel below).
+        new GreetOnceGPTLiveModel(gptLiveModelOptions(cfg, voiceName, process.env))
+      : rtProvider === 'gemini'
+      ? new LoggingGeminiModel(geminiModelOptions(geminiLiveOptions(cfg, process.env), geminiMapped, voiceName))
+      : rtProvider === 'xai'
         ? new LoggingGrokModel({
-            ...grokOptions(cfg),
-            ...(grokMapped.turnDetection ? { turnDetection: grokMapped.turnDetection as never } : {}),
-            ...(profile.voiceOverrides.xai ? { voice: profile.voiceOverrides.xai } : {}),
+            ...grokModelOptions(grokOptions(cfg, process.env), grokMapped, voiceName),
+            // v2: key terms + call language (src/grok-native.ts) and the native speed (none at the middle stop).
+            ...grokTranscriptionOption(grokNativeFields),
+            ...grokSpeedOption(grokMapped.speed),
           })
-        : new LoggingRealtimeModel({
-      apiKey,
-      baseURL: REALTIME_CONFIG.apiBase,
-      model: cfg.model,
-      modalities: [...REALTIME_CONFIG.modalities],
-      voice: profile.voiceOverrides.openai ?? cfg.voice,
-      // No temperature: OpenAI Realtime GA rejects it (constructor and
-      // session.update alike: `Unknown parameter: 'session.temperature'`).
-      speed: oaMapped.speed,
-      ...(oaMapped.noiseReduction ? { inputAudioNoiseReduction: oaMapped.noiseReduction } : {}),
-      // Lowest reasoning for latency, only on the admin-only gpt-realtime-2.1.
-      ...(reasoning ? { reasoning } : {}),
-      // maxResponseOutputTokens : SDK default = 'inf'. On a tenté un cap
-      // 220 (tunable depuis admin) le 12/05/26 — ça coupait le greeting
-      // mid-phrase. La longueur de réponse est désormais gouvernée
-      // uniquement par le prompt (cf. INSTRUCTIONS "max 1-2 phrases").
-      inputAudioTranscription: {
-        model: REALTIME_CONFIG.transcriptionModel,
-        // Language hint pour le STT — sinon le modèle invente chinois/coréen
-        // dès qu'un mot n'est pas reconnu (observé en prod : audio hébreu
-        // mal transcrit en "等一下", "啾啾", "Machalt", etc.). Le primaryLanguage
-        // du tenant guide le STT — 'he', 'fr', 'en'. Le LLM continue à
-        // détecter changes de langue à l'oreille, mais le transcript text
-        // est correctement étiqueté.
-        language: oaMapped.transcriptionLanguage as 'he' | 'fr' | 'en',
-      },
-      // inputAudioNoiseReduction RETIRÉ — ai-coustics Quail Voice
-      // Focus 2.1 L (cf. inputOptions.noiseCancellation plus bas) gère
-      // toute la noise reduction côté worker AVANT que l'audio atteigne
-      // OpenAI. Double pass redondant + ajoutait ~5-10ms de latence
-      // inutile + altérait parfois la queue de phonèmes déjà bien isolée.
-      // Optims latence aggressives (cible : TTFA p50 ~550ms, p95 <1100ms) :
-      // - threshold 0.75 : VAD très confiant, ignore plus de bruits courts
-      // - silence_duration_ms 350 : l'agent répond ~130ms plus vite après
-      //   la fin de phrase user (vs 480 avant).
-      // - prefix_padding_ms 150 : moins de buffer avant détection.
-      // - create_response: true : l'API génère la réponse directement à
-      //   la fin du tour user, sans attendre un trigger explicite.
-      // Turn detection from the voice profile (default = server_vad 0.75 / 150 / 350 ms).
-      turnDetection: oaMapped.turnDetection as never,
+        : buildOpenaiModel(voiceName, openaiModel);
+    // #671 fail open: a GPT-Live model that can't be built → OpenAI on the failover's model (2.1),
+    // the call's provider + records follow, one log line. Every other engine: as before.
+    // The voice this session speaks (the voice-profile block's gender).
+    const firstModel = buildFirstRealtimeModel({
+      provider: realtimeProvider,
+      voice: sessionVoice.voice,
+      build: () => buildRealtimeModel(realtimeProvider, sessionVoice.voice),
+      failoverOpenaiModel: () => createFailoverOpenaiModel({ storedModel: cfg.model, engineModelFor, remoteLog }).openaiModel(),
+      // The account's own OpenAI voice (the GPT-Live one may not exist on OpenAI).
+      openaiVoice: fallbackVoiceFor('openai', cfg.voice),
+      buildOpenai: buildOpenaiModel,
+      remoteLog,
     });
+    const rtModel = firstModel.model;
+    let servedVoice = firstModel.voice;
+    if (firstModel.failedOver) {
+      realtimeProvider = 'openai';
+      engine.provider = 'openai';
+      engine.model = firstModel.failedOver.openaiModel;
+    }
 
     void remoteLog(
       'agent',
@@ -683,6 +785,8 @@ export default defineAgent<ProcessUserData>({
         ...(missingKey ? { fallbackFrom: requestedProvider } : {}),
         // The effort actually sent to OpenAI ('none' = no reasoning param).
         reasoning: realtimeProvider === 'openai' ? (reasoning?.effort ?? 'none') : 'n/a',
+        // Stored voice contract version the worker read (0 = absent / unreadable).
+        voiceContract: storedVoice.version,
         // Voice-profile settings that differ from the default (names + values),
         // so a call proves which profile it ran with.
         voiceProfile: Object.fromEntries(
@@ -692,6 +796,7 @@ export default defineAgent<ProcessUserData>({
         ),
       },
     );
+    logSessionVoice(sessionVoice.logLine);
 
     const session = new voice.AgentSession({
       // Pas de VAD local (Silero retiré car saturait le CPU du worker).
@@ -699,6 +804,80 @@ export default defineAgent<ProcessUserData>({
       llm: rtModel,
       // Interruption settings from the voice profile; SDK defaults otherwise.
       ...(sessionMapped.interruption ? { turnHandling: { interruption: sessionMapped.interruption } } : {}),
+    });
+
+    // A realtime provider refusing the key (no credits, team blocked, bad key,
+    // rate limit) gets ONE named line + a `realtime_provider_refused` event on
+    // the account's call log. Log only: the call ends exactly as before.
+    //
+    // A2a: when the provider error is UNRECOVERABLE (the session closes) and
+    // comes BEFORE the agent produced any audio, the
+    // caller hears a short pre-recorded "temporarily unavailable" message
+    // (assets/refusal/), then the line closes. Never mid-conversation, at
+    // most once, fail-open (src/refusal-message.ts). A2b: the account's owner
+    // or an admin (web's callerIsAccountStaff) hears why instead.
+    let agentProducedAudio = false;
+    session.on(voice.AgentSessionEventTypes.AgentStateChanged, (ev) => {
+      if ((ev as { newState?: string }).newState === 'speaking') agentProducedAudio = true;
+    });
+    const makeRefusalMessage = (provider: RealtimeProvider) =>
+      createRefusalMessage({
+        provider,
+        primaryLanguage: cfg.primaryLanguage,
+        // A2b: the account's owner / an admin hears WHY (owner variant).
+        callerIsAccountStaff: cfg.callerIsAccountStaff,
+        hasAgentAudio: () => agentProducedAudio,
+        play: (pcm) => playPcmInRoom(ctx.room, pcm),
+        hangup: () => closeSession('provider_refused_message'),
+        remoteLog,
+      });
+    // B: an unrecoverable refusal before the agent spoke retries ONCE on the
+    // other configured provider (src/provider-fallback.ts) on this same
+    // AgentSession; the close gate keeps the SDK from closing the session on
+    // that one error. #67's report and #68 / #69's message are run by the
+    // failover: the message names the provider that refused last.
+    const closeGateInstalled = installCloseGate(session, (e) => failover?.shouldDropError(e) ?? false);
+    if (!closeGateInstalled) {
+      console.warn('[realtime] close gate unavailable (SDK internals changed): no provider fallback on this call');
+    }
+    // The model a failover session runs and the call's records then name.
+    const failoverModel = createFailoverOpenaiModel({ storedModel: cfg.model, engineModelFor, remoteLog });
+    failover = createProviderFailover({
+      initialProvider: realtimeProvider,
+      initialModel: rtModel as unknown,
+      webhookMode,
+      gateInstalled: closeGateInstalled,
+      hasAgentAudio: () => agentProducedAudio,
+      // The fallback voice onto OpenAI: the account's (fallbackVoiceFor, the build-fail path's rule too).
+      accountVoice: cfg.voice,
+      // A failover to OpenAI runs tamara-voice's OpenAI model rule, not the
+      // stored legacy default (src/failover-openai-model.ts).
+      buildModel: (provider, voiceName) =>
+        buildRealtimeModel(provider, voiceName, provider === 'openai' ? failoverModel.openaiModel() : undefined) as unknown,
+      swapModel: (model, provider) => {
+        // Nothing has played yet: cancel the failed provider's pending
+        // greeting so the old activity drains at once, then hand over.
+        try {
+          const pending = session.interrupt({ force: true }) as unknown as { await?: Promise<unknown> };
+          void pending?.await?.catch(() => {});
+        } catch {
+          // nothing to interrupt
+        }
+        session.updateAgent(fallbackAgent(model as typeof rtModel, provider));
+        engine.provider = provider;
+        engine.model = failoverModel.engineModel(provider);
+        logSessionVoice(`[voice] provider=${provider} voice=${logSafe(fallbackVoiceFor(provider, cfg.voice))} source=fallback`);
+      },
+      makeRefusalMessage,
+      makeRefusalReporter: (provider) => createProviderRefusalReporter({ provider, remoteLog }),
+      remoteLog,
+    });
+    const activeFailover = failover;
+    session.on(voice.AgentSessionEventTypes.Error, (ev) => {
+      // #67's log (may report a recoverable 429 too), A2b's credits memory,
+      // then B's fallback or #68's message + hangup, ONLY when the session is
+      // closing (unrecoverable): a recoverable refusal may still recover.
+      activeFailover.onSessionError(ev);
     });
 
     // ── Transcript capture ──────────────────────────────────────────────
@@ -709,6 +888,10 @@ export default defineAgent<ProcessUserData>({
      */
     const callerLanguage = (): string =>
       callerLanguageOf([...transcript].reverse().find((t) => t.role === 'user')?.text, cfg.primaryLanguage);
+    // THE one predicate for any promise to pass a message on (transfer, the
+    // per-call block, the [owner-channel] line): canDeliverOwnerRecap when
+    // served, else hasOwnerChannel; never true by default.
+    const promiseOwnerRecap = canPromiseOwnerRecap(cfg.canDeliverOwnerRecap, cfg.hasOwnerChannel);
     /** T5c "lead": the caller's last final transcript, awaited when still in flight. */
     const callerTurns = createCallerTurnTracker();
     /** T5c: the session is closed or closing; a finishing turn says nothing. */
@@ -728,33 +911,15 @@ export default defineAgent<ProcessUserData>({
      * mentions légales. Un TTS n'a pas cette latitude.
      *
      * Repli sur le modèle si aucun moteur n'est configuré : un agent qui
-     * paraphrase reste préférable à un agent muet.
+     * paraphrase reste préférable à un agent muet (src/speak-verbatim.ts).
      */
-    const speakVerbatim = async (text: string): Promise<void> => {
-      const tts = getTtsEngine();
-      if (tts) {
-        try {
-          const audio = await tts.speak(text, {
-            voice: cfg.voice,
-            language: cfg.primaryLanguage ?? 'fr',
-            ...(cfg.speed ? { speed: cfg.speed } : {}),
-          });
-          // addToChatCtx : le modèle doit savoir ce qui a été dit en son nom,
-          // sinon il repart de zéro au tour suivant.
-          const handle = session.say(text, { audio, addToChatCtx: true });
-          await Promise.race([
-            handle.waitForPlayout(),
-            new Promise((r) => setTimeout(r, 30_000)),
-          ]);
-          return;
-        } catch (err) {
-          console.warn(`[tts] ${(err as Error).message} — repli sur le modèle`);
-        }
-      }
-      await session.generateReply({
-        instructions: `Dis EXACTEMENT ceci, mot pour mot, sans rien ajouter ni reformuler :\n\n${text}`,
-      });
-    };
+    const speakVerbatim = makeSpeakVerbatim({
+      getTts: getTtsEngine,
+      session,
+      voice: cfg.voice,
+      language: cfg.primaryLanguage ?? 'fr',
+      speed: cfg.speed,
+    });
 
     /**
      * T5c "voice": every caller turn goes to the customer's agent through
@@ -801,6 +966,10 @@ export default defineAgent<ProcessUserData>({
     let fromNumber = '';
     let toNumber = origin.kind === 'sip' ? origin.calledNumber : '';
     let recapSent = false;
+    // This call's NOT_KNOWN writes. Set when the tools are built (further
+    // down); read LAZILY by triggerRecap, so a call that ends before the
+    // tools exist sends today's payload.
+    let unconfirmedWrites: UnconfirmedWrites | undefined;
 
     /**
      * Capture les numéros SIP (From/To) depuis les attributes d'un
@@ -886,10 +1055,7 @@ export default defineAgent<ProcessUserData>({
       // charabia français (whisper-1 faisait ça). Unifié (2026-06) sur la
       // variante STRICTE de src/lang-sniff.ts — même fonction que le
       // language-enforcement de onUserTurnCompleted.
-      const langSniff = sniffLang(text) ?? '?';
-      console.log(
-        `[lang_sniff] user turn: ${langSniff} | "${text.slice(0, 60)}"`,
-      );
+      logLangSniff(text);
 
       // ── BYO-agent : le tour part chez le client ───────────────────────
       // Volontairement pas un tool Realtime : le SDK laisse tomber un tool
@@ -949,19 +1115,6 @@ export default defineAgent<ProcessUserData>({
             `[webhook_agent] turn ${turnId} → ${result.reply ? 'ok' : result.failure} in ${result.elapsedMs}ms`,
           );
 
-          reportTurn({
-            agentId: cfg.voxAgentId ?? '',
-            callId: ctx.room.name ?? 'call',
-            turnId,
-            elapsedMs: result.elapsedMs,
-            ok: Boolean(result.reply),
-            ...(result.failure ? { failure: result.failure } : {}),
-            ...(result.status ? { status: result.status } : {}),
-            language: cfg.primaryLanguage ?? 'fr',
-            transcript: text,
-            ...(result.reply ? { reply: result.reply } : {}),
-          });
-
           if (result.reply) {
             turnMetrics.answerReady(webhookStartedAt);
             await speakVerbatim(result.reply);
@@ -1011,8 +1164,9 @@ export default defineAgent<ProcessUserData>({
     // ── End-of-call recap ───────────────────────────────────────────────
     /**
      * Déclenche le pipeline post-appel selon l'origine : campagne →
-     * `/api/agent/campaign-result`, inbound (SIP/web) → `/api/calls/end`,
-     * test live → rien.
+     * `/api/agent/campaign-result`, inbound SIP → `/api/calls/end`, test live
+     * réception (web) / voice_test → fin de test marquée (`isTest`, sans
+     * transcript ni recap), test live d'agent sortant → rien.
      *
      * Contrat :
      *   - Idempotent : le flag `recapSent` garantit un seul envoi même si
@@ -1052,16 +1206,25 @@ export default defineAgent<ProcessUserData>({
         clientAgentMode: clientAgentLead ? 'lead' : clientAgentVoice ? 'voice' : undefined,
         latencyMetricsOn: latencyMetricsEnabled(),
       });
-      const baseExtras = callEndExtras(reached, cfg.connectorRoute);
-      await postCallEnd(
-        transcript,
-        fromNumber,
-        toNumber,
-        origin.kind === 'web' ? origin.userId : undefined,
-        origin.kind === 'sip' ? origin.channel : undefined,
-        (Date.now() - sessionStartedAt) / 1000,
-        engine,
-        metricsFields ? { ...baseExtras, ...metricsFields } : baseExtras,
+      // + the owner recap's "to check" lines (omitted when none).
+      // #671: a call GPT-Live SERVED (engine.provider after any failover) → the recap states the caller's side only.
+      const baseExtras = withGptLiveRecap(withUnconfirmedWrites(callEndExtras(reached, cfg.connectorRoute), unconfirmedWrites?.list()), engine.provider);
+      // A voice_test or the dashboard's live test (origin 'web') sends one
+      // marked test end (no transcript, no recap; the minutes count); every
+      // other call sends exactly the postCallEnd it sent before.
+      await sendInboundCallEnd(
+        inboundTestEndOf(origin, voiceTest),
+        {
+          transcript,
+          fromNumber,
+          toNumber,
+          userId: origin.kind === 'web' ? origin.userId : undefined,
+          channel: origin.kind === 'sip' ? origin.channel : undefined,
+          durationSeconds: (Date.now() - sessionStartedAt) / 1000,
+          engine,
+          extras: metricsFields ? { ...baseExtras, ...metricsFields } : baseExtras,
+        },
+        { postCallEnd, postVoiceTestEnd },
       );
     };
 
@@ -1111,6 +1274,10 @@ export default defineAgent<ProcessUserData>({
       } catch (e) {
         console.warn('[hangup] session.close threw:', (e as Error).message);
       }
+      // A refusal message in flight (src/refusal-message.ts) is not cut by
+      // another path's hangup (fatal-error gate): wait for its end. Bounded
+      // inside refusal-message (recording length + margin); never rejects.
+      await activeFailover.playout();
       // session.close() only stops the agent's audio pipeline. To actually
       // hang up the SIP call (= make Twilio drop the line + stop billing),
       // we must delete the LiveKit room — this disconnects ALL participants
@@ -1228,6 +1395,8 @@ export default defineAgent<ProcessUserData>({
           clearTimeout(silentTimer);
           silentTimer = null;
         }
+        // B: after a fallback to OpenAI this watchdog no longer applies.
+        if (activeFailover.provider() !== 'gemini') return;
         if (next !== 'thinking' || silentRetries >= MAX_SILENT_RETRIES) return;
         silentTimer = setTimeout(() => {
           silentTimer = null;
@@ -1291,13 +1460,17 @@ export default defineAgent<ProcessUserData>({
     // Tool execution counts as activity — calendar lookups can take seconds.
     session.on(voice.AgentSessionEventTypes.FunctionToolsExecuted, resetActivity);
 
+    // A voice_test ends by itself at 2 minutes, or at its minted maxSeconds
+    // (no closing line: the browser shows the end); every other call keeps
+    // the profile's cap.
+    const maxDurationMs = sessionMaxDurationMs(sessionMapped.maxDurationMs, voiceTest);
     const silenceWatcher = setInterval(() => {
       if (closing) return;
       // Hard-cap durée d'appel : au-delà de MAX_CALL_DURATION_MS, c'est
       // presque toujours une ligne zombie (SIP pas raccroché, boucle LLM)
       // qui facture Twilio + OpenAI pour rien. Même chemin de fermeture
       // que le silence, quel que soit l'état de l'agent.
-      if (Date.now() - sessionStartedAt > sessionMapped.maxDurationMs) {
+      if (maxDurationReached(Date.now() - sessionStartedAt, maxDurationMs)) {
         clearInterval(silenceWatcher);
         void closeSession('max_duration');
         return;
@@ -1321,18 +1494,17 @@ export default defineAgent<ProcessUserData>({
     // ── Call transfer (PSTN only) ──────────────────────────────────────
     // Tool first, announcement after: the Realtime SDK drops a tool call
     // that comes in the same response as filler speech, so the model calls
-    // transfer_call, then announces; the REFER starts once that announcement
-    // has played (8 s cap). No number or a failed REFER -> the model apologises
-    // and offers to take a message.
+    // transfer_call, which returns the FIXED announcement; the REFER starts
+    // once it has played (8 s cap) and runs under our own cap
+    // (TRANSFER_REFER_TIMEOUT_MS). No number, a failed or capped REFER → the
+    // fixed TRANSFER sentence + the next step by the one predicate
+    // (src/transfer-flow.ts, src/owner-channel.ts canPromiseOwnerRecap).
     const isPstnCall = origin.kind === 'sip' && origin.channel === 'pstn';
     const canTransfer = transferEligible({
       originKind: origin.kind,
       channel: origin.kind === 'sip' ? origin.channel : undefined,
       transferNumber: cfg.transferNumber,
     });
-    let transferState: { attempted: boolean; ok?: boolean; error?: string; reason?: string } = {
-      attempted: false,
-    };
     const waitForAnnouncement = (capMs: number) =>
       new Promise<void>((resolve) => {
         let spoke = false;
@@ -1348,54 +1520,26 @@ export default defineAgent<ProcessUserData>({
         const cap = setTimeout(done, capMs);
         session.on(voice.AgentSessionEventTypes.AgentStateChanged, onState);
       });
+    const transferFlow = makeTransferFlow({
+      canTransfer,
+      getLanguage: callerLanguage,
+      canPromiseRecap: promiseOwnerRecap,
+      findIdentity: () => findSipCallerIdentity(ctx.room.remoteParticipants.values()),
+      waitForAnnouncement,
+      refer: (identity) =>
+        transferCall({
+          roomName: ctx.room.name ?? '',
+          participantIdentity: identity,
+          transferNumber: cfg.transferNumber ?? '',
+        }),
+      say: (instructions) => session.generateReply({ instructions }),
+      log: (message, level, metadata) => remoteLog('agent', 'call_transfer', message, level, metadata),
+    });
     const transferCallTool = llm.tool({
       ...TRANSFER_CALL_SPEC,
       execute: async ({ reason }) => {
         logToolCall('transfer_call', { reason });
-        const why = (reason ?? 'caller_asked_for_person').trim() || 'caller_asked_for_person';
-        if (transferState.attempted) return 'A transfer is already in progress. Say nothing more.';
-        if (!canTransfer) {
-          transferState = { attempted: true, ok: false, error: 'no_transfer_number', reason: why };
-          void remoteLog('agent', 'call_transfer', 'Transfer requested but no transfer number is set', 'info', {
-            ok: false,
-            error: 'no_transfer_number',
-            reason: why,
-          });
-          return "No one can take the call right now. Tell the caller, in one short sentence in their language, that the team isn't available by phone at the moment, and offer to take a message (name, number, reason).";
-        }
-        const identity = findSipCallerIdentity(ctx.room.remoteParticipants.values());
-        transferState = { attempted: true, reason: why };
-        void (async () => {
-          await waitForAnnouncement(8_000);
-          const r = identity
-            ? await transferCall({
-                roomName: ctx.room.name ?? '',
-                participantIdentity: identity,
-                transferNumber: cfg.transferNumber ?? '',
-              })
-            : ({ ok: false, error: 'no_sip_participant' } as const);
-          transferState = r.ok
-            ? { attempted: true, ok: true, reason: why }
-            : { attempted: true, ok: false, error: r.error, reason: why };
-          void remoteLog(
-            'agent',
-            'call_transfer',
-            r.ok ? 'Call transferred to the business' : `Call transfer failed: ${r.error}`,
-            r.ok ? 'info' : 'warn',
-            { ok: r.ok, reason: why, ...(r.ok ? {} : { error: r.error }) },
-          );
-          if (!r.ok) {
-            try {
-              await session.generateReply({
-                instructions:
-                  "The transfer didn't go through. Apologise in one short sentence in the caller's language, say the person isn't available right now, and offer to take a message (name, number, reason).",
-              });
-            } catch {
-              /* best-effort */
-            }
-          }
-        })();
-        return 'Transfer scheduled. Now tell the caller, in ONE short sentence in their language, that you are transferring them to someone from the team. Say nothing else after that.';
+        return transferFlow.execute(reason);
       },
     });
 
@@ -1403,7 +1547,8 @@ export default defineAgent<ProcessUserData>({
       ...END_CALL_SPEC,
       execute: async ({ reason }) => {
         logToolCall('end_call', { reason });
-        const r = (reason ?? 'llm_end').trim() || 'llm_end';
+        // A closed token (src/tool-log.ts reasonToken): the model's free text never reaches auto_hangup.
+        const r = reasonToken(reason, END_CALL_REASONS, 'llm_end');
         // Don't close immediately — the LLM emits the tool call AT THE
         // SAME TIME as the goodbye audio. Wait for the agent state to
         // transition out of "speaking" (audio actually streamed), then
@@ -1492,6 +1637,10 @@ export default defineAgent<ProcessUserData>({
       customGreeting && customGreeting.length > 0
         ? `Commence ta première réponse en prononçant TEXTUELLEMENT, mot pour mot et dans la même langue, la phrase d'accueil ci-dessous (entre triple guillemets). Ne reformule pas, ne paraphrase pas cette phrase. PUIS, dans la même réponse vocale (même tour, sans attendre que l'interlocuteur parle), enchaîne directement avec la PREMIÈRE étape de ton persona/workflow — par exemple poser la question d'ouverture (« comment puis-je vous aider », « quel est votre nom », etc.) si ton persona l'exige. Reste fluide, comme un humain qui se présente et embraye sur sa première question naturellement.\n\nPhrase d'accueil littérale :\n"""\n${customGreeting}\n"""`
         : adminFallback;
+    // GPT-Live only: the account's greeting is seeded word for word as the
+    // session-start developer message (src/gpt-live.ts), not asked through
+    // generateReply. Every other engine: false, today's path.
+    const greetingSeeded = gptLiveSeedsGreeting(realtimeProvider, customGreeting, clientAgentVoice);
 
     // Programmatic language enforcement. gpt-realtime-mini has strong
     // language inertia — once warm on FR, it tends to keep replying FR
@@ -1504,6 +1653,15 @@ export default defineAgent<ProcessUserData>({
     class TenantAgent extends voice.Agent {
       private lastUserLang: 'he' | 'lat' | null = null;
 
+      /** B: true once the fallback replaced this agent on the session. Never throws. */
+      private superseded(): boolean {
+        try {
+          return this.session.currentAgent !== this;
+        } catch {
+          return false;
+        }
+      }
+
       override async onEnter(): Promise<void> {
         // ── Accueil INSTANTANÉ pré-généré ──────────────────────────────────
         // Si un opener audio est dispo (voix exacte, généré côté web), on le
@@ -1512,27 +1670,22 @@ export default defineAgent<ProcessUserData>({
         // faux turn / echo), et addToChatCtx ajoute le texte de l'opener au
         // chatCtx → le modèle SAIT qu'il a accueilli et ne resalue pas ; il
         // reste silencieux jusqu'au 1er tour client.
-        // Gemini POC: the pre-rendered opener is OpenAI TTS in the tenant's
-        // OpenAI voice; playing it would give the call two different voices.
-        // Let Gemini speak the greeting itself.
-        // T5c "voice": the opening line belongs to the customer's agent, so
-        // the tenant's pre-rendered opener is not played.
-        const opener = realtimeProvider === 'gemini' || clientAgentVoice ? null : await openerPromise;
-        if (opener) {
-          try {
-            this.session.input.setAudioEnabled(false);
-            const handle = this.session.say(opener.text, {
-              audio: pcmToFrameStream(opener.pcm, opener.sampleRate),
-              addToChatCtx: true,
-            });
-            // Garde-fou : ne jamais bloquer l'appel si waitForPlayout hangait.
-            await Promise.race([
-              handle.waitForPlayout(),
-              new Promise((r) => setTimeout(r, 15000)),
-            ]);
-            greetingSource = 'prerendered';
-            return;
-          } catch (e) {
+        // Two voices: the pre-rendered opener is OpenAI TTS in the tenant's
+        // OpenAI voice, so it plays ONLY when the engine serving the call NOW
+        // is OpenAI (allow-list of one). Grok, Gemini or any other engine,
+        // including an OpenAI call switched by the failover, speaks the
+        // greeting itself. A customer's agent (client-agent voice) owns the
+        // opening line, so the tenant's opener is not played there either.
+        // A superseded agent greets nobody (the fallback agent's own onEnter
+        // runs the opener step).
+        const openerStep = await runPrerenderedOpenerStep({
+          provider: () => activeFailover.provider(),
+          clientAgentVoice,
+          openerPromise,
+          superseded: () => this.superseded(),
+          session: this.session,
+          toAudio: pcmToFrameStream,
+          onPlayError: (e) => {
             void remoteLog(
               'agent',
               'greeting_prerender_failed',
@@ -1541,9 +1694,12 @@ export default defineAgent<ProcessUserData>({
               {},
             );
             // → on retombe sur l'accueil modèle ci-dessous.
-          } finally {
-            this.session.input.setAudioEnabled(true);
-          }
+          },
+        });
+        if (openerStep === 'superseded') return;
+        if (openerStep === 'prerendered') {
+          greetingSource = 'prerendered';
+          return;
         }
 
         // ── BYO-agent : c'est l'agent du client qui ouvre ─────────────────
@@ -1591,6 +1747,9 @@ export default defineAgent<ProcessUserData>({
         // made the plugin drop the greeting audio ("received server content
         // but no active generation"). An interrupted greeting is instead
         // recovered by the silent-generation watchdog below.
+        if (this.superseded()) return;
+        // GPT-Live with a seeded greeting: the model greets from session.start.
+        if (greetingSeeded && activeFailover.provider() === 'openai_live') return;
         if (greetInstructions.length > 0) {
           await this.session.generateReply({
             instructions: greetInstructions,
@@ -1621,16 +1780,20 @@ export default defineAgent<ProcessUserData>({
         // Économise des tokens non-cachés ET évite de polluer chatCtx.
         // 8 tokens vs 80 — la directive courte suffit (le system prompt
         // initial a déjà la règle complète, ceci est juste un rappel).
-        if (userLang !== this.lastUserLang) {
-          const directive =
-            userLang === 'he'
-              ? '🇮🇱 RÉPONDS EN HÉBREU.'
-              : '🇫🇷 RÉPONDS DANS LA LANGUE DE LA CLIENTE.';
-          chatCtx.addMessage({ role: 'system', content: directive });
-          console.log(`[lang_enforce] transition → ${userLang}`);
-        }
+        // Voice v2: no reminder under the language lock; the Hebrew one only on an
+        // engine that speaks Hebrew NOW, for a full sentence (src/language-reminder.ts).
+        const reminder = languageReminder({
+          userLang,
+          lastLang: this.lastUserLang,
+          languageLock: profile.languageLock,
+          provider: engine.provider,
+          model: engine.model,
+          text,
+        });
+        if (reminder.directive) chatCtx.addMessage({ role: 'system', content: reminder.directive });
+        if (reminder.logLine) console.log(reminder.logLine);
 
-        this.lastUserLang = userLang;
+        this.lastUserLang = reminder.nextLang;
       }
     }
 
@@ -1643,6 +1806,8 @@ export default defineAgent<ProcessUserData>({
     // On dérive du origin.userId (résolu par detectOrigin) pour que le
     // web puisse router vers le bon Google calendar via x-tenant-user-id.
     const tenantUserId = origin.kind === 'web' ? origin.userId : '';
+    // One log for the calendar and orders tools of THIS call.
+    unconfirmedWrites = makeUnconfirmedWrites(callTimeZone(cfg.timeZone));
     const calendarTools = makeCalendarTools({
       dialedPhone: toNumber,
       // Live getter — les attrs SIP peuvent arriver APRÈS la construction
@@ -1664,11 +1829,28 @@ export default defineAgent<ProcessUserData>({
         calendar: cfg.features.calendar !== false,
         crm: cfg.features.crm !== false,
       },
-      // The business's own places resolve the tools' optional location_id.
-      // They reach the worker only once the web serves `business`; until
-      // then this is empty and every request carries `location: null`.
-      // resolveLocation drops entries without a usable name.
-      places: Array.isArray(cfg.business?.centres) ? cfg.business.centres : [],
+      // The account's places resolve the tools' optional location_id. They
+      // come from `calendarPlaces` (served by the web only for accounts with
+      // places, behind BOOKING_HOURS), never from `business`: the business
+      // tools below stay off. Absent → [] and every request carries
+      // `location: null`, exactly as before.
+      places: cfg.calendarPlaces ?? [],
+      // When a tool's outcome is not known: the fixed sentence in the
+      // caller's language (the source ask_client_agent uses), then the next
+      // step by the owner-channel fact (src/tool-outcome.ts).
+      getLanguage: callerLanguage,
+      hasOwnerChannel: cfg.hasOwnerChannel,
+      // NEXT-WITH-CHANNEL iff the web says the recap line can be delivered
+      // (absent → hasOwnerChannel). Only the NOT_KNOWN next step reads it.
+      canDeliverOwnerRecap: cfg.canDeliverOwnerRecap,
+      unconfirmedWrites,
+      // One `tool_outcome` event per NOT_KNOWN and on the first DONE per
+      // family in this call (src/tool-outcome.ts makeToolOutcomeEvents).
+      sendEvent: remoteLog,
+      // Every date a calendar reply names is read back with its weekday, in
+      // the language and words of the per-call context's days-ahead list.
+      language: cfg.primaryLanguage,
+      timeZone: cfg.timeZone,
     });
 
     // Tool de prise de commandes — enregistré UNIQUEMENT si le tenant a activé
@@ -1680,6 +1862,12 @@ export default defineAgent<ProcessUserData>({
           getDialedPhone: () => toNumber,
           tenantUserId,
           getCallerPhone: () => toIsraeliLocal(fromNumber),
+          // Same language source and owner-channel fact as the calendar tools.
+          getLanguage: callerLanguage,
+          hasOwnerChannel: cfg.hasOwnerChannel,
+          canDeliverOwnerRecap: cfg.canDeliverOwnerRecap,
+          unconfirmedWrites,
+          sendEvent: remoteLog,
         })
       : {};
 
@@ -1695,16 +1883,40 @@ export default defineAgent<ProcessUserData>({
     // clientes dictent/écoutent en local, les tools stockent en local.
     const localFromNumber = toIsraeliLocal(fromNumber);
 
-    // Contexte per-call (date/heure Jérusalem + caller-hint substitués dans
+    // Contexte per-call (date/heure dans le fuseau de l'appel + caller-hint substitués dans
     // le template per-plan ou le fallback) — assemblé par
     // src/per-call-context.ts, extrait verbatim de l'inline historique.
     const { perCallContext: basePerCallContext, callerHintBlock } =
-      buildPerCallContext(localFromNumber, cfg.perCallContextTemplate);
+      buildPerCallContext(localFromNumber, cfg.perCallContextTemplate, cfg.primaryLanguage, new Date(), cfg.timeZone);
+    // The call's zone, logged only when the account has one (absent = the
+    // default, no line: today's logs unchanged).
+    if (cfg.timeZone) console.log(`[call] time zone: ${callTimeZone(cfg.timeZone)}`);
     // Loyalty v1: one line on a known caller ('' otherwise → unchanged).
-    const loyaltyLine = clientProfileLine(cfg.clientProfile ?? null);
-    const PER_CALL_CONTEXT = loyaltyLine
-      ? `${basePerCallContext}\n\n${loyaltyLine}`
-      : basePerCallContext;
+    const loyaltyLine = clientProfileLine(cfg.clientProfile ?? null, cfg.timeZone);
+    // The one predicate says no (canPromiseOwnerRecap) → the agent never
+    // offers to pass a message on; '' otherwise (src/owner-channel.ts).
+    const ownerBlock = ownerChannelBlock({
+      originKind: origin.kind,
+      hasOwnerChannel: cfg.hasOwnerChannel,
+      canDeliverOwnerRecap: cfg.canDeliverOwnerRecap,
+    });
+    const PER_CALL_CONTEXT = [basePerCallContext, loyaltyLine, ownerBlock].filter(Boolean).join('\n\n');
+    {
+      const line = ownerChannelLogLine({
+        originKind: origin.kind,
+        hasOwnerChannel: cfg.hasOwnerChannel,
+        canDeliverOwnerRecap: cfg.canDeliverOwnerRecap,
+        block: ownerBlock,
+      });
+      console.log(line);
+      void remoteLog('agent', 'owner_channel', line, 'info', {
+        has: ownerChannelServed(cfg.hasOwnerChannel),
+        deliver: ownerChannelServed(cfg.canDeliverOwnerRecap),
+        promise: promiseOwnerRecap,
+        origin: origin.kind,
+        block: ownerBlock ? 'added' : 'none',
+      });
+    }
 
     // cfg.instructions vient déjà mergé depuis /api/agent/config — il inclut
     // les directives système (spoken_time, spoken_phone, hangup), la persona
@@ -1741,18 +1953,19 @@ export default defineAgent<ProcessUserData>({
     //     du chatCtx comme system message.
     //   - greetingInstructions : phrase d'accueil littérale.
     // Loggé une seule fois par session — taille typique 8-12kB metadata.
-    // tamaravox tool mode only: aitamara calls get no extra tool.
-    // T5c "lead": the same tool, pointed at clientAgent.url (no tamaravox
-    // monitoring: that is for tamaravox agents only).
+    // T5c "lead" only: the ask_client_agent tool, pointed at clientAgent.url.
     const clientAgentTools =
-      (voxToolMode || clientAgentLead) && toolEndpoint
+      clientAgentLead && toolEndpoint
         ? makeClientAgentTools({
             webhook: toolEndpoint,
             getCallId: () => currentCallId() ?? 'call',
             // Turn metrics: the tool output carrying the agent's answer.
             onAnswer: (startedAt) => turnMetrics.answerReady(startedAt),
-            // T5c "lead" only: tamaravox tool calls are not tracked.
             ...(clientAgentLead ? { reach: clientAgentReach } : {}),
+            // The one predicate (canPromiseOwnerRecap) for the "no answer"
+            // text: unless the recap can carry it, never offer a message.
+            hasOwnerChannel: cfg.hasOwnerChannel,
+            canDeliverOwnerRecap: cfg.canDeliverOwnerRecap,
             // The same language as "voice", never an "en" default.
             getLanguage: callerLanguage,
             getCallerSaid: async () => {
@@ -1763,48 +1976,23 @@ export default defineAgent<ProcessUserData>({
             },
             getHistory: () =>
               transcript.map((t) => ({ role: t.role === 'assistant' ? ('agent' as const) : ('user' as const), text: t.text })),
-            startStall: () => {
-              // Holding line only with a TTS engine: session.say needs real
-              // audio on a Realtime session, and generateReply mid-tool would
-              // start a competing response.
-              const tts = getTtsEngine();
-              if (!tts) {
-                console.log('[client_agent] holding line skipped: no TTS engine');
-                return null;
-              }
-              let cancelled = false;
-              const language = callerLanguage();
-              const line = stallLine(language);
-              void tts
-                .speak(line, { voice: cfg.voice, language, ...(cfg.speed ? { speed: cfg.speed } : {}) })
-                .then((audio) => {
-                  if (cancelled || isSessionClosed()) return;
-                  // Turn metrics: the next "speaking" is this line, not the answer.
-                  turnMetrics.fillerStarted();
-                  session.say(line, { audio, addToChatCtx: false });
-                })
-                .catch((e) => console.warn(`[client_agent] holding line failed: ${(e as Error).message}`));
-              // The answer arrived: a line not started yet is never said; one
-              // already playing finishes, and the model's answer, scheduled
-              // after it on the same speech queue, follows it (no overlap,
-              // no cut-off line).
-              return () => {
-                cancelled = true;
-              };
-            },
-            ...(voxToolMode ? { onResult: (r: Parameters<NonNullable<ClientAgentToolDeps['onResult']>>[0]) =>
-              reportTurn({
-                agentId: cfg.voxAgentId ?? '',
-                callId: currentCallId() ?? 'call',
-                turnId: r.turnId,
-                elapsedMs: r.elapsedMs,
-                ok: Boolean(r.answer),
-                ...(r.failure ? { failure: r.failure } : {}),
-                ...(r.status ? { status: r.status } : {}),
-                language: r.language,
-                transcript: r.callerSaid || r.question,
-                ...(r.answer ? { reply: r.answer } : {}),
-              }) } : {}),
+            // One voice per call (src/holding-line.ts): this tool only runs on
+            // a realtime-served call, whose voice is the model's, so the
+            // separate TTS never speaks the holding line here.
+            startStall: makeHoldingLine({
+              callKind: webhookMode ? 'all_tts' : 'realtime',
+              provider: realtimeProvider,
+              getTts: getTtsEngine,
+              getLanguage: callerLanguage,
+              voice: cfg.voice,
+              ...(cfg.speed ? { speed: cfg.speed } : {}),
+              say: (line, audio) => {
+                // Turn metrics: the next "speaking" is this line, not the answer.
+                turnMetrics.fillerStarted();
+                session.say(line, { audio, addToChatCtx: false });
+              },
+              isClosed: isSessionClosed,
+            }),
           })
         : {};
 
@@ -1846,12 +2034,28 @@ export default defineAgent<ProcessUserData>({
     // chat context: on 1.9.5 each chat-context item costs a provider round
     // trip inside session.start() (~1 s before the greeting). The static part
     // stays an identical prefix for the prompt cache (src/per-call-context).
-    const agent = new TenantAgent({
-      instructions: buildSessionInstructions(
-        [STATIC_INSTRUCTIONS, profileInstructions(profile, realtimeProvider, mapCtx)].filter(Boolean).join('\n\n'),
-        PER_CALL_CONTEXT,
-      ),
-      chatCtx: llm.ChatContext.empty(),
+    // The voice-profile block is per engine (pace, holding wording, and on Grok
+    // only the pronunciations `replace` could not take).
+    const sessionInstructionsWith = (provider: RealtimeProvider, servedVoiceName: string): string =>
+      // The closing sentence follows the caller's language (one added line).
+      withClosingLanguageRule(
+        buildSessionInstructions(
+          [
+            STATIC_INSTRUCTIONS,
+            profileInstructions(profile, provider, {
+              ...mapCtx,
+              voiceGender: servedVoiceGender(provider, servedVoiceName, cfg.voice).gender,
+            }),
+          ]
+            .filter(Boolean)
+            .join('\n\n'),
+          PER_CALL_CONTEXT,
+        ),
+      );
+    const agentOptions = {
+      instructions: sessionInstructionsWith(realtimeProvider, servedVoice),
+      // Empty, except on GPT-Live with a seeded greeting (src/gpt-live.ts).
+      chatCtx: greetingSeeded ? initialAgentChatCtx(realtimeProvider, customGreeting, clientAgentVoice) : llm.ChatContext.empty(),
       tools: {
         ...calendarTools,
         ...ordersTools,
@@ -1860,7 +2064,19 @@ export default defineAgent<ProcessUserData>({
         ...(isPstnCall ? { transfer_call: transferCallTool } : {}),
         ...clientAgentTools,
       },
-    });
+    };
+    const agent = new TenantAgent(agentOptions);
+    // B: the same agent (instructions with the per-call context, tools,
+    // language) on the fallback provider's realtime model.
+    // The fallback's voice-profile block is built for the fallback engine and
+    // its default voice (pace, holding wording + gender; a Grok call's
+    // pronunciations come back as prompt lines, since `replace` stays on Grok).
+    const fallbackAgent = (model: typeof rtModel, provider: RealtimeProvider): TenantAgent =>
+      new TenantAgent({
+        ...fallbackAgentOptions(agentOptions, model),
+        instructions: sessionInstructionsWith(provider, fallbackVoiceFor(provider, cfg.voice)),
+        chatCtx: llm.ChatContext.empty(),
+      });
 
     // Wait until the session actually emits Close (caller hung up OR we
     // closed it ourselves via end_call/silence). session.start() resolves
@@ -1874,7 +2090,14 @@ export default defineAgent<ProcessUserData>({
         await session.start({
           agent,
           room: ctx.room,
-          inputOptions: {
+          // Nothing uploaded to LiveKit Cloud: no audio, transcript, logs or
+          // traces, whatever the project's default (the SDK's
+          // resolveRecordingOptions(false) = all off; no cloud tracer, so no
+          // OTel log export either).
+          record: false,
+          // textEnabled: false for every origin (src/text-input.ts): no typed
+          // user turns. Output options are not passed (SDK defaults kept).
+          inputOptions: roomInputOptions(
             // ai-coustics Quail Voice Focus 2.1 L — UNIQUE étage de
             // noise reduction côté tel (OpenAI near_field désactivé
             // plus haut pour éviter double pass redondant).
@@ -1886,7 +2109,7 @@ export default defineAgent<ProcessUserData>({
             //     (speechHoldDuration 30ms, sensitivity 6.0).
             // Auth : LiveKit Cloud (notre setup) → pas besoin de license_key
             // ai-coustics séparée, c'est le plan-livekit-cloud qui couvre.
-            noiseCancellation: audioEnhancement({
+            audioEnhancement({
               model: 'quailVfL',
               modelParameters: {
                 enhancementLevel: cfg.noiseReductionLevel / 10,
@@ -1897,7 +2120,7 @@ export default defineAgent<ProcessUserData>({
                 minimumSpeechDuration: 0.0,
               },
             }),
-          },
+          ),
         });
       } catch (e) {
         // session.start() a échoué (WS OpenAI refusée, room déjà fermée,
@@ -2043,7 +2266,7 @@ export default defineAgent<ProcessUserData>({
         },
         engine,
         // Call transfer to the business (PSTN), if the agent attempted one.
-        ...(transferState.attempted ? { transfer: transferState } : {}),
+        ...(transferFlow.state().attempted ? { transfer: transferFlow.state() } : {}),
         // Routing context for filtering in /dashboard/logs
         fromNumber,
         toNumber,
@@ -2084,7 +2307,7 @@ export default defineAgent<ProcessUserData>({
       });
       // Real usage for the admin Finance box, every engine, with its own cost.
       await reportUsage({
-        callId: ctx.room.name ?? 'call',
+        callId: usageCallId(ctx.room.name),
         provider: engine.provider,
         model: engine.model,
         inputTokensTotal,
@@ -2095,18 +2318,12 @@ export default defineAgent<ProcessUserData>({
         userId: origin.kind === 'web' ? origin.userId : undefined,
         toNumber: toNumber || undefined,
       });
-      await remoteLog(
-        'agent',
-        'call_ended',
-        `Appel terminé · ${transcript.length} entries · from=${fromNumber || '?'} to=${toNumber || '?'}`,
-        'info',
-        {
-          transcriptEntries: transcript.length,
-          fromNumber,
-          toNumber,
-          engine,
-        },
-      );
+      {
+        // Posted unchanged (the web stores the caller number); the console
+        // mirror masks it to its last 4 digits (src/console-scrub.ts).
+        const e = callEndedEvent({ transcriptEntries: transcript.length, fromNumber, toNumber, engine });
+        await remoteLog('agent', 'call_ended', e.message, 'info', e.metadata);
+      }
       await triggerRecap();
     }
   },

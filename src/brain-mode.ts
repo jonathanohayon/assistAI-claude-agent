@@ -11,9 +11,8 @@
  *   with the new contract ({ call_id, turn_id, language, question,
  *   caller_said, history } → { answer }, legacy `reply` accepted).
  *
- * Precedence: a tamaravox config (voxAgentId) keeps its own behaviour; then
- * clientAgent wins over the legacy agentWebhook; then agentWebhook; then
- * Tamara's own brain. clientAgent absent → exactly the previous selection.
+ * Precedence: clientAgent wins over the legacy agentWebhook; then
+ * agentWebhook; then Tamara's own brain. clientAgent absent → exactly the previous selection.
  *
  * Fail-safe: nothing here throws, and a failed customer-agent call never
  * leaves silence (holding line, then an apology line in "voice"; the model
@@ -25,7 +24,6 @@ import {
   agentTimingOf,
   askClientAgent,
   buildClientAgentRequest,
-  isVoxToolCall,
   type ClientAgentResult,
   type ClientAgentTurn,
 } from './client-agent.js';
@@ -108,6 +106,16 @@ export function urlHost(url: string): string {
   }
 }
 
+/** Scheme + host only (never the path, query or credentials, which may carry a token). */
+export function urlOrigin(url: string): string {
+  try {
+    const u = new URL(url);
+    return u.host ? `${u.protocol}//${u.host}` : '?';
+  } catch {
+    return '?';
+  }
+}
+
 export interface BrainEndpoint {
   url: string;
   secret?: string;
@@ -117,7 +125,7 @@ export type BrainPlan =
   /** Tamara's own brain (no external agent). */
   | { kind: 'own' }
   /** Tamara leads; the external agent is the ask_client_agent tool. */
-  | { kind: 'tool'; source: 'vox' | 'client_agent'; endpoint: BrainEndpoint }
+  | { kind: 'tool'; source: 'client_agent'; endpoint: BrainEndpoint }
   /** Every turn goes to the external agent; its words are spoken verbatim. */
   | { kind: 'verbatim'; contract: 'legacy' | 'client_agent'; endpoint: BrainEndpoint };
 
@@ -131,24 +139,10 @@ function endpointOf(c: { url: string; secret?: string }): BrainEndpoint {
   return { url: c.url, ...(c.secret ? { secret: c.secret } : {}) };
 }
 
-export function selectBrainPlan(
-  cfg: {
-    voxAgentId?: string;
-    agentWebhook?: { url: string; secret?: string };
-    clientAgent?: ClientAgentConfig;
-  },
-  env: Record<string, string | undefined> = process.env,
-): BrainSelection {
-  // tamaravox numbers: exactly #31's selection, clientAgent never applies.
-  if (cfg.voxAgentId) {
-    if (isVoxToolCall(cfg, env)) {
-      return { plan: { kind: 'tool', source: 'vox', endpoint: cfg.agentWebhook! }, overridesLegacyWebhook: false };
-    }
-    if (cfg.agentWebhook?.url) {
-      return { plan: { kind: 'verbatim', contract: 'legacy', endpoint: cfg.agentWebhook }, overridesLegacyWebhook: false };
-    }
-    return { plan: { kind: 'own' }, overridesLegacyWebhook: false };
-  }
+export function selectBrainPlan(cfg: {
+  agentWebhook?: { url: string; secret?: string };
+  clientAgent?: ClientAgentConfig;
+}): BrainSelection {
   if (cfg.clientAgent) {
     const overridesLegacyWebhook = Boolean(cfg.agentWebhook?.url);
     const endpoint = endpointOf(cfg.clientAgent);

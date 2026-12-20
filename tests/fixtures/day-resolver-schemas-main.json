@@ -1,0 +1,907 @@
+{
+ "note": "origin/main ab7d3fe calendar tool descriptions + JSON schemas (mock places, Europe/Paris).",
+ "tools": {
+  "none/book_appointment": {
+   "description": "Réserve un rendez-vous dans Google Calendar. AVANT d'appeler : prénom, date, heure, prestation, et le lieu si l'entreprise en a plusieurs. Le téléphone est OPTIONNEL — par défaut on prend le numéro de l'appelant (caller ID Twilio). Ne demande JAMAIS le téléphone, sauf s'il faut le récupérer manuellement. Si la réponse demande de choisir un lieu (location_required), DEMANDE à la personne lequel de nos lieux elle souhaite, puis rappelle avec son nom dans place : ne choisis JAMAIS le lieu à sa place. Si elle dit que le lieu est fermé ce jour-là ou que l'heure est hors des horaires, répète-le simplement et propose ce qu'elle indique.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "Nom complet du client."
+     },
+     "phone": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "date": {
+      "type": "string",
+      "description": "Date au format YYYY-MM-DD."
+     },
+     "time": {
+      "type": "string",
+      "description": "Heure au format HH:MM (ex. 14:30)."
+     },
+     "place": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "description": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "email": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "duration": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "name",
+     "phone",
+     "date",
+     "time",
+     "place",
+     "description",
+     "email",
+     "duration"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2019-09/schema#"
+   }
+  },
+  "none/cancel_appointment": {
+   "description": "Annule un rendez-vous en utilisant son eventId (obtenu via find_appointment).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "event_id": {
+      "type": "string",
+      "description": "Identifiant Google Calendar de l'événement à supprimer."
+     }
+    },
+    "required": [
+     "event_id"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2019-09/schema#"
+   }
+  },
+  "none/check_availability": {
+   "description": "Vérifie les créneaux disponibles pour une date précise. PASSE la durée de la prestation choisie (celle de find_service) : un créneau n'est renvoyé que si la prestation ENTIÈRE y tient sans chevauchement. Si l'API renvoie suggested_dates, utilise-les directement. Si tu ne sais pas quelle date proposer, appelle d'abord list_available_dates. Si la réponse demande de choisir un lieu (location_required), DEMANDE à la personne lequel de nos lieux elle souhaite, puis rappelle avec son nom dans place : ne choisis JAMAIS le lieu à sa place. Si elle dit que le lieu est fermé ce jour-là ou que l'heure est hors des horaires, répète-le simplement et propose ce qu'elle indique.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "date": {
+      "type": "string",
+      "description": "Date au format YYYY-MM-DD (ex: 2026-05-12)."
+     },
+     "place": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "duration": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "date",
+     "place",
+     "duration"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2019-09/schema#"
+   }
+  },
+  "none/find_appointment": {
+   "description": "Cherche les rendez-vous d'un client par téléphone. Renvoie une liste avec eventId pour annuler ou déplacer ensuite.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "phone": {
+      "type": "string",
+      "description": "Numéro de téléphone du client."
+     },
+     "date": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "phone",
+     "date"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2019-09/schema#"
+   }
+  },
+  "none/list_available_dates": {
+   "description": "Renvoie les prochaines dates ouvertes — déterministe, source de vérité. À APPELER avant de proposer une date : ne devine JAMAIS quels jours sont ouverts. Quand la personne demande un jour précis (ex. 'demain'), passe `after` = CETTE date (YYYY-MM-DD) pour la vérifier : la réponse dit alors en clair « Le <date> est ouvert / n'est pas ouvert ». Ne conclus JAMAIS qu'un jour est fermé sans cette phrase « n'est pas ouvert » OU sans avoir appelé check_availability pour ce jour — une date absente de la liste ne veut PAS dire fermé. Si la réponse demande de choisir un lieu (location_required), DEMANDE à la personne lequel de nos lieux elle souhaite, puis rappelle avec son nom dans place : ne choisis JAMAIS le lieu à sa place. Si elle dit que le lieu est fermé ce jour-là ou que l'heure est hors des horaires, répète-le simplement et propose ce qu'elle indique.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "place": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "count": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "after": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "place",
+     "count",
+     "after"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2019-09/schema#"
+   }
+  },
+  "none/reschedule_appointment": {
+   "description": "Déplace un rendez-vous existant à une nouvelle date/heure. Utilise l'eventId de find_appointment. Ne passe place que si la personne change aussi de lieu. Si la réponse demande de choisir un lieu (location_required), DEMANDE à la personne lequel de nos lieux elle souhaite, puis rappelle avec son nom dans place : ne choisis JAMAIS le lieu à sa place. Si elle dit que le lieu est fermé ce jour-là ou que l'heure est hors des horaires, répète-le simplement et propose ce qu'elle indique.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "event_id": {
+      "type": "string",
+      "description": "Identifiant Google Calendar de l'événement."
+     },
+     "new_date": {
+      "type": "string",
+      "description": "Nouvelle date (YYYY-MM-DD)."
+     },
+     "new_time": {
+      "type": "string",
+      "description": "Nouvelle heure (HH:MM, ex. 14:30)."
+     },
+     "place": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "duration": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "event_id",
+     "new_date",
+     "new_time",
+     "place",
+     "duration"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2019-09/schema#"
+   }
+  },
+  "none/save_contact": {
+   "description": "Enregistre un contact dans le CRM (Google Sheet). Le téléphone est OPTIONNEL — par défaut on prend le caller-ID Twilio. Ne demande pas le téléphone à la personne si on l'a déjà via l'appel.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "Nom complet."
+     },
+     "phone": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "email": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "notes": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "name",
+     "phone",
+     "email",
+     "notes"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2019-09/schema#"
+   }
+  },
+  "one/book_appointment": {
+   "description": "Réserve un rendez-vous dans Google Calendar. AVANT d'appeler : prénom, date, heure, prestation, et le lieu si l'entreprise en a plusieurs. Le téléphone est OPTIONNEL — par défaut on prend le numéro de l'appelant (caller ID Twilio). Ne demande JAMAIS le téléphone, sauf s'il faut le récupérer manuellement. Si elle dit que le lieu est fermé ce jour-là ou que l'heure est hors des horaires, répète-le simplement et propose ce qu'elle indique. Nos lieux : \"Mock Place A\".",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "Nom complet du client."
+     },
+     "phone": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "date": {
+      "type": "string",
+      "description": "Date au format YYYY-MM-DD."
+     },
+     "time": {
+      "type": "string",
+      "description": "Heure au format HH:MM (ex. 14:30)."
+     },
+     "place": {
+      "anyOf": [
+       {
+        "anyOf": [
+         {
+          "type": "string",
+          "enum": [
+           "Mock Place A"
+          ]
+         },
+         {
+          "type": "string"
+         }
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "description": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "email": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "duration": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "name",
+     "phone",
+     "date",
+     "time",
+     "place",
+     "description",
+     "email",
+     "duration"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2019-09/schema#"
+   }
+  },
+  "one/cancel_appointment": {
+   "description": "Annule un rendez-vous en utilisant son eventId (obtenu via find_appointment).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "event_id": {
+      "type": "string",
+      "description": "Identifiant Google Calendar de l'événement à supprimer."
+     }
+    },
+    "required": [
+     "event_id"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2019-09/schema#"
+   }
+  },
+  "one/check_availability": {
+   "description": "Vérifie les créneaux disponibles pour une date précise. PASSE la durée de la prestation choisie (celle de find_service) : un créneau n'est renvoyé que si la prestation ENTIÈRE y tient sans chevauchement. Si l'API renvoie suggested_dates, utilise-les directement. Si tu ne sais pas quelle date proposer, appelle d'abord list_available_dates. Si elle dit que le lieu est fermé ce jour-là ou que l'heure est hors des horaires, répète-le simplement et propose ce qu'elle indique. Nos lieux : \"Mock Place A\".",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "date": {
+      "type": "string",
+      "description": "Date au format YYYY-MM-DD (ex: 2026-05-12)."
+     },
+     "place": {
+      "anyOf": [
+       {
+        "anyOf": [
+         {
+          "type": "string",
+          "enum": [
+           "Mock Place A"
+          ]
+         },
+         {
+          "type": "string"
+         }
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "duration": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "date",
+     "place",
+     "duration"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2019-09/schema#"
+   }
+  },
+  "one/find_appointment": {
+   "description": "Cherche les rendez-vous d'un client par téléphone. Renvoie une liste avec eventId pour annuler ou déplacer ensuite.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "phone": {
+      "type": "string",
+      "description": "Numéro de téléphone du client."
+     },
+     "date": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "phone",
+     "date"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2019-09/schema#"
+   }
+  },
+  "one/list_available_dates": {
+   "description": "Renvoie les prochaines dates ouvertes — déterministe, source de vérité. À APPELER avant de proposer une date : ne devine JAMAIS quels jours sont ouverts. Quand la personne demande un jour précis (ex. 'demain'), passe `after` = CETTE date (YYYY-MM-DD) pour la vérifier : la réponse dit alors en clair « Le <date> est ouvert / n'est pas ouvert ». Ne conclus JAMAIS qu'un jour est fermé sans cette phrase « n'est pas ouvert » OU sans avoir appelé check_availability pour ce jour — une date absente de la liste ne veut PAS dire fermé. Si elle dit que le lieu est fermé ce jour-là ou que l'heure est hors des horaires, répète-le simplement et propose ce qu'elle indique. Nos lieux : \"Mock Place A\".",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "place": {
+      "anyOf": [
+       {
+        "anyOf": [
+         {
+          "type": "string",
+          "enum": [
+           "Mock Place A"
+          ]
+         },
+         {
+          "type": "string"
+         }
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "count": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "after": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "place",
+     "count",
+     "after"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2019-09/schema#"
+   }
+  },
+  "one/reschedule_appointment": {
+   "description": "Déplace un rendez-vous existant à une nouvelle date/heure. Utilise l'eventId de find_appointment. Ne passe place que si la personne change aussi de lieu. Si elle dit que le lieu est fermé ce jour-là ou que l'heure est hors des horaires, répète-le simplement et propose ce qu'elle indique. Nos lieux : \"Mock Place A\".",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "event_id": {
+      "type": "string",
+      "description": "Identifiant Google Calendar de l'événement."
+     },
+     "new_date": {
+      "type": "string",
+      "description": "Nouvelle date (YYYY-MM-DD)."
+     },
+     "new_time": {
+      "type": "string",
+      "description": "Nouvelle heure (HH:MM, ex. 14:30)."
+     },
+     "place": {
+      "anyOf": [
+       {
+        "anyOf": [
+         {
+          "type": "string",
+          "enum": [
+           "Mock Place A"
+          ]
+         },
+         {
+          "type": "string"
+         }
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "duration": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "event_id",
+     "new_date",
+     "new_time",
+     "place",
+     "duration"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2019-09/schema#"
+   }
+  },
+  "one/save_contact": {
+   "description": "Enregistre un contact dans le CRM (Google Sheet). Le téléphone est OPTIONNEL — par défaut on prend le caller-ID Twilio. Ne demande pas le téléphone à la personne si on l'a déjà via l'appel.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "Nom complet."
+     },
+     "phone": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "email": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "notes": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "name",
+     "phone",
+     "email",
+     "notes"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2019-09/schema#"
+   }
+  },
+  "two/book_appointment": {
+   "description": "Réserve un rendez-vous dans Google Calendar. AVANT d'appeler : prénom, date, heure, prestation, et le lieu si l'entreprise en a plusieurs. Le téléphone est OPTIONNEL — par défaut on prend le numéro de l'appelant (caller ID Twilio). Ne demande JAMAIS le téléphone, sauf s'il faut le récupérer manuellement. Si la réponse demande de choisir un lieu (location_required), DEMANDE à la personne lequel de nos lieux elle souhaite, puis rappelle avec son nom dans place : ne choisis JAMAIS le lieu à sa place. Si elle dit que le lieu est fermé ce jour-là ou que l'heure est hors des horaires, répète-le simplement et propose ce qu'elle indique. Nos lieux : \"Mock Place A\", \"Mock Place B\".",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "Nom complet du client."
+     },
+     "phone": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "date": {
+      "type": "string",
+      "description": "Date au format YYYY-MM-DD."
+     },
+     "time": {
+      "type": "string",
+      "description": "Heure au format HH:MM (ex. 14:30)."
+     },
+     "place": {
+      "anyOf": [
+       {
+        "anyOf": [
+         {
+          "type": "string",
+          "enum": [
+           "Mock Place A",
+           "Mock Place B"
+          ]
+         },
+         {
+          "type": "string"
+         }
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "description": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "email": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "duration": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "name",
+     "phone",
+     "date",
+     "time",
+     "place",
+     "description",
+     "email",
+     "duration"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2019-09/schema#"
+   }
+  },
+  "two/cancel_appointment": {
+   "description": "Annule un rendez-vous en utilisant son eventId (obtenu via find_appointment).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "event_id": {
+      "type": "string",
+      "description": "Identifiant Google Calendar de l'événement à supprimer."
+     }
+    },
+    "required": [
+     "event_id"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2019-09/schema#"
+   }
+  },
+  "two/check_availability": {
+   "description": "Vérifie les créneaux disponibles pour une date précise. PASSE la durée de la prestation choisie (celle de find_service) : un créneau n'est renvoyé que si la prestation ENTIÈRE y tient sans chevauchement. Si l'API renvoie suggested_dates, utilise-les directement. Si tu ne sais pas quelle date proposer, appelle d'abord list_available_dates. Si la réponse demande de choisir un lieu (location_required), DEMANDE à la personne lequel de nos lieux elle souhaite, puis rappelle avec son nom dans place : ne choisis JAMAIS le lieu à sa place. Si elle dit que le lieu est fermé ce jour-là ou que l'heure est hors des horaires, répète-le simplement et propose ce qu'elle indique. Nos lieux : \"Mock Place A\", \"Mock Place B\".",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "date": {
+      "type": "string",
+      "description": "Date au format YYYY-MM-DD (ex: 2026-05-12)."
+     },
+     "place": {
+      "anyOf": [
+       {
+        "anyOf": [
+         {
+          "type": "string",
+          "enum": [
+           "Mock Place A",
+           "Mock Place B"
+          ]
+         },
+         {
+          "type": "string"
+         }
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "duration": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "date",
+     "place",
+     "duration"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2019-09/schema#"
+   }
+  },
+  "two/find_appointment": {
+   "description": "Cherche les rendez-vous d'un client par téléphone. Renvoie une liste avec eventId pour annuler ou déplacer ensuite.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "phone": {
+      "type": "string",
+      "description": "Numéro de téléphone du client."
+     },
+     "date": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "phone",
+     "date"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2019-09/schema#"
+   }
+  },
+  "two/list_available_dates": {
+   "description": "Renvoie les prochaines dates ouvertes — déterministe, source de vérité. À APPELER avant de proposer une date : ne devine JAMAIS quels jours sont ouverts. Quand la personne demande un jour précis (ex. 'demain'), passe `after` = CETTE date (YYYY-MM-DD) pour la vérifier : la réponse dit alors en clair « Le <date> est ouvert / n'est pas ouvert ». Ne conclus JAMAIS qu'un jour est fermé sans cette phrase « n'est pas ouvert » OU sans avoir appelé check_availability pour ce jour — une date absente de la liste ne veut PAS dire fermé. Si la réponse demande de choisir un lieu (location_required), DEMANDE à la personne lequel de nos lieux elle souhaite, puis rappelle avec son nom dans place : ne choisis JAMAIS le lieu à sa place. Si elle dit que le lieu est fermé ce jour-là ou que l'heure est hors des horaires, répète-le simplement et propose ce qu'elle indique. Nos lieux : \"Mock Place A\", \"Mock Place B\".",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "place": {
+      "anyOf": [
+       {
+        "anyOf": [
+         {
+          "type": "string",
+          "enum": [
+           "Mock Place A",
+           "Mock Place B"
+          ]
+         },
+         {
+          "type": "string"
+         }
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "count": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "after": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "place",
+     "count",
+     "after"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2019-09/schema#"
+   }
+  },
+  "two/reschedule_appointment": {
+   "description": "Déplace un rendez-vous existant à une nouvelle date/heure. Utilise l'eventId de find_appointment. Ne passe place que si la personne change aussi de lieu. Si la réponse demande de choisir un lieu (location_required), DEMANDE à la personne lequel de nos lieux elle souhaite, puis rappelle avec son nom dans place : ne choisis JAMAIS le lieu à sa place. Si elle dit que le lieu est fermé ce jour-là ou que l'heure est hors des horaires, répète-le simplement et propose ce qu'elle indique. Nos lieux : \"Mock Place A\", \"Mock Place B\".",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "event_id": {
+      "type": "string",
+      "description": "Identifiant Google Calendar de l'événement."
+     },
+     "new_date": {
+      "type": "string",
+      "description": "Nouvelle date (YYYY-MM-DD)."
+     },
+     "new_time": {
+      "type": "string",
+      "description": "Nouvelle heure (HH:MM, ex. 14:30)."
+     },
+     "place": {
+      "anyOf": [
+       {
+        "anyOf": [
+         {
+          "type": "string",
+          "enum": [
+           "Mock Place A",
+           "Mock Place B"
+          ]
+         },
+         {
+          "type": "string"
+         }
+        ]
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "duration": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     }
+    },
+    "required": [
+     "event_id",
+     "new_date",
+     "new_time",
+     "place",
+     "duration"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2019-09/schema#"
+   }
+  },
+  "two/save_contact": {
+   "description": "Enregistre un contact dans le CRM (Google Sheet). Le téléphone est OPTIONNEL — par défaut on prend le caller-ID Twilio. Ne demande pas le téléphone à la personne si on l'a déjà via l'appel.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "Nom complet."
+     },
+     "phone": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "email": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "notes": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "name",
+     "phone",
+     "email",
+     "notes"
+    ],
+    "additionalProperties": false,
+    "$schema": "https://json-schema.org/draft/2019-09/schema#"
+   }
+  }
+ }
+}
