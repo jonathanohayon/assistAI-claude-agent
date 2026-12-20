@@ -8,7 +8,9 @@
  */
 import { SipClient } from 'livekit-server-sdk';
 
+import { scrubRoomFromText } from './console-scrub.js';
 import { sipFromOf } from './origin.js';
+import { TRANSFER_RINGING_TIMEOUT_S } from './transfer-flow.js';
 
 export type TransferResult = { ok: true } | { ok: false; error: string };
 
@@ -40,6 +42,17 @@ export function findSipCallerIdentity(
   return null;
 }
 
+/**
+ * A REFER failure as logged and posted (call_transfer): the provider's text
+ * may echo the room name or the caller's SIP identity, both of which embed the
+ * caller's number → the call id / "[sip participant]", then the phone-like net.
+ */
+export function transferErrorText(e: unknown, roomName: string, participantIdentity: string): string {
+  const raw = String((e as Error)?.message ?? e);
+  const noIdentity = participantIdentity ? raw.split(participantIdentity).join('[sip participant]') : raw;
+  return scrubRoomFromText(noIdentity, roomName).slice(0, 200);
+}
+
 /** Performs the REFER. Never throws. */
 export async function transferCall(args: {
   roomName: string;
@@ -56,10 +69,10 @@ export async function transferCall(args: {
       args.roomName,
       args.participantIdentity,
       transferTarget(args.transferNumber),
-      { playDialtone: true },
+      { playDialtone: true, ringingTimeout: TRANSFER_RINGING_TIMEOUT_S },
     );
     return { ok: true };
   } catch (e) {
-    return { ok: false, error: (e as Error).message.slice(0, 200) };
+    return { ok: false, error: transferErrorText(e, args.roomName, args.participantIdentity) };
   }
 }

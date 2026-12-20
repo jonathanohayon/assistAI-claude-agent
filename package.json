@@ -8,18 +8,21 @@
     "dev": "tsx agent.ts dev",
     "start": "tsx agent.ts start",
     "typecheck": "tsc --noEmit",
-    "test": "for f in tests/*.test.ts; do tsx \"$f\" || exit 1; done"
+    "test": "for f in tests/*.test.ts; do tsx \"$f\" || exit 1; done",
+    "generate:refusal-audio": "tsx scripts/generate-refusal-audio.ts",
+    "check:refusal-audio": "REFUSAL_AUDIO_FINAL=1 tsx tests/refusal-audio-final.test.ts"
   },
   "dependencies": {
-    "@google/genai": "^2.32.0",
-    "@livekit/agents": "^1.9.5",
-    "@livekit/agents-plugin-google": "^1.9.5",
-    "@livekit/agents-plugin-openai": "^1.9.5",
-    "@livekit/agents-plugin-xai": "^1.9.5",
+    "@google/genai": "^3.9.0",
+    "@livekit/agents": "^1.12.0",
+    "@livekit/agents-plugin-google": "^1.12.0",
+    "@livekit/agents-plugin-openai": "^1.12.0",
+    "@livekit/agents-plugin-xai": "^1.12.0",
     "@livekit/plugins-ai-coustics": "^0.3.5",
-    "@livekit/rtc-node": "^1.2.1",
+    "@livekit/rtc-node": "^1.2.3",
     "dotenv": "^16.4.5",
     "livekit-server-sdk": "^2.15.3",
+    "tamara-voice": "https://github.com/jonathanohayon/tamara-voice/releases/download/v0.7.0/tamara-voice-0.7.0.tgz",
     "tsx": "^4.19.2",
     "zod": "^3.23.8"
   },

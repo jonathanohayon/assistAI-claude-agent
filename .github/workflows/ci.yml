@@ -1,0 +1,87 @@
+# CI for the worker repo: tsc, the unit tests in both time zones and the
+# refusal-audio release gate, in parallel jobs, on mock data only.
+#
+# Rules (binding):
+#   - NO secret: this workflow reads none, and every job's first step fails on
+#     a provider key, a credential or a non-test APP_URL in its env
+#     (scripts/ci/refuse-provider-env.mjs, names only printed).
+#   - nothing reaches a provider or the web app: every check runs in a network
+#     namespace with loopback only (scripts/ci/no-network.sh), which proves its
+#     own isolation before it runs the command. Only `npm ci` (the registry and
+#     the pinned tamara-voice release) has the network.
+#   - read-only token, no pull_request_target, no deploy, no merge.
+#   - every third-party action pinned by full commit SHA.
+#   - public logs: every command runs through scripts/ci/run-logged.sh (live
+#     output redacted, raw output kept on the runner) and the last step of
+#     every job scans the raw output (scripts/ci/log-scan.mjs): a key, a real
+#     e-mail or a real phone number FAILS the job, printed in redacted form only.
+#   - a red is real until shown otherwise: no retry anywhere.
+name: ci
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CI_LOG_DIR: /tmp/ci-logs
+
+jobs:
+  tsc:
+    name: tsc
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ci-setup
+      - name: tsc --noEmit
+        run: bash scripts/ci/run-logged.sh tsc bash scripts/ci/no-network.sh npx tsc --noEmit
+      - name: Log scan (public logs)
+        if: always()
+        run: node scripts/ci/log-scan.mjs --scan "$CI_LOG_DIR"
+
+  unit:
+    name: npm test (TZ=${{ matrix.tz }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        tz: [Asia/Jerusalem, UTC]
+    env:
+      TZ: ${{ matrix.tz }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ci-setup
+      - name: npm test
+        run: bash scripts/ci/run-logged.sh unit bash scripts/ci/no-network.sh npm test
+      - name: Log scan (public logs)
+        if: always()
+        run: node scripts/ci/log-scan.mjs --scan "$CI_LOG_DIR"
+
+  refusal-audio:
+    name: refusal audio (release gate)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ci-setup
+      - name: npm run check:refusal-audio
+        run: bash scripts/ci/run-logged.sh refusal-audio bash scripts/ci/no-network.sh npm run check:refusal-audio
+      - name: Log scan (public logs)
+        if: always()
+        run: node scripts/ci/log-scan.mjs --scan "$CI_LOG_DIR"

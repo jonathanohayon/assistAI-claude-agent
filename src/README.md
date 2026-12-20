@@ -19,7 +19,7 @@ ne peut pas extraire proprement sans gros refactor.
 | **`env.ts`** | `requireEnv()` / `envOr()` — accès défensif aux variables d'environnement. |
 | **`types.ts`** | `AgentFeatures`, `FetchedConfig`, `TranscriptEntry`, `SessionOrigin`, `ProcessUserData`. Toutes les interfaces partagées. |
 | **`origin.ts`** | `detectOrigin()` + helpers `sipFromOf()`, `sipToOf()`, `webUserIdOf()`, `outboundTestOf()`. Distingue SIP Twilio (PSTN/WhatsApp), Web LiveTest, test live d'agent sortant (`outbound_test`) et campagne sortante (`campaign`, via metadata job/participant ou nom de room `campaign__…`). |
-| **`config-fetcher.ts`** | `fetchConfig(origin)` — GET `/api/agent/config` (ou `campaign-config` / `outbound-test-config` selon l'origine). `defaultConfig()` + `DEFAULT_FEATURES` en fallback failure-open. |
+| **`config-fetcher.ts`** | `fetchConfig(origin)` — GET `/api/agent/config` (ou `campaign-config` / `outbound-test-config` selon l'origine). `defaultConfig()` : agent NEUTRE qui prend un message, sans tool (src/fallback-persona.ts), signalé par `config_fallback_used` ; un appel sortant sans config est refusé (`config_unavailable`). |
 | **`web-api.ts`** | `webGet()` / `webPost()` — client HTTP centralisé worker → app web : `APP_URL`, header `x-internal-secret`, timeout. Renvoie la `Response` brute, chaque call site garde son handling. |
 | **`remote-log.ts`** | `remoteLog()` — POST `/api/events` best-effort. Mirror stdout pour Railway logs. `enterSession()`/`runWithSession()` propagent `origin` via AsyncLocalStorage. |
 | **`post-call.ts`** | `postCallEnd()` (inbound → `/api/calls/end`) et `postCampaignResult()` (campagne → `/api/agent/campaign-result`). Retry/backoff 3 tentatives, dump console du payload en dernier recours. |
@@ -29,7 +29,7 @@ ne peut pas extraire proprement sans gros refactor.
 | **`phone.ts`** | `toIsraeliLocal()` — `+972…` → `0…`. Appliqué partout où un numéro E.164 entre dans le flux conversationnel ou les tools. |
 | **`lang-sniff.ts`** | `sniffLang()` — détection cheap hébreu/latin par charset (variante stricte unifiée). Sert au log `[lang_sniff]` et au language-enforcement. |
 | **`transcript.ts`** | `extractText()` — extraction du texte brut depuis les `content[]` des ChatMessages Realtime. |
-| **`per-call-context.ts`** | `buildPerCallContext()` — assemble le system message per-call (date/heure Jérusalem + caller-hint) depuis le template per-plan ou le fallback hardcodé. |
+| **`per-call-context.ts`** | `buildPerCallContext()` — assemble le system message per-call (date/heure Jérusalem + caller-hint + the next 7 days in the account language, `{days_ahead}`, auto-inserted when the template lacks it) depuis le template per-plan ou le fallback hardcodé. |
 
 ## `tools/` (racine du repo)
 
@@ -37,7 +37,6 @@ ne peut pas extraire proprement sans gros refactor.
 |---------|---------|
 | **`tools/calendar.ts`** | Tools tenant : calendrier (`list_available_dates`, `check_availability`, `book_appointment`, `find_appointment`, `cancel_appointment`, `reschedule_appointment`) + CRM (`save_contact`, auto-save dans book). POST `/api/calendar/*` et `/api/sheets/contact` via `webPost` avec routing tenant `x-tenant-phone` / `x-tenant-user-id`. Gating par `features` du plan. |
 | **`tools/business.ts`** | 5 tools structurés depuis `agent_configs.business` : `list_centres`, `get_centre_info`, `get_opening_hours`, `list_services`, `find_service`. |
-| **`tools/knowledge.ts`** | Tools legacy `knowledge` (un par entrée) — fallback pour les tenants pas encore migrés vers `business`. À droper en release N+1. |
 
 ## Convention d'imports
 

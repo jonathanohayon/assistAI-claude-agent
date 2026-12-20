@@ -1,0 +1,242 @@
+{
+ "cases": {
+  "sip|rich": {
+   "config": "{\"instructions\":\"Mock tenant prompt.\",\"greetingInstructions\":\"Mock greeting.\",\"agentName\":\"Mock Agent\",\"realtimeProvider\":\"openai\",\"clientProfile\":null,\"transferNumber\":\"+15550000001\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1.1,\"maxResponseTokens\":300,\"greetingFallbackTemplate\":\"\",\"noiseReductionLevel\":7,\"features\":{\"calendar\":true,\"crm\":false,\"whatsapp_confirm\":true,\"whatsapp_recap\":false},\"ordersEnabled\":true,\"hasOwnerChannel\":true,\"agentWebhook\":{\"url\":\"https://agent.example.test/hook\",\"secret\":\"mock-secret\"},\"clientAgent\":{\"url\":\"https://client.example.test/agent\",\"secret\":\"mock-secret-2\",\"mode\":\"lead\"},\"primaryLanguage\":\"he\",\"timeZone\":\"Europe/Paris\",\"perCallContextTemplate\":\"Mock context {{date}}\"}",
+   "requests": [
+    "http://web.test/api/agent/config?phone=%2B15550000000"
+   ]
+  },
+  "sip|no_instructions": {
+   "config": "{\"instructions\":\"Tu es l'assistant vocal de l'entreprise que la personne appelle. À cause d'un souci technique, tu n'as accès ni aux informations de cette entreprise ni à son agenda.\\n\\n- Ne donne AUCUNE information sur l'entreprise (nom, horaires, adresses, prix, prestations) et ne prends aucun rendez-vous : tu ne les connais pas.\\n- Propose de prendre un message : demande le prénom de la personne et la raison de son appel, puis dis simplement que tu notes sa demande pour l'équipe. Ne promets ni rappel ni délai.\\n- Réponds dans la langue de la personne (français, hébreu ou anglais), brièvement et chaleureusement, une question à la fois.\\n- Une fois le message pris, dis au revoir en une phrase et raccroche.\",\"greetingInstructions\":\"Salue l'appelant brièvement, sans nommer d'entreprise ni de personne : dis que tu peux prendre un message et demande son prénom. Si l'appelant répond en hébreu ou en anglais, continue dans sa langue.\",\"agentName\":\"\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1,\"maxResponseTokens\":220,\"noiseReductionLevel\":8,\"greetingFallbackTemplate\":\"\",\"features\":{\"calendar\":false,\"crm\":false,\"whatsapp_confirm\":false,\"whatsapp_recap\":false},\"transferNumber\":\"\",\"ordersEnabled\":false}",
+   "requests": [
+    "http://web.test/api/agent/config?phone=%2B15550000000",
+    "http://web.test/api/events"
+   ]
+  },
+  "sip|http_404": {
+   "config": "{\"instructions\":\"Tu es l'assistant vocal de l'entreprise que la personne appelle. À cause d'un souci technique, tu n'as accès ni aux informations de cette entreprise ni à son agenda.\\n\\n- Ne donne AUCUNE information sur l'entreprise (nom, horaires, adresses, prix, prestations) et ne prends aucun rendez-vous : tu ne les connais pas.\\n- Propose de prendre un message : demande le prénom de la personne et la raison de son appel, puis dis simplement que tu notes sa demande pour l'équipe. Ne promets ni rappel ni délai.\\n- Réponds dans la langue de la personne (français, hébreu ou anglais), brièvement et chaleureusement, une question à la fois.\\n- Une fois le message pris, dis au revoir en une phrase et raccroche.\",\"greetingInstructions\":\"Salue l'appelant brièvement, sans nommer d'entreprise ni de personne : dis que tu peux prendre un message et demande son prénom. Si l'appelant répond en hébreu ou en anglais, continue dans sa langue.\",\"agentName\":\"\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1,\"maxResponseTokens\":220,\"noiseReductionLevel\":8,\"greetingFallbackTemplate\":\"\",\"features\":{\"calendar\":false,\"crm\":false,\"whatsapp_confirm\":false,\"whatsapp_recap\":false},\"transferNumber\":\"\",\"ordersEnabled\":false}",
+   "requests": [
+    "http://web.test/api/agent/config?phone=%2B15550000000",
+    "http://web.test/api/events"
+   ]
+  },
+  "sip|http_500": {
+   "config": "{\"instructions\":\"Tu es l'assistant vocal de l'entreprise que la personne appelle. À cause d'un souci technique, tu n'as accès ni aux informations de cette entreprise ni à son agenda.\\n\\n- Ne donne AUCUNE information sur l'entreprise (nom, horaires, adresses, prix, prestations) et ne prends aucun rendez-vous : tu ne les connais pas.\\n- Propose de prendre un message : demande le prénom de la personne et la raison de son appel, puis dis simplement que tu notes sa demande pour l'équipe. Ne promets ni rappel ni délai.\\n- Réponds dans la langue de la personne (français, hébreu ou anglais), brièvement et chaleureusement, une question à la fois.\\n- Une fois le message pris, dis au revoir en une phrase et raccroche.\",\"greetingInstructions\":\"Salue l'appelant brièvement, sans nommer d'entreprise ni de personne : dis que tu peux prendre un message et demande son prénom. Si l'appelant répond en hébreu ou en anglais, continue dans sa langue.\",\"agentName\":\"\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1,\"maxResponseTokens\":220,\"noiseReductionLevel\":8,\"greetingFallbackTemplate\":\"\",\"features\":{\"calendar\":false,\"crm\":false,\"whatsapp_confirm\":false,\"whatsapp_recap\":false},\"transferNumber\":\"\",\"ordersEnabled\":false}",
+   "requests": [
+    "http://web.test/api/agent/config?phone=%2B15550000000",
+    "http://web.test/api/events"
+   ]
+  },
+  "sip|network_error": {
+   "config": "{\"instructions\":\"Tu es l'assistant vocal de l'entreprise que la personne appelle. À cause d'un souci technique, tu n'as accès ni aux informations de cette entreprise ni à son agenda.\\n\\n- Ne donne AUCUNE information sur l'entreprise (nom, horaires, adresses, prix, prestations) et ne prends aucun rendez-vous : tu ne les connais pas.\\n- Propose de prendre un message : demande le prénom de la personne et la raison de son appel, puis dis simplement que tu notes sa demande pour l'équipe. Ne promets ni rappel ni délai.\\n- Réponds dans la langue de la personne (français, hébreu ou anglais), brièvement et chaleureusement, une question à la fois.\\n- Une fois le message pris, dis au revoir en une phrase et raccroche.\",\"greetingInstructions\":\"Salue l'appelant brièvement, sans nommer d'entreprise ni de personne : dis que tu peux prendre un message et demande son prénom. Si l'appelant répond en hébreu ou en anglais, continue dans sa langue.\",\"agentName\":\"\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1,\"maxResponseTokens\":220,\"noiseReductionLevel\":8,\"greetingFallbackTemplate\":\"\",\"features\":{\"calendar\":false,\"crm\":false,\"whatsapp_confirm\":false,\"whatsapp_recap\":false},\"transferNumber\":\"\",\"ordersEnabled\":false}",
+   "requests": [
+    "http://web.test/api/agent/config?phone=%2B15550000000",
+    "http://web.test/api/events"
+   ]
+  },
+  "sip+caller|rich": {
+   "config": "{\"instructions\":\"Mock tenant prompt.\",\"greetingInstructions\":\"Mock greeting.\",\"agentName\":\"Mock Agent\",\"realtimeProvider\":\"openai\",\"clientProfile\":null,\"transferNumber\":\"+15550000001\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1.1,\"maxResponseTokens\":300,\"greetingFallbackTemplate\":\"\",\"noiseReductionLevel\":7,\"features\":{\"calendar\":true,\"crm\":false,\"whatsapp_confirm\":true,\"whatsapp_recap\":false},\"ordersEnabled\":true,\"hasOwnerChannel\":true,\"agentWebhook\":{\"url\":\"https://agent.example.test/hook\",\"secret\":\"mock-secret\"},\"clientAgent\":{\"url\":\"https://client.example.test/agent\",\"secret\":\"mock-secret-2\",\"mode\":\"lead\"},\"primaryLanguage\":\"he\",\"timeZone\":\"Europe/Paris\",\"perCallContextTemplate\":\"Mock context {{date}}\"}",
+   "requests": [
+    "http://web.test/api/agent/config?phone=%2B15550000000&caller=%2B15550000002"
+   ]
+  },
+  "sip+caller|no_instructions": {
+   "config": "{\"instructions\":\"Tu es l'assistant vocal de l'entreprise que la personne appelle. À cause d'un souci technique, tu n'as accès ni aux informations de cette entreprise ni à son agenda.\\n\\n- Ne donne AUCUNE information sur l'entreprise (nom, horaires, adresses, prix, prestations) et ne prends aucun rendez-vous : tu ne les connais pas.\\n- Propose de prendre un message : demande le prénom de la personne et la raison de son appel, puis dis simplement que tu notes sa demande pour l'équipe. Ne promets ni rappel ni délai.\\n- Réponds dans la langue de la personne (français, hébreu ou anglais), brièvement et chaleureusement, une question à la fois.\\n- Une fois le message pris, dis au revoir en une phrase et raccroche.\",\"greetingInstructions\":\"Salue l'appelant brièvement, sans nommer d'entreprise ni de personne : dis que tu peux prendre un message et demande son prénom. Si l'appelant répond en hébreu ou en anglais, continue dans sa langue.\",\"agentName\":\"\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1,\"maxResponseTokens\":220,\"noiseReductionLevel\":8,\"greetingFallbackTemplate\":\"\",\"features\":{\"calendar\":false,\"crm\":false,\"whatsapp_confirm\":false,\"whatsapp_recap\":false},\"transferNumber\":\"\",\"ordersEnabled\":false}",
+   "requests": [
+    "http://web.test/api/agent/config?phone=%2B15550000000&caller=%2B15550000002",
+    "http://web.test/api/events"
+   ]
+  },
+  "sip+caller|http_404": {
+   "config": "{\"instructions\":\"Tu es l'assistant vocal de l'entreprise que la personne appelle. À cause d'un souci technique, tu n'as accès ni aux informations de cette entreprise ni à son agenda.\\n\\n- Ne donne AUCUNE information sur l'entreprise (nom, horaires, adresses, prix, prestations) et ne prends aucun rendez-vous : tu ne les connais pas.\\n- Propose de prendre un message : demande le prénom de la personne et la raison de son appel, puis dis simplement que tu notes sa demande pour l'équipe. Ne promets ni rappel ni délai.\\n- Réponds dans la langue de la personne (français, hébreu ou anglais), brièvement et chaleureusement, une question à la fois.\\n- Une fois le message pris, dis au revoir en une phrase et raccroche.\",\"greetingInstructions\":\"Salue l'appelant brièvement, sans nommer d'entreprise ni de personne : dis que tu peux prendre un message et demande son prénom. Si l'appelant répond en hébreu ou en anglais, continue dans sa langue.\",\"agentName\":\"\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1,\"maxResponseTokens\":220,\"noiseReductionLevel\":8,\"greetingFallbackTemplate\":\"\",\"features\":{\"calendar\":false,\"crm\":false,\"whatsapp_confirm\":false,\"whatsapp_recap\":false},\"transferNumber\":\"\",\"ordersEnabled\":false}",
+   "requests": [
+    "http://web.test/api/agent/config?phone=%2B15550000000&caller=%2B15550000002",
+    "http://web.test/api/events"
+   ]
+  },
+  "sip+caller|http_500": {
+   "config": "{\"instructions\":\"Tu es l'assistant vocal de l'entreprise que la personne appelle. À cause d'un souci technique, tu n'as accès ni aux informations de cette entreprise ni à son agenda.\\n\\n- Ne donne AUCUNE information sur l'entreprise (nom, horaires, adresses, prix, prestations) et ne prends aucun rendez-vous : tu ne les connais pas.\\n- Propose de prendre un message : demande le prénom de la personne et la raison de son appel, puis dis simplement que tu notes sa demande pour l'équipe. Ne promets ni rappel ni délai.\\n- Réponds dans la langue de la personne (français, hébreu ou anglais), brièvement et chaleureusement, une question à la fois.\\n- Une fois le message pris, dis au revoir en une phrase et raccroche.\",\"greetingInstructions\":\"Salue l'appelant brièvement, sans nommer d'entreprise ni de personne : dis que tu peux prendre un message et demande son prénom. Si l'appelant répond en hébreu ou en anglais, continue dans sa langue.\",\"agentName\":\"\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1,\"maxResponseTokens\":220,\"noiseReductionLevel\":8,\"greetingFallbackTemplate\":\"\",\"features\":{\"calendar\":false,\"crm\":false,\"whatsapp_confirm\":false,\"whatsapp_recap\":false},\"transferNumber\":\"\",\"ordersEnabled\":false}",
+   "requests": [
+    "http://web.test/api/agent/config?phone=%2B15550000000&caller=%2B15550000002",
+    "http://web.test/api/events"
+   ]
+  },
+  "sip+caller|network_error": {
+   "config": "{\"instructions\":\"Tu es l'assistant vocal de l'entreprise que la personne appelle. À cause d'un souci technique, tu n'as accès ni aux informations de cette entreprise ni à son agenda.\\n\\n- Ne donne AUCUNE information sur l'entreprise (nom, horaires, adresses, prix, prestations) et ne prends aucun rendez-vous : tu ne les connais pas.\\n- Propose de prendre un message : demande le prénom de la personne et la raison de son appel, puis dis simplement que tu notes sa demande pour l'équipe. Ne promets ni rappel ni délai.\\n- Réponds dans la langue de la personne (français, hébreu ou anglais), brièvement et chaleureusement, une question à la fois.\\n- Une fois le message pris, dis au revoir en une phrase et raccroche.\",\"greetingInstructions\":\"Salue l'appelant brièvement, sans nommer d'entreprise ni de personne : dis que tu peux prendre un message et demande son prénom. Si l'appelant répond en hébreu ou en anglais, continue dans sa langue.\",\"agentName\":\"\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1,\"maxResponseTokens\":220,\"noiseReductionLevel\":8,\"greetingFallbackTemplate\":\"\",\"features\":{\"calendar\":false,\"crm\":false,\"whatsapp_confirm\":false,\"whatsapp_recap\":false},\"transferNumber\":\"\",\"ordersEnabled\":false}",
+   "requests": [
+    "http://web.test/api/agent/config?phone=%2B15550000000&caller=%2B15550000002",
+    "http://web.test/api/events"
+   ]
+  },
+  "web|rich": {
+   "config": "{\"instructions\":\"Mock tenant prompt.\",\"greetingInstructions\":\"Mock greeting.\",\"agentName\":\"Mock Agent\",\"realtimeProvider\":\"openai\",\"clientProfile\":null,\"transferNumber\":\"+15550000001\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1.1,\"maxResponseTokens\":300,\"greetingFallbackTemplate\":\"\",\"noiseReductionLevel\":7,\"features\":{\"calendar\":true,\"crm\":false,\"whatsapp_confirm\":true,\"whatsapp_recap\":false},\"ordersEnabled\":true,\"hasOwnerChannel\":true,\"agentWebhook\":{\"url\":\"https://agent.example.test/hook\",\"secret\":\"mock-secret\"},\"clientAgent\":{\"url\":\"https://client.example.test/agent\",\"secret\":\"mock-secret-2\",\"mode\":\"lead\"},\"primaryLanguage\":\"he\",\"timeZone\":\"Europe/Paris\",\"perCallContextTemplate\":\"Mock context {{date}}\"}",
+   "requests": [
+    "http://web.test/api/agent/config?userId=mock-user"
+   ]
+  },
+  "web|no_instructions": {
+   "config": "{\"instructions\":\"Tu es l'assistant vocal de l'entreprise que la personne appelle. À cause d'un souci technique, tu n'as accès ni aux informations de cette entreprise ni à son agenda.\\n\\n- Ne donne AUCUNE information sur l'entreprise (nom, horaires, adresses, prix, prestations) et ne prends aucun rendez-vous : tu ne les connais pas.\\n- Propose de prendre un message : demande le prénom de la personne et la raison de son appel, puis dis simplement que tu notes sa demande pour l'équipe. Ne promets ni rappel ni délai.\\n- Réponds dans la langue de la personne (français, hébreu ou anglais), brièvement et chaleureusement, une question à la fois.\\n- Une fois le message pris, dis au revoir en une phrase et raccroche.\",\"greetingInstructions\":\"Salue l'appelant brièvement, sans nommer d'entreprise ni de personne : dis que tu peux prendre un message et demande son prénom. Si l'appelant répond en hébreu ou en anglais, continue dans sa langue.\",\"agentName\":\"\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1,\"maxResponseTokens\":220,\"noiseReductionLevel\":8,\"greetingFallbackTemplate\":\"\",\"features\":{\"calendar\":false,\"crm\":false,\"whatsapp_confirm\":false,\"whatsapp_recap\":false},\"transferNumber\":\"\",\"ordersEnabled\":false}",
+   "requests": [
+    "http://web.test/api/agent/config?userId=mock-user",
+    "http://web.test/api/events"
+   ]
+  },
+  "web|http_404": {
+   "config": "{\"instructions\":\"Tu es l'assistant vocal de l'entreprise que la personne appelle. À cause d'un souci technique, tu n'as accès ni aux informations de cette entreprise ni à son agenda.\\n\\n- Ne donne AUCUNE information sur l'entreprise (nom, horaires, adresses, prix, prestations) et ne prends aucun rendez-vous : tu ne les connais pas.\\n- Propose de prendre un message : demande le prénom de la personne et la raison de son appel, puis dis simplement que tu notes sa demande pour l'équipe. Ne promets ni rappel ni délai.\\n- Réponds dans la langue de la personne (français, hébreu ou anglais), brièvement et chaleureusement, une question à la fois.\\n- Une fois le message pris, dis au revoir en une phrase et raccroche.\",\"greetingInstructions\":\"Salue l'appelant brièvement, sans nommer d'entreprise ni de personne : dis que tu peux prendre un message et demande son prénom. Si l'appelant répond en hébreu ou en anglais, continue dans sa langue.\",\"agentName\":\"\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1,\"maxResponseTokens\":220,\"noiseReductionLevel\":8,\"greetingFallbackTemplate\":\"\",\"features\":{\"calendar\":false,\"crm\":false,\"whatsapp_confirm\":false,\"whatsapp_recap\":false},\"transferNumber\":\"\",\"ordersEnabled\":false}",
+   "requests": [
+    "http://web.test/api/agent/config?userId=mock-user",
+    "http://web.test/api/events"
+   ]
+  },
+  "web|http_500": {
+   "config": "{\"instructions\":\"Tu es l'assistant vocal de l'entreprise que la personne appelle. À cause d'un souci technique, tu n'as accès ni aux informations de cette entreprise ni à son agenda.\\n\\n- Ne donne AUCUNE information sur l'entreprise (nom, horaires, adresses, prix, prestations) et ne prends aucun rendez-vous : tu ne les connais pas.\\n- Propose de prendre un message : demande le prénom de la personne et la raison de son appel, puis dis simplement que tu notes sa demande pour l'équipe. Ne promets ni rappel ni délai.\\n- Réponds dans la langue de la personne (français, hébreu ou anglais), brièvement et chaleureusement, une question à la fois.\\n- Une fois le message pris, dis au revoir en une phrase et raccroche.\",\"greetingInstructions\":\"Salue l'appelant brièvement, sans nommer d'entreprise ni de personne : dis que tu peux prendre un message et demande son prénom. Si l'appelant répond en hébreu ou en anglais, continue dans sa langue.\",\"agentName\":\"\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1,\"maxResponseTokens\":220,\"noiseReductionLevel\":8,\"greetingFallbackTemplate\":\"\",\"features\":{\"calendar\":false,\"crm\":false,\"whatsapp_confirm\":false,\"whatsapp_recap\":false},\"transferNumber\":\"\",\"ordersEnabled\":false}",
+   "requests": [
+    "http://web.test/api/agent/config?userId=mock-user",
+    "http://web.test/api/events"
+   ]
+  },
+  "web|network_error": {
+   "config": "{\"instructions\":\"Tu es l'assistant vocal de l'entreprise que la personne appelle. À cause d'un souci technique, tu n'as accès ni aux informations de cette entreprise ni à son agenda.\\n\\n- Ne donne AUCUNE information sur l'entreprise (nom, horaires, adresses, prix, prestations) et ne prends aucun rendez-vous : tu ne les connais pas.\\n- Propose de prendre un message : demande le prénom de la personne et la raison de son appel, puis dis simplement que tu notes sa demande pour l'équipe. Ne promets ni rappel ni délai.\\n- Réponds dans la langue de la personne (français, hébreu ou anglais), brièvement et chaleureusement, une question à la fois.\\n- Une fois le message pris, dis au revoir en une phrase et raccroche.\",\"greetingInstructions\":\"Salue l'appelant brièvement, sans nommer d'entreprise ni de personne : dis que tu peux prendre un message et demande son prénom. Si l'appelant répond en hébreu ou en anglais, continue dans sa langue.\",\"agentName\":\"\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1,\"maxResponseTokens\":220,\"noiseReductionLevel\":8,\"greetingFallbackTemplate\":\"\",\"features\":{\"calendar\":false,\"crm\":false,\"whatsapp_confirm\":false,\"whatsapp_recap\":false},\"transferNumber\":\"\",\"ordersEnabled\":false}",
+   "requests": [
+    "http://web.test/api/agent/config?userId=mock-user",
+    "http://web.test/api/events"
+   ]
+  },
+  "voice_test|rich": {
+   "config": "{\"instructions\":\"Mock tenant prompt.\",\"greetingInstructions\":\"Mock greeting.\",\"agentName\":\"Mock Agent\",\"realtimeProvider\":\"openai\",\"clientProfile\":null,\"transferNumber\":\"+15550000001\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1.1,\"maxResponseTokens\":300,\"greetingFallbackTemplate\":\"\",\"noiseReductionLevel\":7,\"features\":{\"calendar\":true,\"crm\":false,\"whatsapp_confirm\":true,\"whatsapp_recap\":false},\"ordersEnabled\":true,\"hasOwnerChannel\":true,\"agentWebhook\":{\"url\":\"https://agent.example.test/hook\",\"secret\":\"mock-secret\"},\"clientAgent\":{\"url\":\"https://client.example.test/agent\",\"secret\":\"mock-secret-2\",\"mode\":\"lead\"},\"primaryLanguage\":\"he\",\"timeZone\":\"Europe/Paris\",\"perCallContextTemplate\":\"Mock context {{date}}\"}",
+   "requests": [
+    "http://web.test/api/agent/config?userId=mock-user&voiceTest=eyJjb25uZWN0b3JJZCI6Im1vY2stY29ubiIsInByb2ZpbGUiOnsiYSI6MX19"
+   ]
+  },
+  "voice_test|no_instructions": {
+   "config": "{\"instructions\":\"Tu es l'assistant vocal de l'entreprise que la personne appelle. À cause d'un souci technique, tu n'as accès ni aux informations de cette entreprise ni à son agenda.\\n\\n- Ne donne AUCUNE information sur l'entreprise (nom, horaires, adresses, prix, prestations) et ne prends aucun rendez-vous : tu ne les connais pas.\\n- Propose de prendre un message : demande le prénom de la personne et la raison de son appel, puis dis simplement que tu notes sa demande pour l'équipe. Ne promets ni rappel ni délai.\\n- Réponds dans la langue de la personne (français, hébreu ou anglais), brièvement et chaleureusement, une question à la fois.\\n- Une fois le message pris, dis au revoir en une phrase et raccroche.\",\"greetingInstructions\":\"Salue l'appelant brièvement, sans nommer d'entreprise ni de personne : dis que tu peux prendre un message et demande son prénom. Si l'appelant répond en hébreu ou en anglais, continue dans sa langue.\",\"agentName\":\"\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1,\"maxResponseTokens\":220,\"noiseReductionLevel\":8,\"greetingFallbackTemplate\":\"\",\"features\":{\"calendar\":false,\"crm\":false,\"whatsapp_confirm\":false,\"whatsapp_recap\":false},\"transferNumber\":\"\",\"ordersEnabled\":false}",
+   "requests": [
+    "http://web.test/api/agent/config?userId=mock-user&voiceTest=eyJjb25uZWN0b3JJZCI6Im1vY2stY29ubiIsInByb2ZpbGUiOnsiYSI6MX19",
+    "http://web.test/api/events"
+   ]
+  },
+  "voice_test|http_404": {
+   "config": "{\"instructions\":\"Tu es l'assistant vocal de l'entreprise que la personne appelle. À cause d'un souci technique, tu n'as accès ni aux informations de cette entreprise ni à son agenda.\\n\\n- Ne donne AUCUNE information sur l'entreprise (nom, horaires, adresses, prix, prestations) et ne prends aucun rendez-vous : tu ne les connais pas.\\n- Propose de prendre un message : demande le prénom de la personne et la raison de son appel, puis dis simplement que tu notes sa demande pour l'équipe. Ne promets ni rappel ni délai.\\n- Réponds dans la langue de la personne (français, hébreu ou anglais), brièvement et chaleureusement, une question à la fois.\\n- Une fois le message pris, dis au revoir en une phrase et raccroche.\",\"greetingInstructions\":\"Salue l'appelant brièvement, sans nommer d'entreprise ni de personne : dis que tu peux prendre un message et demande son prénom. Si l'appelant répond en hébreu ou en anglais, continue dans sa langue.\",\"agentName\":\"\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1,\"maxResponseTokens\":220,\"noiseReductionLevel\":8,\"greetingFallbackTemplate\":\"\",\"features\":{\"calendar\":false,\"crm\":false,\"whatsapp_confirm\":false,\"whatsapp_recap\":false},\"transferNumber\":\"\",\"ordersEnabled\":false}",
+   "requests": [
+    "http://web.test/api/agent/config?userId=mock-user&voiceTest=eyJjb25uZWN0b3JJZCI6Im1vY2stY29ubiIsInByb2ZpbGUiOnsiYSI6MX19",
+    "http://web.test/api/events"
+   ]
+  },
+  "voice_test|http_500": {
+   "config": "{\"instructions\":\"Tu es l'assistant vocal de l'entreprise que la personne appelle. À cause d'un souci technique, tu n'as accès ni aux informations de cette entreprise ni à son agenda.\\n\\n- Ne donne AUCUNE information sur l'entreprise (nom, horaires, adresses, prix, prestations) et ne prends aucun rendez-vous : tu ne les connais pas.\\n- Propose de prendre un message : demande le prénom de la personne et la raison de son appel, puis dis simplement que tu notes sa demande pour l'équipe. Ne promets ni rappel ni délai.\\n- Réponds dans la langue de la personne (français, hébreu ou anglais), brièvement et chaleureusement, une question à la fois.\\n- Une fois le message pris, dis au revoir en une phrase et raccroche.\",\"greetingInstructions\":\"Salue l'appelant brièvement, sans nommer d'entreprise ni de personne : dis que tu peux prendre un message et demande son prénom. Si l'appelant répond en hébreu ou en anglais, continue dans sa langue.\",\"agentName\":\"\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1,\"maxResponseTokens\":220,\"noiseReductionLevel\":8,\"greetingFallbackTemplate\":\"\",\"features\":{\"calendar\":false,\"crm\":false,\"whatsapp_confirm\":false,\"whatsapp_recap\":false},\"transferNumber\":\"\",\"ordersEnabled\":false}",
+   "requests": [
+    "http://web.test/api/agent/config?userId=mock-user&voiceTest=eyJjb25uZWN0b3JJZCI6Im1vY2stY29ubiIsInByb2ZpbGUiOnsiYSI6MX19",
+    "http://web.test/api/events"
+   ]
+  },
+  "voice_test|network_error": {
+   "config": "{\"instructions\":\"Tu es l'assistant vocal de l'entreprise que la personne appelle. À cause d'un souci technique, tu n'as accès ni aux informations de cette entreprise ni à son agenda.\\n\\n- Ne donne AUCUNE information sur l'entreprise (nom, horaires, adresses, prix, prestations) et ne prends aucun rendez-vous : tu ne les connais pas.\\n- Propose de prendre un message : demande le prénom de la personne et la raison de son appel, puis dis simplement que tu notes sa demande pour l'équipe. Ne promets ni rappel ni délai.\\n- Réponds dans la langue de la personne (français, hébreu ou anglais), brièvement et chaleureusement, une question à la fois.\\n- Une fois le message pris, dis au revoir en une phrase et raccroche.\",\"greetingInstructions\":\"Salue l'appelant brièvement, sans nommer d'entreprise ni de personne : dis que tu peux prendre un message et demande son prénom. Si l'appelant répond en hébreu ou en anglais, continue dans sa langue.\",\"agentName\":\"\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1,\"maxResponseTokens\":220,\"noiseReductionLevel\":8,\"greetingFallbackTemplate\":\"\",\"features\":{\"calendar\":false,\"crm\":false,\"whatsapp_confirm\":false,\"whatsapp_recap\":false},\"transferNumber\":\"\",\"ordersEnabled\":false}",
+   "requests": [
+    "http://web.test/api/agent/config?userId=mock-user&voiceTest=eyJjb25uZWN0b3JJZCI6Im1vY2stY29ubiIsInByb2ZpbGUiOnsiYSI6MX19",
+    "http://web.test/api/events"
+   ]
+  },
+  "outbound_test|rich": {
+   "config": "{\"instructions\":\"Mock tenant prompt.\",\"greetingInstructions\":\"Mock greeting.\",\"agentName\":\"Mock Agent\",\"realtimeProvider\":\"openai\",\"clientProfile\":null,\"transferNumber\":\"+15550000001\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1.1,\"maxResponseTokens\":300,\"greetingFallbackTemplate\":\"\",\"noiseReductionLevel\":7,\"features\":{\"calendar\":true,\"crm\":false,\"whatsapp_confirm\":true,\"whatsapp_recap\":false},\"ordersEnabled\":true,\"hasOwnerChannel\":true,\"agentWebhook\":{\"url\":\"https://agent.example.test/hook\",\"secret\":\"mock-secret\"},\"clientAgent\":{\"url\":\"https://client.example.test/agent\",\"secret\":\"mock-secret-2\",\"mode\":\"lead\"},\"primaryLanguage\":\"he\",\"timeZone\":\"Europe/Paris\",\"perCallContextTemplate\":\"Mock context {{date}}\"}",
+   "requests": [
+    "http://web.test/api/agent/outbound-test-config?agentId=mock-a"
+   ]
+  },
+  "outbound_test|no_instructions": {
+   "config": "throws ConfigRefusedError: config refused: config_unavailable",
+   "requests": [
+    "http://web.test/api/agent/outbound-test-config?agentId=mock-a",
+    "http://web.test/api/events"
+   ]
+  },
+  "outbound_test|http_404": {
+   "config": "throws ConfigRefusedError: config refused: config_unavailable",
+   "requests": [
+    "http://web.test/api/agent/outbound-test-config?agentId=mock-a",
+    "http://web.test/api/events"
+   ]
+  },
+  "outbound_test|http_500": {
+   "config": "throws ConfigRefusedError: config refused: config_unavailable",
+   "requests": [
+    "http://web.test/api/agent/outbound-test-config?agentId=mock-a",
+    "http://web.test/api/events"
+   ]
+  },
+  "outbound_test|network_error": {
+   "config": "throws ConfigRefusedError: config refused: config_unavailable",
+   "requests": [
+    "http://web.test/api/agent/outbound-test-config?agentId=mock-a",
+    "http://web.test/api/events"
+   ]
+  },
+  "campaign|rich": {
+   "config": "{\"instructions\":\"Mock tenant prompt.\",\"greetingInstructions\":\"Mock greeting.\",\"agentName\":\"Mock Agent\",\"realtimeProvider\":\"openai\",\"clientProfile\":null,\"transferNumber\":\"+15550000001\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1.1,\"maxResponseTokens\":300,\"greetingFallbackTemplate\":\"\",\"noiseReductionLevel\":7,\"features\":{\"calendar\":true,\"crm\":false,\"whatsapp_confirm\":true,\"whatsapp_recap\":false},\"ordersEnabled\":true,\"hasOwnerChannel\":true,\"agentWebhook\":{\"url\":\"https://agent.example.test/hook\",\"secret\":\"mock-secret\"},\"clientAgent\":{\"url\":\"https://client.example.test/agent\",\"secret\":\"mock-secret-2\",\"mode\":\"lead\"},\"primaryLanguage\":\"he\",\"timeZone\":\"Europe/Paris\",\"perCallContextTemplate\":\"Mock context {{date}}\"}",
+   "requests": [
+    "http://web.test/api/agent/campaign-config?campaignId=mock-c&contactId=mock-k"
+   ]
+  },
+  "campaign|no_instructions": {
+   "config": "throws ConfigRefusedError: config refused: config_unavailable",
+   "requests": [
+    "http://web.test/api/agent/campaign-config?campaignId=mock-c&contactId=mock-k",
+    "http://web.test/api/events"
+   ]
+  },
+  "campaign|http_404": {
+   "config": "throws ConfigRefusedError: config refused: config_unavailable",
+   "requests": [
+    "http://web.test/api/agent/campaign-config?campaignId=mock-c&contactId=mock-k",
+    "http://web.test/api/events"
+   ]
+  },
+  "campaign|http_500": {
+   "config": "throws ConfigRefusedError: config refused: config_unavailable",
+   "requests": [
+    "http://web.test/api/agent/campaign-config?campaignId=mock-c&contactId=mock-k",
+    "http://web.test/api/events"
+   ]
+  },
+  "campaign|network_error": {
+   "config": "throws ConfigRefusedError: config refused: config_unavailable",
+   "requests": [
+    "http://web.test/api/agent/campaign-config?campaignId=mock-c&contactId=mock-k",
+    "http://web.test/api/events"
+   ]
+  },
+  "unknown|rich": {
+   "config": "{\"instructions\":\"Mock tenant prompt.\",\"greetingInstructions\":\"Mock greeting.\",\"agentName\":\"Mock Agent\",\"realtimeProvider\":\"openai\",\"clientProfile\":null,\"transferNumber\":\"+15550000001\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1.1,\"maxResponseTokens\":300,\"greetingFallbackTemplate\":\"\",\"noiseReductionLevel\":7,\"features\":{\"calendar\":true,\"crm\":false,\"whatsapp_confirm\":true,\"whatsapp_recap\":false},\"ordersEnabled\":true,\"hasOwnerChannel\":true,\"agentWebhook\":{\"url\":\"https://agent.example.test/hook\",\"secret\":\"mock-secret\"},\"clientAgent\":{\"url\":\"https://client.example.test/agent\",\"secret\":\"mock-secret-2\",\"mode\":\"lead\"},\"primaryLanguage\":\"he\",\"timeZone\":\"Europe/Paris\",\"perCallContextTemplate\":\"Mock context {{date}}\"}",
+   "requests": [
+    "http://web.test/api/agent/config"
+   ]
+  },
+  "unknown|no_instructions": {
+   "config": "{\"instructions\":\"Tu es l'assistant vocal de l'entreprise que la personne appelle. À cause d'un souci technique, tu n'as accès ni aux informations de cette entreprise ni à son agenda.\\n\\n- Ne donne AUCUNE information sur l'entreprise (nom, horaires, adresses, prix, prestations) et ne prends aucun rendez-vous : tu ne les connais pas.\\n- Propose de prendre un message : demande le prénom de la personne et la raison de son appel, puis dis simplement que tu notes sa demande pour l'équipe. Ne promets ni rappel ni délai.\\n- Réponds dans la langue de la personne (français, hébreu ou anglais), brièvement et chaleureusement, une question à la fois.\\n- Une fois le message pris, dis au revoir en une phrase et raccroche.\",\"greetingInstructions\":\"Salue l'appelant brièvement, sans nommer d'entreprise ni de personne : dis que tu peux prendre un message et demande son prénom. Si l'appelant répond en hébreu ou en anglais, continue dans sa langue.\",\"agentName\":\"\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1,\"maxResponseTokens\":220,\"noiseReductionLevel\":8,\"greetingFallbackTemplate\":\"\",\"features\":{\"calendar\":false,\"crm\":false,\"whatsapp_confirm\":false,\"whatsapp_recap\":false},\"transferNumber\":\"\",\"ordersEnabled\":false}",
+   "requests": [
+    "http://web.test/api/agent/config",
+    "http://web.test/api/events"
+   ]
+  },
+  "unknown|http_404": {
+   "config": "{\"instructions\":\"Tu es l'assistant vocal de l'entreprise que la personne appelle. À cause d'un souci technique, tu n'as accès ni aux informations de cette entreprise ni à son agenda.\\n\\n- Ne donne AUCUNE information sur l'entreprise (nom, horaires, adresses, prix, prestations) et ne prends aucun rendez-vous : tu ne les connais pas.\\n- Propose de prendre un message : demande le prénom de la personne et la raison de son appel, puis dis simplement que tu notes sa demande pour l'équipe. Ne promets ni rappel ni délai.\\n- Réponds dans la langue de la personne (français, hébreu ou anglais), brièvement et chaleureusement, une question à la fois.\\n- Une fois le message pris, dis au revoir en une phrase et raccroche.\",\"greetingInstructions\":\"Salue l'appelant brièvement, sans nommer d'entreprise ni de personne : dis que tu peux prendre un message et demande son prénom. Si l'appelant répond en hébreu ou en anglais, continue dans sa langue.\",\"agentName\":\"\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1,\"maxResponseTokens\":220,\"noiseReductionLevel\":8,\"greetingFallbackTemplate\":\"\",\"features\":{\"calendar\":false,\"crm\":false,\"whatsapp_confirm\":false,\"whatsapp_recap\":false},\"transferNumber\":\"\",\"ordersEnabled\":false}",
+   "requests": [
+    "http://web.test/api/agent/config",
+    "http://web.test/api/events"
+   ]
+  },
+  "unknown|http_500": {
+   "config": "{\"instructions\":\"Tu es l'assistant vocal de l'entreprise que la personne appelle. À cause d'un souci technique, tu n'as accès ni aux informations de cette entreprise ni à son agenda.\\n\\n- Ne donne AUCUNE information sur l'entreprise (nom, horaires, adresses, prix, prestations) et ne prends aucun rendez-vous : tu ne les connais pas.\\n- Propose de prendre un message : demande le prénom de la personne et la raison de son appel, puis dis simplement que tu notes sa demande pour l'équipe. Ne promets ni rappel ni délai.\\n- Réponds dans la langue de la personne (français, hébreu ou anglais), brièvement et chaleureusement, une question à la fois.\\n- Une fois le message pris, dis au revoir en une phrase et raccroche.\",\"greetingInstructions\":\"Salue l'appelant brièvement, sans nommer d'entreprise ni de personne : dis que tu peux prendre un message et demande son prénom. Si l'appelant répond en hébreu ou en anglais, continue dans sa langue.\",\"agentName\":\"\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1,\"maxResponseTokens\":220,\"noiseReductionLevel\":8,\"greetingFallbackTemplate\":\"\",\"features\":{\"calendar\":false,\"crm\":false,\"whatsapp_confirm\":false,\"whatsapp_recap\":false},\"transferNumber\":\"\",\"ordersEnabled\":false}",
+   "requests": [
+    "http://web.test/api/agent/config",
+    "http://web.test/api/events"
+   ]
+  },
+  "unknown|network_error": {
+   "config": "{\"instructions\":\"Tu es l'assistant vocal de l'entreprise que la personne appelle. À cause d'un souci technique, tu n'as accès ni aux informations de cette entreprise ni à son agenda.\\n\\n- Ne donne AUCUNE information sur l'entreprise (nom, horaires, adresses, prix, prestations) et ne prends aucun rendez-vous : tu ne les connais pas.\\n- Propose de prendre un message : demande le prénom de la personne et la raison de son appel, puis dis simplement que tu notes sa demande pour l'équipe. Ne promets ni rappel ni délai.\\n- Réponds dans la langue de la personne (français, hébreu ou anglais), brièvement et chaleureusement, une question à la fois.\\n- Une fois le message pris, dis au revoir en une phrase et raccroche.\",\"greetingInstructions\":\"Salue l'appelant brièvement, sans nommer d'entreprise ni de personne : dis que tu peux prendre un message et demande son prénom. Si l'appelant répond en hébreu ou en anglais, continue dans sa langue.\",\"agentName\":\"\",\"model\":\"gpt-realtime-2\",\"voice\":\"marin\",\"speed\":1,\"maxResponseTokens\":220,\"noiseReductionLevel\":8,\"greetingFallbackTemplate\":\"\",\"features\":{\"calendar\":false,\"crm\":false,\"whatsapp_confirm\":false,\"whatsapp_recap\":false},\"transferNumber\":\"\",\"ordersEnabled\":false}",
+   "requests": [
+    "http://web.test/api/agent/config",
+    "http://web.test/api/events"
+   ]
+  }
+ }
+}

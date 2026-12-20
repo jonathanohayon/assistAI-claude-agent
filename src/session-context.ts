@@ -24,6 +24,14 @@ export interface SessionContext {
     agentId?: string;
   };
   callId?: string;
+  /**
+   * The LiveKit job id (ctx.job.id, "AJ_…"): not personal. The SDK binds it
+   * as `job_id` on every log line of the job process (agents
+   * dist/ipc/job_proc_lazy_main.js startJobRequest: logger.child({ job_id, … })
+   * then setLoggerState), and remoteLog stamps it as `job_id` on every event
+   * of the call, so one grep ties our lines to the SDK's.
+   */
+  jobId?: string;
 }
 
 const sessionContext = new AsyncLocalStorage<SessionContext>();
@@ -55,4 +63,10 @@ export function currentCallId(): string | undefined {
  */
 export function callIdFromRoomName(roomName: string): string {
   return createHash('sha256').update(roomName, 'utf8').digest('hex').slice(0, 16);
+}
+
+/** The correlation ids of a job: its job id, and the call id from its room name (never the name itself). */
+export function callIds(job: { id?: string; room?: { name?: string } } | undefined, roomName?: string): Pick<SessionContext, 'jobId' | 'callId'> {
+  const name = roomName || job?.room?.name || '';
+  return { ...(job?.id ? { jobId: job.id } : {}), ...(name ? { callId: callIdFromRoomName(name) } : {}) };
 }
