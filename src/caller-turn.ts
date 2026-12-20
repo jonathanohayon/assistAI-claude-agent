@@ -21,6 +21,11 @@
  * is in by the end of the wait, the newest interim transcript (the deltas the
  * voice path's UserInputTranscribed stream also carries) is used, so a caller
  * who spoke is never sent as "".
+ *
+ * Stable interim: on Realtime the final usually lands after the tool call, so
+ * waiting for it cost ~1 s on most lead turns. An interim with no new delta
+ * for STABLE_MS is taken right away ("interim-stable"); the final, when it
+ * lands, still records the corrected words for the next turn.
  */
 
 import { sniffLang } from './lang-sniff.js';
@@ -32,8 +37,39 @@ import { sniffLang } from './lang-sniff.js';
  */
 export const CALLER_SAID_WAIT_MS = 1000;
 
+/**
+ * An interim transcript with no new delta for this long is taken as the
+ * caller's words without waiting for the final (source "interim-stable").
+ * On Realtime the final usually lands after the tool call, so waiting for it
+ * added ~1 s to most lead turns. Still capped by CALLER_SAID_WAIT_MS.
+ */
+export const STABLE_MS = 250;
+
 /** Where `callerSaid` came from (logged, never the words themselves). */
-export type CallerSaidSource = 'final' | 'interim' | 'none';
+export type CallerSaidSource = 'final' | 'interim' | 'interim-stable' | 'none';
+
+/** Time from a turn's speech_stopped to its final transcript, or 'pending'. */
+export type FinalAfterMs = number | 'pending';
+
+/** The lead tool's log line: numbers and the source only, never the words. */
+export function callerSaidLogLine(said: { source: CallerSaidSource; waitedMs: number; finalAfterMs: FinalAfterMs }): string {
+  return `[client_agent] caller_said source=${said.source} waited_ms=${said.waitedMs} final_after_ms=${said.finalAfterMs}`;
+}
+
+/** The late final of a turn whose caller_said line said "pending". */
+export function finalAfterLogLine(finalAfterMs: number, turn: number): string {
+  return `[client_agent] final_after_ms=${finalAfterMs} turn=${turn}`;
+}
+
+export type CallerTurnTrackerOptions = {
+  waitMs?: number;
+  stableMs?: number;
+  /**
+   * Called when the final of a turn lands AFTER callerSaidWithSource reported
+   * it 'pending' (one call per such turn): its speech_stopped → final time.
+   */
+  onLateFinal?: (finalAfterMs: number, turn: number) => void;
+};
 
 /**
  * The caller's language for the customer's agent: Hebrew when the caller's
@@ -45,8 +81,27 @@ export function callerLanguageOf(lastCallerText: string | undefined, primaryLang
   return lastCallerText && sniffLang(lastCallerText) === 'he' ? 'he' : primaryLanguage || 'fr';
 }
 
-export function createCallerTurnTracker(waitMs: number = CALLER_SAID_WAIT_MS) {
+export function createCallerTurnTracker(options: CallerTurnTrackerOptions | number = {}) {
+  const opts = typeof options === 'number' ? { waitMs: options } : options;
+  const waitMs = opts.waitMs ?? CALLER_SAID_WAIT_MS;
+  const stableMs = opts.stableMs ?? STABLE_MS;
   let lastSaid = '';
+  /** When the newest interim text last changed (Date.now()). */
+  let lastInterimAt = 0;
+  /** Re-arms a waiting call's stable timer on each new interim delta. */
+  let interimListeners: Array<() => void> = [];
+  /**
+   * Turns by speech_stopped, oldest first, for final_after_ms. A final ends
+   * the oldest one (finals of barge-in segments may come in any order: the
+   * timing is then approximate). Not cleared by a timed-out wait, so a late
+   * final is still measured; bounded in case finals are lost.
+   */
+  let turnCount = 0;
+  const stopped: Array<{ turn: number; at: number }> = [];
+  /** speech_stopped → final per turn (the newest few only). */
+  const finalAfter = new Map<number, number>();
+  /** Turns reported 'pending' to a tool call, awaiting their late final. */
+  const reportedPending = new Set<number>();
   /** Turns the caller ended (speech_stopped) whose final transcript is not in. */
   let outstanding = 0;
   /** One clock for interim and final transcripts: the newest one wins. */
@@ -70,36 +125,79 @@ export function createCallerTurnTracker(waitMs: number = CALLER_SAID_WAIT_MS) {
     return { text: '', source: 'none' };
   };
 
-  const callerSaidWithSource = async (): Promise<{ text: string; source: CallerSaidSource; waitedMs: number }> => {
-    if (outstanding === 0) return { ...read(), waitedMs: 0 };
+  /** The newest interim of a turn whose final is not in, newer than the last final. */
+  const pendingInterim = (): boolean => {
+    for (const v of interims.values()) if (v.seq > lastSaidSeq) return true;
+    return false;
+  };
+
+  /** final_after_ms of the newest turn: its number, or 'pending' (reported). */
+  const finalAfterOfNewestTurn = (): FinalAfterMs => {
+    if (turnCount === 0) return 'pending';
+    const ms = finalAfter.get(turnCount);
+    if (ms !== undefined) return ms;
+    reportedPending.add(turnCount);
+    for (const k of reportedPending) if (k <= turnCount - 8) reportedPending.delete(k);
+    return 'pending';
+  };
+
+  const callerSaidWithSource = async (): Promise<{
+    text: string;
+    source: CallerSaidSource;
+    waitedMs: number;
+    finalAfterMs: FinalAfterMs;
+  }> => {
+    if (outstanding === 0) return { ...read(), waitedMs: 0, finalAfterMs: finalAfterOfNewestTurn() };
     const started = Date.now();
-    const timedOut = await new Promise<boolean>((resolve) => {
-      const onRelease = () => {
+    const how = await new Promise<'final' | 'timeout' | 'stable'>((resolve) => {
+      let stableTimer: ReturnType<typeof setTimeout> | undefined;
+      const done = (r: 'final' | 'timeout' | 'stable') => {
         clearTimeout(timer);
-        resolve(false);
-      };
-      const timer = setTimeout(() => {
+        clearTimeout(stableTimer);
         waiters = waiters.filter((w) => w !== onRelease);
-        resolve(true);
-      }, waitMs);
+        interimListeners = interimListeners.filter((l) => l !== armStable);
+        resolve(r);
+      };
+      const onRelease = () => done('final');
+      // A non-empty interim with no new delta for stableMs wins early.
+      const armStable = () => {
+        clearTimeout(stableTimer);
+        if (!pendingInterim()) return;
+        const left = Math.max(0, stableMs - (Date.now() - lastInterimAt));
+        stableTimer = setTimeout(() => done('stable'), left);
+      };
+      const timer = setTimeout(() => done('timeout'), waitMs);
       waiters.push(onRelease);
+      interimListeners.push(armStable);
+      armStable();
     });
     // Turns given up on are not awaited again by the next tool call; a late
-    // final transcript still updates the caller's last words.
-    if (timedOut) outstanding = 0;
-    return { ...read(), waitedMs: Date.now() - started };
+    // final transcript still updates the caller's last words. A stable
+    // interim keeps them pending: their final is on its way.
+    if (how === 'timeout') outstanding = 0;
+    const r = read();
+    const source: CallerSaidSource = how === 'stable' && r.source === 'interim' ? 'interim-stable' : r.source;
+    return { text: r.text, source, waitedMs: Date.now() - started, finalAfterMs: finalAfterOfNewestTurn() };
   };
 
   return {
     /** The caller stopped speaking: a final transcript is on its way. */
     speechEnded(): void {
       outstanding += 1;
+      turnCount += 1;
+      stopped.push({ turn: turnCount, at: Date.now() });
+      if (stopped.length > 8) stopped.shift();
     },
     /** A partial transcript (the accumulated deltas) of item `itemId`. */
     interimTranscript(text: string, itemId?: string | null): void {
       const t = text.trim();
       if (!t) return;
-      interims.set(itemId ?? '', { text: t, seq: seq++ });
+      const key = itemId ?? '';
+      // The same text again is not a new delta: it does not reset stability.
+      if (interims.get(key)?.text === t) return;
+      interims.set(key, { text: t, seq: seq++ });
+      lastInterimAt = Date.now();
+      for (const l of [...interimListeners]) l();
     },
     /**
      * A final transcript (empty text too: it ends one pending turn). An empty
@@ -117,6 +215,13 @@ export function createCallerTurnTracker(waitMs: number = CALLER_SAID_WAIT_MS) {
         // Its words, at the time they were heard: never over a newer final.
         lastSaid = interim.text;
         lastSaidSeq = interim.seq;
+      }
+      const turn = stopped.shift();
+      if (turn) {
+        const ms = Date.now() - turn.at;
+        finalAfter.set(turn.turn, ms);
+        for (const k of finalAfter.keys()) if (k <= turn.turn - 8) finalAfter.delete(k);
+        if (reportedPending.delete(turn.turn)) opts.onLateFinal?.(ms, turn.turn);
       }
       if (outstanding > 0) outstanding -= 1;
       if (outstanding === 0) release();
