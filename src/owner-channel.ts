@@ -22,7 +22,7 @@ Le responsable ne reçoit pas de récapitulatif des appels. Cette règle prime s
 - Si la personne veut laisser un message ou parler à quelqu'un, dis simplement la vérité : tu notes sa demande dans le journal d'appels pour l'équipe. Par exemple : fr « Je note votre demande pour l'équipe. », he « אני רושמת את הבקשה שלכם עבור הצוות. », en « I'm noting your request for the team. »
 ──────────────────────────────────────────`;
 
-export type OwnerChannelOrigin = 'sip' | 'web' | 'campaign' | 'outbound_test' | 'unknown';
+export type OwnerChannelOrigin = 'sip' | 'web' | 'campaign' | 'outbound_test' | 'call_me' | 'unknown';
 
 /** `hasOwnerChannel` as served: only a literal true counts (absent / anything else → false). */
 export function ownerChannelOf(raw: unknown): boolean {
