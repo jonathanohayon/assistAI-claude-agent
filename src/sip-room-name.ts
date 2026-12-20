@@ -29,7 +29,7 @@ export const LIVEKIT_ID_SIZE = 12;
 
 /**
  * Room names WE create (never a LiveKit SIP dispatch name). The web mints them:
- *   callme__<userId>__<ts36>                       (lib/campaigns/dial.ts; origin "call_me", src/origin.ts)
+ *   callme__<userId>__<ts36>                       (lib/campaigns/dial.ts; its callee is a SIP participant → origin "sip")
  *   campaign__<campaignId>__<contactId>__<attempt> (lib/campaigns/dispatch.ts; also __test<ts>)
  *   livetest-<userId>-<ts36>, voicetest-<userId>-<ts36>, votry-<random> (lib/live-test/mint.ts)
  * The worker itself creates no room.
