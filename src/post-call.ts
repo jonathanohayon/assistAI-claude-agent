@@ -17,6 +17,7 @@
 
 import { POST_CALL_TIMEOUT_MS } from './constants.js';
 import type { CallChannel, TranscriptEntry } from './types.js';
+import type { LatencyMetricsPayload, TurnMetricsPayload } from './turn-metrics.js';
 import { currentCallId } from './session-context.js';
 import type { UnconfirmedWrite } from './unconfirmed-writes.js';
 import { buildVoiceTestEndPayload, type VoiceTestSession } from './voice-test.js';
@@ -160,6 +161,10 @@ export interface CallEndExtras {
   unconfirmedWrites?: UnconfirmedWrite[];
   /** #671: a call GPT-Live served (src/gpt-live.ts). undefined → key omitted. */
   recapCallerOnly?: true;
+  /** Per-turn response times, calls with a client agent only (src/turn-metrics.ts). */
+  turnMetrics?: TurnMetricsPayload;
+  /** Reply times on calls without a client agent, behind LATENCY_METRICS. */
+  latencyMetrics?: LatencyMetricsPayload;
 }
 
 /** The /api/calls/end body. Pure, so the exact JSON can be pinned in tests. */
@@ -203,6 +208,10 @@ export function buildCallEndPayload(p: {
       : {}),
     // #671: GPT-Live only, so every other call sends exactly the payload it sent before.
     ...(p.extras?.recapCallerOnly ? { recapCallerOnly: true as const } : {}),
+    // Only when served (src/turn-metrics.ts callMetricsFields): otherwise
+    // the payload is exactly the previous one.
+    ...(p.extras?.turnMetrics ? { turnMetrics: p.extras.turnMetrics } : {}),
+    ...(p.extras?.latencyMetrics ? { latencyMetrics: p.extras.latencyMetrics } : {}),
   };
 }
 
