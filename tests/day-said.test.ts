@@ -24,6 +24,7 @@
 // that is proven by the maintainer's live calls after release, on both engines.
 // Run with:  npx tsx tests/day-said.test.ts   (and under TZ=UTC)
 import assert from 'node:assert/strict';
+import { foundEvents } from './helpers/found-events.js';
 import { readFileSync } from 'node:fs';
 
 // Mock web env only — no real host, no real secret.
@@ -65,6 +66,7 @@ const MEASURED = new Date('2026-12-08T03:52:00Z'); // Tuesday 05:52 Jerusalem
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const toolsAt = (now: Date, opts: { language?: unknown; timeZone?: unknown; places?: any; resolveDay?: any } = {}): any =>
   makeCalendarTools({
+    unconfirmedWrites: foundEvents(),
     dialedPhone: '+15550000000',
     tenantUserId: '',
     getCallerPhone: () => '+15550000001',

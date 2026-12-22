@@ -9,6 +9,7 @@
 //
 // Mock web only: fetch is replaced, no real host, no real key.
 import assert from 'node:assert/strict';
+import { foundEvents } from './helpers/found-events.js';
 import { test } from 'node:test';
 
 import { withExplicitDay } from './helpers/day-said.js';
@@ -62,6 +63,8 @@ const TZ = 'Europe/Paris';
 /** A NEW call: its own log, shared by its calendar and orders tools. */
 const newCall = (f: { hasOwnerChannel?: unknown; canDeliverOwnerRecap?: unknown } = {}) => {
   const log = makeUnconfirmedWrites(TZ);
+  // Cancel and reschedule take only ids already returned in this call.
+  for (const id of ['evt_mock1', 'evt_mock2', 'evt_mock9']) log.noteFound(id, undefined);
   const common = {
     dialedPhone: '+15550000000',
     tenantUserId: '',
@@ -182,7 +185,10 @@ test('two different intents record two entries, in order', async () => {
 
 test('21 different NOT_KNOWN writes → capped at 20', async () => {
   const call = newCall();
-  for (let i = 0; i < 21; i++) await call.run('cancel_appointment', { event_id: `evt_mock${i}` }, NOT_KNOWN);
+  for (let i = 0; i < 21; i++) {
+    call.log.noteFound(`evt_mock${i}`, undefined);
+    await call.run('cancel_appointment', { event_id: `evt_mock${i}` }, NOT_KNOWN);
+  }
   assert.equal(UNCONFIRMED_WRITES_MAX, 20);
   const list = call.log.list();
   assert.equal(list.length, 20);
@@ -202,8 +208,8 @@ test('a new call starts empty (per-call isolation)', async () => {
 });
 
 test('tools built without a shared log still record per call (private log)', async () => {
-  const a = makeCalendarTools({ dialedPhone: '+15550000000', tenantUserId: '' });
-  const b = makeCalendarTools({ dialedPhone: '+15550000000', tenantUserId: '' });
+  const a = makeCalendarTools({ unconfirmedWrites: foundEvents(), dialedPhone: '+15550000000', tenantUserId: '' });
+  const b = makeCalendarTools({ unconfirmedWrites: foundEvents(), dialedPhone: '+15550000000', tenantUserId: '' });
   answers.set('/api/calendar/cancel', NOT_KNOWN);
   await quiet(() => a.cancel_appointment.execute(CANCEL, {} as never) as Promise<string>);
   // A second set of tools (another call) does not see the first call's intent.

@@ -6,6 +6,7 @@
 // inert `business` pass-through in the config fetcher.
 // Run with:  npx tsx tests/booking-places.test.ts
 import assert from 'node:assert/strict';
+import { foundEvents } from './helpers/found-events.js';
 import { withExplicitDay } from './helpers/day-said.js';
 import { readFileSync, readdirSync } from 'node:fs';
 
@@ -66,6 +67,7 @@ assert.match(
 type AnyTool = { description: string; parameters: unknown };
 const allTools: Record<string, AnyTool> = {
   ...(makeCalendarTools({
+    unconfirmedWrites: foundEvents(),
     dialedPhone: '+15550000000',
     tenantUserId: '',
     features: { calendar: true, crm: true },
@@ -177,6 +179,7 @@ const run = async (tool: any, args: Record<string, unknown>): Promise<string> =>
 };
 const toolsWith = (places: { id: string; name: string }[]) =>
   makeCalendarTools({
+    unconfirmedWrites: foundEvents(),
     dialedPhone: '+15550000000',
     tenantUserId: '',
     getCallerPhone: () => '0500000000',

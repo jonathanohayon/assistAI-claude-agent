@@ -10,6 +10,7 @@
 //
 // Mock web only: fetch is replaced, no real host, no real key.
 import assert from 'node:assert/strict';
+import { foundEvents } from './helpers/found-events.js';
 import { test } from 'node:test';
 
 import { withExplicitDay } from './helpers/day-said.js';
@@ -58,6 +59,7 @@ type Sent = { source: string; event: string; message: string; level: string; met
 const DAY = '2026-12-01';
 const toolsFor = (sendEvent?: Sink) => ({
   ...makeCalendarTools({
+    unconfirmedWrites: foundEvents(),
     dialedPhone: '+15550000000',
     tenantUserId: '',
     getCallerPhone: () => '+15550000001',
