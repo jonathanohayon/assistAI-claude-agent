@@ -306,11 +306,8 @@ assert.equal(clientAgentReachLogLine(false, undefined), '[client-agent] reached=
   assert.doesNotMatch(campaign, /clientAgentReached|connectorRoute/, 'campaign-result payload untouched');
   const agent = readFileSync(new URL('../agent.ts', import.meta.url), 'utf8');
   assert.match(agent, /callEndExtras\(reached, cfg\.connectorRoute\)/, 'agent.ts passes the extras to postCallEnd');
-  // questionReach = clientAgentReach, watched for the mic test's message (src/test-agent-message.ts).
-  assert.match(agent, /const questionReach = testAgentMessage\.watch\(clientAgentReach\);/, 'the questions still reach the call-end tracker');
-  assert.match(agent, /\.\.\.\(clientAgentLead \? \{ reach: questionReach \} : \{\}\)/, 'only T5c lead is tracked');
-  assert.equal((agent.match(/reach: questionReach,/g) ?? []).length, 1, 'voice turns are tracked');
-  assert.equal((agent.match(/reach: clientAgentReach,/g) ?? []).length, 1, 'the opening is tracked');
+  assert.match(agent, /\.\.\.\(clientAgentLead \? \{ reach: clientAgentReach \} : \{\}\)/, 'only T5c lead is tracked');
+  assert.equal((agent.match(/reach: clientAgentReach,/g) ?? []).length, 2, 'voice turns and the opening are tracked');
 }
 
 server.close();
