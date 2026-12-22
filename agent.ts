@@ -109,6 +109,7 @@ import {
 } from './src/voice-profile.js';
 import { toIsraeliLocal } from './src/phone.js';
 import { postCallEnd, postCampaignResult, postVoiceTestEnd } from './src/post-call.js';
+import { createTestEngineMessage } from './src/test-engine-message.js';
 import {
   inboundTestEndOf,
   maxDurationReached,
@@ -821,6 +822,18 @@ export default defineAgent<ProcessUserData>({
     let agentProducedAudio = false;
     session.on(voice.AgentSessionEventTypes.AgentStateChanged, (ev) => {
       if ((ev as { newState?: string }).newState === 'speaking') agentProducedAudio = true;
+    });
+    // An owner's mic test only: the page is told which engine speaks
+    // (src/test-engine-message.ts). A no-op on every other session.
+    const tellTestEngine = createTestEngineMessage({
+      voiceTest,
+      webhookMode,
+      configProvider: cfg.realtimeProvider,
+      engine: () => engine.provider,
+      publish: (payload) => ctx.room.localParticipant?.publishData(payload, { reliable: true }),
+    });
+    session.on(voice.AgentSessionEventTypes.AgentStateChanged, (ev) => {
+      if ((ev as { newState?: string }).newState === 'speaking') tellTestEngine();
     });
     const makeRefusalMessage = (provider: RealtimeProvider) =>
       createRefusalMessage({
