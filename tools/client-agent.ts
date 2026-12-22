@@ -45,8 +45,6 @@ export interface ClientAgentToolDeps {
   /** The served canDeliverOwnerRecap; with hasOwnerChannel, read through the one
    *  predicate canPromiseOwnerRecap (absent → hasOwnerChannel). */
   canDeliverOwnerRecap?: unknown;
-  /** The call is answered only for the customer's agent (customerAgentOnly): no message is offered or noted. */
-  takesNoMessage?: boolean;
 }
 
 /**
@@ -64,10 +62,6 @@ export function withCallerTurn(history: ClientAgentTurn[], callerSaid: string): 
 
 export function makeClientAgentTools(deps: ClientAgentToolDeps) {
   let turnId = 0;
-  const noAnswerOpts = () => ({
-    hasOwnerChannel: canPromiseOwnerRecap(deps.canDeliverOwnerRecap, deps.hasOwnerChannel),
-    ...(deps.takesNoMessage === true ? { takesNoMessage: true } : {}),
-  });
   const stallGate = createStallGate();
   const ask_client_agent = llm.tool({
     description:
@@ -129,7 +123,7 @@ export function makeClientAgentTools(deps: ClientAgentToolDeps) {
             /* turn metrics never change what the model is told */
           }
         }
-        return toolResultText(result, noAnswerOpts());
+        return toolResultText(result, { hasOwnerChannel: canPromiseOwnerRecap(deps.canDeliverOwnerRecap, deps.hasOwnerChannel) });
       } catch (e) {
         clearTimeout(stallTimer);
         stallGate.endTurn(stalled);
@@ -144,7 +138,7 @@ export function makeClientAgentTools(deps: ClientAgentToolDeps) {
           /* tracking never changes what the model is told */
         }
         console.log(`[client_agent] turn ${id} → error (${(e as Error)?.name ?? 'Error'})`);
-        return toolResultText({ answer: null, elapsedMs: 0, failure: 'network' }, noAnswerOpts());
+        return toolResultText({ answer: null, elapsedMs: 0, failure: 'network' }, { hasOwnerChannel: canPromiseOwnerRecap(deps.canDeliverOwnerRecap, deps.hasOwnerChannel) });
       }
     },
   });

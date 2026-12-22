@@ -174,19 +174,13 @@ function refused(reason: UnsafeReason, startedAt: number): ClientAgentResult {
 }
 
 /** What the model gets back from the tool (it decides the spoken words). */
-export function toolResultText(result: ClientAgentResult, opts: { hasOwnerChannel?: boolean; takesNoMessage?: boolean } = {}): string {
+export function toolResultText(result: ClientAgentResult, opts: { hasOwnerChannel?: boolean } = {}): string {
   if (result.answer) {
     return [
       `The business's assistant answered: «${result.answer}»`,
       'Tell the caller in their language. You may rephrase and translate, but repeat EXACTLY, unchanged: prices, dates, times, numbers, names, quantities and any yes/no.',
       'If the answer does not make sense for the question, say you will check again or ask the caller to clarify; never fill the gap yourself.',
     ].join('\n');
-  }
-  // A call answered only for the customer's agent (src/gpt-live.ts
-  // customerAgentOnly) takes no message, whatever recap its owner receives:
-  // the same "say only that" on every engine (GPT-Live: LIVE_BACKEND_AGENT_BLOCK).
-  if (opts.takesNoMessage === true) {
-    return "The business's system did not answer. Tell the caller, in one short sentence in their language, only that you can't check this right now. Do NOT offer to take, note or pass on a message, do NOT promise a call back or any delay. Do not guess the answer.";
   }
   // The owner channel (src/owner-channel.ts, #64): only an owner who receives
   // the end-of-call recap gets a message, so only then is one offered.
