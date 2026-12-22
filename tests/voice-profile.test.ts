@@ -81,7 +81,7 @@ assert.deepEqual(p.voiceOverrides, { xai: 'ara' }); // empty override ignored
 // the lock line is the block B text in the call language; the pronunciation
 // xAI takes natively (`replace`, sent by the worker) leaves Grok's prompt.
 const instr = profileInstructions(p, 'xai', ctx);
-assert.equal(mapGrok(p, ctx).speed, 1.1, 'Grok: native speed at the fast stop');
+assert.equal(mapGrok(p, ctx).speed, 1.15, 'Grok: native speed at the fast stop');
 assert.doesNotMatch(instr, /Parle un peu plus vite|brisk/);
 assert.match(instr, /Never use filler/);
 assert.match(instr, /Langue : parle uniquement en français/);

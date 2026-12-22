@@ -46,7 +46,7 @@ type Opts = { _options: { inputAudioTranscription: unknown; speed?: number } };
 const built = (extra: Record<string, unknown>) => new xai.realtime.RealtimeModel({ apiKey: 'test-key', ...extra }) as unknown as Opts;
 assert.deepEqual(built(grokTranscriptionOption(kt))._options.inputAudioTranscription, { keyterms: ['Ashdod'] });
 assert.deepEqual(built(grokTranscriptionOption(he))._options.inputAudioTranscription, { model: 'gpt-4o-mini-transcribe' }, 'plugin default kept');
-for (const [pace, speed] of [['very_slow', 0.85], ['slow', 0.93], ['fast', 1.1], ['very_fast', 1.2]] as const) {
+for (const [pace, speed] of [['very_slow', 0.85], ['slow', 0.93], ['fast', 1.15], ['very_fast', 1.35]] as const) {
   const m = mapGrok(resolveVoiceProfile({ pace }), ctx());
   assert.equal(m.speed, speed, pace);
   assert.equal(built(grokSpeedOption(m.speed) as never)._options.speed, speed, `${pace}: reaches the plugin`);
