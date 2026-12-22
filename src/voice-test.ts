@@ -172,9 +172,10 @@ export function buildVoiceTestEndPayload(
  * an empty transcript, the duration; no recap / summary on the web side, the
  * minutes still count through the marked row): a voice_test, or the
  * dashboard's live test of the reception, i.e. an origin 'web' session (the
- * web mints that metadata only for « Tester en direct »). A voice_test keeps
- * its own session (connectorId…). Any other origin (sip, campaign,
- * outbound_test, unknown) or a web origin without a userId → null: today's
+ * web mints that metadata only for « Tester en direct »), or a call-me (the
+ * receptionist calling its own account's owner, src/call-me.ts). A voice_test
+ * keeps its own session (connectorId…). Any other origin (sip, campaign,
+ * outbound_test, unknown) or one of these without a userId → null: today's
  * end, unchanged. Only the END reads this; the cap still reads `voiceTest`.
  */
 export function inboundTestEndOf(
@@ -182,7 +183,7 @@ export function inboundTestEndOf(
   voiceTest: VoiceTestSession | null,
 ): VoiceTestSession | null {
   if (voiceTest) return voiceTest;
-  if (origin.kind === 'web' && origin.userId) return { userId: origin.userId };
+  if ((origin.kind === 'web' || origin.kind === 'call_me') && origin.userId) return { userId: origin.userId };
   return null;
 }
 
