@@ -27,18 +27,6 @@ export function transferEligible(args: {
   );
 }
 
-/**
- * The transfer tool as registered on this call: phone calls only (inbound,
- * PSTN), with or without a number (without one the tool says so itself).
- * Any other call, a call-me included: no key, the model never sees it.
- */
-export function transferToolFor<T>(
-  origin: { kind: string; channel?: string | undefined },
-  transfer_call: T,
-): { transfer_call?: T } {
-  return origin.kind === 'sip' && origin.channel === 'pstn' ? { transfer_call } : {};
-}
-
 /** SIP REFER target for an E.164 number. */
 export function transferTarget(e164: string): string {
   return `tel:${e164}`;
