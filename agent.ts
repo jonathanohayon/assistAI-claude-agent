@@ -87,7 +87,6 @@ import { runPrerenderedOpenerStep } from './src/opener-gate.js';
 import { logLangSniff, sniffLang } from './src/lang-sniff.js';
 import { languageReminder } from './src/language-reminder.js';
 import { createCallerLines, sameAsLast } from './src/caller-line-once.js';
-import { createGptLiveTiming, installGptLiveTiming, wireGptLiveTiming } from './src/gpt-live-timing.js';
 import { callerLanguageOf, callerSaidLogLine, createCallerTurnTracker, finalAfterLogLine } from './src/caller-turn.js';
 import { createStallGate } from './src/stall-gate.js';
 import { detectOrigin, sipFromOf, sipToOf } from './src/origin.js';
@@ -371,13 +370,8 @@ export default defineAgent<ProcessUserData>({
     // its payloads are unchanged.
     // Per-turn response times (src/turn-metrics.ts), t_ms from the room join.
     const turnMetrics = createTurnMetricsTracker({ callStartMs: tConnectDone || phaseT0, mode: brainPlan.kind });
-    // GPT-Live: the steps between a question and its answer (src/gpt-live-timing.ts); empty on every other engine.
-    const gptLiveTiming = createGptLiveTiming();
     const clientAgentReach = createClientAgentReachTracker({
-      onAgentTiming: (timing) => {
-        turnMetrics.agentAnswered(timing);
-        gptLiveTiming.agentAnswered(timing);
-      },
+      onAgentTiming: (timing) => turnMetrics.agentAnswered(timing),
     });
     if (clientAgentLead) {
       console.log(`[client_agent] lead mode → ${urlHost(toolEndpoint!.url)}`);
@@ -663,10 +657,7 @@ export default defineAgent<ProcessUserData>({
     // GPT-Live: the seeded greeting goes out once per CALL, never again on a
     // reconnect (src/gpt-live.ts installGreetingOnce). No-op without a seed.
     const greetingOnce: GreetingOnceState = { greeted: false };
-    const GreetOnceGPTLiveModel = withSessionHook(GPTLiveModel, (sess) => {
-      installGreetingOnce(sess, greetingOnce);
-      installGptLiveTiming(sess, gptLiveTiming);
-    });
+    const GreetOnceGPTLiveModel = withSessionHook(GPTLiveModel, (sess) => installGreetingOnce(sess, greetingOnce));
 
     // Gemini Live: same capture of the session for the shutdown close (#14).
     // The OpenAI-only raw-event latency breakdown and the fatal-error gate
@@ -938,8 +929,6 @@ export default defineAgent<ProcessUserData>({
       // Lead calls only: the late final of a turn the tool did not wait for.
       // Numbers only, never the caller's words.
       ...(clientAgentLead ? { onLateFinal: (ms: number, turn: number) => console.log(finalAfterLogLine(ms, turn)) } : {}),
-      // GPT-Live's plugin gives a turn's text before its end (src/caller-turn.ts).
-      finalBeforeStop: () => engine.provider === 'openai_live',
     });
     /** T5c: the session is closed or closing; a finishing turn says nothing. */
     let voiceSessionClosed = false;
@@ -1010,7 +999,6 @@ export default defineAgent<ProcessUserData>({
     // Turn metrics: speech_stopped opens a turn, the next 'speaking' closes
     // its reply_ms (src/turn-metrics.ts). The tracker never throws.
     wireTurnMetrics(session, turnMetrics);
-    wireGptLiveTiming(session, gptLiveTiming);
     let fromNumber = '';
     let toNumber = origin.kind === 'sip' ? origin.calledNumber : '';
     let recapSent = false;
@@ -1261,7 +1249,6 @@ export default defineAgent<ProcessUserData>({
       if (reachLine) console.log(reachLine);
       const measured = turnMetrics.turns();
       logTurnLatencies(currentCallId() ?? 'none', measured);
-      for (const line of gptLiveTiming.lines(currentCallId() ?? 'none')) console.log(line);
       const metricsFields = callMetricsFields(measured, {
         // The mode the call was made in, recorded now (old calls keep their meaning).
         clientAgentMode: clientAgentLead ? 'lead' : clientAgentVoice ? 'voice' : undefined,

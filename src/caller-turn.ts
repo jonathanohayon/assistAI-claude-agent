@@ -26,14 +26,6 @@
  * waiting for it cost ~1 s on most lead turns. An interim with no new delta
  * for STABLE_MS is taken right away ("interim-stable"); the final, when it
  * lands, still records the corrected words for the next turn.
- *
- * Final BEFORE the stop (GPT-Live, `finalBeforeStop`): that plugin emits a
- * turn's final transcript and only then its speech_stopped
- * (gpt_live_model.js endSpeech). The stop must not open a wait for a text that
- * is already here: it cost the full CALLER_SAID_WAIT_MS on every question
- * (measured 22/12, 5 of 5). Only on that engine: elsewhere a final seen with
- * no stop pending can be an earlier turn's, and skipping the wait would send
- * the PREVIOUS question.
  */
 
 import { sniffLang } from './lang-sniff.js';
@@ -77,8 +69,6 @@ export type CallerTurnTrackerOptions = {
    * it 'pending' (one call per such turn): its speech_stopped → final time.
    */
   onLateFinal?: (finalAfterMs: number, turn: number) => void;
-  /** The engine serving the call NOW gives a turn's final before its stop (read at each event: a failover changes it). */
-  finalBeforeStop?: () => boolean;
 };
 
 /**
@@ -120,9 +110,6 @@ export function createCallerTurnTracker(options: CallerTurnTrackerOptions | numb
   /** Newest interim text per item still awaiting its final (key '' without an id). */
   const interims = new Map<string, { text: string; seq: number }>();
   let waiters: Array<() => void> = [];
-  const finalFirst = (): boolean => opts.finalBeforeStop?.() === true;
-  /** finalBeforeStop: a final is in and its own stop is not. */
-  let finalAwaitsStop = false;
 
   const release = () => {
     const w = waiters;
@@ -160,9 +147,7 @@ export function createCallerTurnTracker(options: CallerTurnTrackerOptions | numb
     waitedMs: number;
     finalAfterMs: FinalAfterMs;
   }> => {
-    // finalBeforeStop: words newer than the last final are a turn still being
-    // spoken or closed, whatever the stops say: waited for like any other.
-    if (outstanding === 0 && !(finalFirst() && pendingInterim())) return { ...read(), waitedMs: 0, finalAfterMs: finalAfterOfNewestTurn() };
+    if (outstanding === 0) return { ...read(), waitedMs: 0, finalAfterMs: finalAfterOfNewestTurn() };
     const started = Date.now();
     const how = await new Promise<'final' | 'timeout' | 'stable'>((resolve) => {
       let stableTimer: ReturnType<typeof setTimeout> | undefined;
@@ -198,15 +183,8 @@ export function createCallerTurnTracker(options: CallerTurnTrackerOptions | numb
   return {
     /** The caller stopped speaking: a final transcript is on its way. */
     speechEnded(): void {
-      turnCount += 1;
-      if (finalAwaitsStop && finalFirst()) {
-        // This turn's final came just before: nothing to wait for.
-        finalAwaitsStop = false;
-        finalAfter.set(turnCount, 0);
-        for (const k of finalAfter.keys()) if (k <= turnCount - 8) finalAfter.delete(k);
-        return;
-      }
       outstanding += 1;
+      turnCount += 1;
       stopped.push({ turn: turnCount, at: Date.now() });
       if (stopped.length > 8) stopped.shift();
     },
@@ -218,8 +196,6 @@ export function createCallerTurnTracker(options: CallerTurnTrackerOptions | numb
       // The same text again is not a new delta: it does not reset stability.
       if (interims.get(key)?.text === t) return;
       interims.set(key, { text: t, seq: seq++ });
-      // New words: the next stop is theirs, not the last final's.
-      finalAwaitsStop = false;
       lastInterimAt = Date.now();
       for (const l of [...interimListeners]) l();
     },
@@ -241,7 +217,6 @@ export function createCallerTurnTracker(options: CallerTurnTrackerOptions | numb
         lastSaidSeq = interim.seq;
       }
       const turn = stopped.shift();
-      finalAwaitsStop = !turn && finalFirst();
       if (turn) {
         const ms = Date.now() - turn.at;
         finalAfter.set(turn.turn, ms);
