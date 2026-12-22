@@ -182,13 +182,15 @@ export function gptLiveModelOptions(
 /**
  * The start-of-session developer message that carries the account's greeting
  * (and the AI disclosure it contains) word for word. Wording from OpenAI's
- * GPT-Live guides: "Read the following exactly, without an introduction or
- * explanation: <say>[text to read]</say>" (Prompting GPT-Live) and "begin
- * immediately, then pause to listen" (Managing GPT-Live sessions, "Greet before
- * the caller speaks").
+ * "Managing GPT-Live sessions" guide: "Immediately say the following disclosure
+ * exactly and in full before responding to the caller:" ("Deliver a
+ * disclosure") and "Then pause and listen." ("Greet before the caller speaks").
+ * Not the prompting guide's `<say>…</say>` form: the tags came out in a
+ * transcript (voice run of 22/12), and the guide doesn't say they can't be
+ * spoken. The greeting comes last, so nothing after it can be read aloud.
  */
 export function gptLiveGreetingMessage(greeting: string): string {
-  return `Greet the caller now. Read the following exactly, without an introduction or explanation: <say>${greeting}</say> Then pause and listen.`;
+  return `Greet the caller now. Immediately say the following greeting exactly and in full, without an introduction or explanation, then pause and listen:\n${greeting}`;
 }
 
 /**

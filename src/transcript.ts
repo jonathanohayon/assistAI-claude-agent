@@ -31,3 +31,6 @@ export const extractText = (content: unknown): string => {
   }
   return '';
 };
+
+/** The voice's line without the `<say>` tags a model can copy from its instructions, a cut one included (« </say »). */
+export const withoutSayTags = (text: string): string => (/<\/?say\b/i.test(text) ? text.replace(/<\/?say\b>?/gi, '').trim() : text);
