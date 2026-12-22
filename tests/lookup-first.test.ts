@@ -9,6 +9,9 @@ import { withExplicitDay } from './helpers/day-said.js';
 process.env['APP_URL'] = 'http://web.invalid';
 process.env['INTERNAL_SECRET'] = 'test-secret';
 const { makeCalendarTools, FIND_FIRST } = await import('../tools/calendar.js');
+const { buildPerCallContext } = await import('../src/per-call-context.js');
+const { callerNumber } = await import('../src/phone.js');
+const { sipFromOf } = await import('../src/origin.js');
 
 const posts: string[] = [];
 let answers: Record<string, { status: number; body: unknown }> = {};
@@ -20,7 +23,7 @@ globalThis.fetch = (async (url: string) => {
 }) as typeof fetch;
 
 const FOUND = { events: [{ eventId: 'evt_a', summary: 'RDV', start: '2026-12-01T10:00:00+02:00', end: '2026-12-01T10:30:00+02:00' }] };
-const newCall = () => {
+const newCall = (caller = '0500000123') => {
   posts.length = 0;
   answers = {
     '/api/calendar/find': { status: 200, body: FOUND },
@@ -30,7 +33,7 @@ const newCall = () => {
     '/api/sheets/contact': { status: 200, body: { success: true } },
   };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const tools: any = makeCalendarTools({ dialedPhone: '+15550000000', tenantUserId: '', getCallerPhone: () => '0500000123', now: () => new Date('2026-11-01T10:00:00Z') });
+  const tools: any = makeCalendarTools({ dialedPhone: '+15550000000', tenantUserId: '', getCallerPhone: () => caller, now: () => new Date('2026-11-01T10:00:00Z') });
   return (name: string, args: unknown): Promise<string> => tools[name].execute(withExplicitDay(tools[name], args), {});
 };
 const MOVE = { new_date: '2026-12-03', new_time: '15:30' };
@@ -81,4 +84,51 @@ test('an incomplete number: the agent is told to ask for the full one', async ()
   const message = 'Demande à la personne son numéro de téléphone complet.';
   answers['/api/calendar/find'] = { status: 400, body: { error: 'phone_incomplete', message } };
   assert.equal(await run('find_appointment', { phone: '0123' }), `Impossible : ${message}`);
+});
+
+// ---- hidden caller number ----
+
+const HIDDEN = [
+  { identity: 'sip_anonymous', attributes: { 'sip.phoneNumber': 'anonymous' } },
+  { identity: 'sip_anonymous', attributes: {} },
+  { identity: 'sip_', attributes: {} },
+  { identity: 'other', attributes: {} },
+] as const;
+
+for (const p of HIDDEN) {
+  test(`hidden number ${JSON.stringify(p)}: the agent is told to ask for it, and it is never used`, async () => {
+    const caller = callerNumber(sipFromOf(p as never));
+    assert.equal(caller, '');
+    const { perCallContext, callerHintBlock } = buildPerCallContext(caller, undefined, 'fr', new Date('2026-11-01T10:00:00Z'), 'Asia/Jerusalem');
+    assert.match(callerHintBlock, /Demande-lui son numéro/);
+    assert.ok(perCallContext.includes(callerHintBlock));
+    assert.ok(!perCallContext.includes('anonymous') && !perCallContext.includes('NE LE DEMANDE PAS'));
+    // The model calls the tool anyway, with an empty or a made-up value.
+    const message = 'Demande à la personne son numéro de téléphone complet.';
+    for (const [phone, body, said] of [
+      ['', { error: 'Téléphone requis' }, 'Impossible : Téléphone requis'],
+      ['anonymous', { error: 'phone_incomplete', message }, `Impossible : ${message}`],
+    ] as const) {
+      const run = newCall(caller);
+      answers['/api/calendar/find'] = { status: 400, body };
+      assert.equal(await run('find_appointment', { phone }), said);
+    }
+    // Saving a contact without a number asks for it, and sends nothing.
+    const run = newCall(caller);
+    assert.match(await run('save_contact', { name: 'Mock Client' }), /Demande à la personne son numéro/);
+    assert.deepEqual(posts, []);
+  });
+}
+
+test('a number that is shown is used as before', () => {
+  assert.equal(callerNumber('+972500000123'), '0500000123');
+  assert.equal(callerNumber('+33600000012'), '+33600000012');
+  assert.equal(callerNumber('0500000123'), '0500000123');
+});
+
+test('agent.ts gives the prompt and the tools the caller number through callerNumber only', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../agent.ts', import.meta.url), 'utf8');
+  assert.equal(src.split('callerNumber(fromNumber)').length - 1, 3);
+  assert.ok(!src.includes('toIsraeliLocal('));
 });
