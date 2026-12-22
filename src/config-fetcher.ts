@@ -130,17 +130,6 @@ export function primaryLanguageField(raw: unknown): { primaryLanguage?: CallStar
 }
 
 /**
- * `{ callLanguages }`: every language the call may use, when the web served a
- * list made ONLY of languages a call can start in. Anything else (absent, not
- * a list, empty, one unknown code) → `{}`: a partial list would point the
- * transcription away from a language the caller may speak. Never throws.
- */
-export function callLanguagesField(raw: unknown): { callLanguages?: CallStartLanguage[] } {
-  if (!Array.isArray(raw) || raw.length === 0 || !raw.every(isCallStartLanguage)) return {};
-  return { callLanguages: [...new Set(raw as CallStartLanguage[])] };
-}
-
-/**
  * `{ timeZone }` when the web served a zone Intl accepts (its canonical
  * name), `{}` otherwise: absent → no key at all, i.e. exactly today's config
  * (Asia/Jerusalem). An invalid value logs one line (the value is an admin
@@ -388,8 +377,6 @@ export async function fetchConfig(
       // Only a supported code is kept; absent or anything else → no key at
       // all, i.e. exactly today's config.
       ...primaryLanguageField(data.primaryLanguage),
-      // Every language the call may use; absent / invalid → no key at all.
-      ...callLanguagesField((data as Record<string, unknown>)['callLanguages']),
       // The account's time zone (users.time_zone), served only when set.
       // Absent / invalid → no key at all: Asia/Jerusalem, today's behaviour.
       ...timeZoneField((data as Record<string, unknown>)['timeZone']),

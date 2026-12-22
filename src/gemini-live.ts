@@ -21,17 +21,6 @@ import { GEMINI_CONTEXT_COMPRESSION, geminiPluginCompression } from './realtime-
 
 export const GEMINI_CONTEXT_WINDOW_COMPRESSION: ContextWindowCompressionConfig = geminiPluginCompression(GEMINI_CONTEXT_COMPRESSION);
 
-/**
- * What Gemini is told about the caller's transcription: every language the
- * call may use. Google (Live API reference, AudioTranscriptionConfig):
- * `languageCodes` = "BCP-47 language codes providing hints about the languages
- * present in the audio. If omitted or empty, defaults to automatic language
- * detection." Unknown languages → no option: the plugin's `{}`, as before.
- */
-export function geminiTranscriptionOption(callLanguages: readonly string[] | undefined): { inputAudioTranscription?: { languageCodes: string[] } } {
-  return callLanguages?.length ? { inputAudioTranscription: { languageCodes: [...callLanguages] } } : {};
-}
-
 type GeminiBase = ReturnType<typeof import('./realtime-provider.js').geminiLiveOptions>;
 type GeminiMappedLike = {
   language: string;
@@ -42,10 +31,10 @@ type GeminiMappedLike = {
 /**
  * The google.realtime.RealtimeModel options of a Gemini call: tamara-voice's
  * options, the profile's language + activity detection, the session voice,
- * the context window compression and the call's languages for the caller's
- * transcription (when the web sent them).
+ * and the context window compression (the only addition). Moved verbatim from
+ * agent.ts.
  */
-export function geminiModelOptions(base: GeminiBase, mapped: GeminiMappedLike, voice: string, callLanguages?: readonly string[]) {
+export function geminiModelOptions(base: GeminiBase, mapped: GeminiMappedLike, voice: string) {
   return {
     ...base,
     language: mapped.language,
@@ -59,6 +48,5 @@ export function geminiModelOptions(base: GeminiBase, mapped: GeminiMappedLike, v
     voice,
     // Without it a Gemini Live session ends at 15 min (above).
     contextWindowCompression: GEMINI_CONTEXT_WINDOW_COMPRESSION,
-    ...geminiTranscriptionOption(callLanguages),
   };
 }
