@@ -165,7 +165,7 @@ import {
   logTurnLatencies,
   wireTurnMetrics,
 } from './src/turn-metrics.js';
-import { extractText, withoutSayTags } from './src/transcript.js';
+import { extractText } from './src/transcript.js';
 import type {
   ProcessUserData,
   TranscriptEntry,
@@ -1207,8 +1207,7 @@ export default defineAgent<ProcessUserData>({
       };
       if (item?.type !== 'message') return;
       if (item.role !== 'assistant' && item.role !== 'user') return;
-      const said = extractText(item.content);
-      const text = item.role === 'assistant' ? withoutSayTags(said) : said;
+      const text = extractText(item.content);
       if (!text) return;
       // Dedupe vs the parallel UserInputTranscribed stream.
       if (sameAsLast(transcript, item.role, text)) return;

@@ -64,9 +64,8 @@ assert.equal(seeded.items.length, 1);
 const msg = seeded.items[0] as llm.ChatMessage;
 assert.equal(msg.role, 'system');
 assert.equal(msg.textContent, gptLiveGreetingMessage(GREETING));
-assert.ok(msg.textContent!.endsWith(`:\n${GREETING}`), 'the greeting word for word, and last');
-assert.doesNotMatch(msg.textContent!, /<\/?say/, 'no tag the voice could read or copy');
-assert.match(msg.textContent!, /^Greet the caller now\. Immediately say the following greeting exactly and in full/);
+assert.ok(msg.textContent!.includes(`<say>${GREETING}</say>`), 'the greeting word for word');
+assert.ok(msg.textContent!.startsWith('Greet the caller now. Read the following exactly, without an introduction or explanation:'));
 const emptyJson = JSON.stringify(llm.ChatContext.empty().toJSON());
 for (const p of ['openai', 'gemini', 'xai'] as const) {
   assert.equal(gptLiveSeedsGreeting(p, GREETING, false), false, p);
