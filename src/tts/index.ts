@@ -1,4 +1,5 @@
 import { elevenLabsTts } from './elevenlabs.js';
+import { openAiTts } from './openai.js';
 import type { TtsEngine, TtsEngineFactory } from './types.js';
 
 export * from './types.js';
@@ -16,22 +17,12 @@ export { PcmFrameQueue } from './pcm-queue.js';
  * variable d'environnement oubliée ne doit pas rendre un agent muet.
  */
 
-// Order = default preference. ElevenLabs is the only driver: the OpenAI
-// text-to-speech driver was removed because every model it could call
-// (tts-1, tts-1-hd, gpt-4o-mini-tts*) is shut down by OpenAI on 2027-01-06.
-// With no ElevenLabs key, getTtsEngine() returns null and every caller
-// already has its fallback: speakVerbatim lets the realtime model say the
-// line (src/speak-verbatim.ts), the holding line is skipped
-// (src/holding-line.ts).
-const FACTORIES: TtsEngineFactory[] = [elevenLabsTts];
-
-/** Engines that existed and were removed: asking for one warns, never crashes. */
-const REMOVED_ENGINES: ReadonlySet<string> = new Set(['openai']);
-
-/** The engine names this worker can build, in preference order (tests read it). */
-export function ttsEngineNames(): string[] {
-  return FACTORIES.map((f) => f.name);
-}
+// Ordre = préférence par défaut. ElevenLabs Turbo d'abord : mesuré à
+// 604–622 ms dans les deux langues contre 456/847 ms pour OpenAI, dont la
+// dispersion (366–975 ms) s'entend au téléphone. OpenAI reste le repli
+// quand aucune clé ElevenLabs n'est configurée — il n'ajoute aucun
+// fournisseur et le compte est déjà là.
+const FACTORIES: TtsEngineFactory[] = [elevenLabsTts, openAiTts];
 
 let cached: TtsEngine | null = null;
 
@@ -46,15 +37,9 @@ export function getTtsEngine(): TtsEngine | null {
       console.log(`[tts] moteur : ${cached.name}`);
       return cached;
     }
-    if (REMOVED_ENGINES.has(wanted)) {
-      console.warn(
-        `[tts] TTS_ENGINE=${wanted}: this engine was removed (its models are retired); using the first configured engine, else the realtime model`,
-      );
-    } else {
-      console.warn(
-        `[tts] moteur « ${wanted} » demandé mais indisponible — repli sur le premier configuré`,
-      );
-    }
+    console.warn(
+      `[tts] moteur « ${wanted} » demandé mais indisponible — repli sur le premier configuré`,
+    );
   }
 
   const fallback = FACTORIES.find((f) => f.available());

@@ -48,7 +48,6 @@ import {
   type WebhookTurn,
 } from './src/agent-webhook.js';
 import { getTtsEngine } from './src/tts/index.js';
-import { makeSpeakVerbatim } from './src/speak-verbatim.js';
 import { makeHoldingLine } from './src/holding-line.js';
 import { closeWithTimeout, createZombieWatch } from './src/realtime-shutdown.js';
 import { withSessionHook } from './src/session-hook.js';
@@ -958,15 +957,33 @@ export default defineAgent<ProcessUserData>({
      * mentions légales. Un TTS n'a pas cette latitude.
      *
      * Repli sur le modèle si aucun moteur n'est configuré : un agent qui
-     * paraphrase reste préférable à un agent muet (src/speak-verbatim.ts).
+     * paraphrase reste préférable à un agent muet.
      */
-    const speakVerbatim = makeSpeakVerbatim({
-      getTts: getTtsEngine,
-      session,
-      voice: cfg.voice,
-      language: cfg.primaryLanguage ?? 'fr',
-      speed: cfg.speed,
-    });
+    const speakVerbatim = async (text: string): Promise<void> => {
+      const tts = getTtsEngine();
+      if (tts) {
+        try {
+          const audio = await tts.speak(text, {
+            voice: cfg.voice,
+            language: cfg.primaryLanguage ?? 'fr',
+            ...(cfg.speed ? { speed: cfg.speed } : {}),
+          });
+          // addToChatCtx : le modèle doit savoir ce qui a été dit en son nom,
+          // sinon il repart de zéro au tour suivant.
+          const handle = session.say(text, { audio, addToChatCtx: true });
+          await Promise.race([
+            handle.waitForPlayout(),
+            new Promise((r) => setTimeout(r, 30_000)),
+          ]);
+          return;
+        } catch (err) {
+          console.warn(`[tts] ${(err as Error).message} — repli sur le modèle`);
+        }
+      }
+      await session.generateReply({
+        instructions: `Dis EXACTEMENT ceci, mot pour mot, sans rien ajouter ni reformuler :\n\n${text}`,
+      });
+    };
 
     /**
      * T5c "voice": every caller turn goes to the customer's agent through
