@@ -109,6 +109,7 @@ import {
 } from './src/voice-profile.js';
 import { toIsraeliLocal } from './src/phone.js';
 import { postCallEnd, postCampaignResult, postVoiceTestEnd } from './src/post-call.js';
+import { createTestAgentMessage } from './src/test-agent-message.js';
 import { createTestEngineMessage } from './src/test-engine-message.js';
 import {
   inboundTestEndOf,
@@ -836,6 +837,18 @@ export default defineAgent<ProcessUserData>({
     session.on(voice.AgentSessionEventTypes.AgentStateChanged, (ev) => {
       if ((ev as { newState?: string }).newState === 'speaking') tellTestEngine();
     });
+    // Same test, same channel: how many questions the customer's agent answered
+    // or not (src/test-agent-message.ts). The questions record on
+    // `questionReach`; the opening line keeps `clientAgentReach` (not a question).
+    const testAgentMessage = createTestAgentMessage({
+      voiceTest,
+      legacyWebhook: webhookMode && !clientAgentVoice,
+      publish: (payload) => ctx.room.localParticipant?.publishData(payload, { reliable: true }),
+    });
+    const questionReach = testAgentMessage.watch(clientAgentReach);
+    session.on(voice.AgentSessionEventTypes.AgentStateChanged, (ev) => {
+      if ((ev as { newState?: string }).newState === 'speaking') testAgentMessage.spoke();
+    });
     const makeRefusalMessage = (provider: RealtimeProvider) =>
       createRefusalMessage({
         provider,
@@ -966,7 +979,7 @@ export default defineAgent<ProcessUserData>({
               stallGate: voiceStallGate,
               isStale: turn.isStale,
               isClosed: isSessionClosed,
-              reach: clientAgentReach,
+              reach: questionReach,
               onHolding: () => turnMetrics.fillerStarted(),
               onAnswer: (startedAt) => turnMetrics.answerReady(startedAt),
             }),
@@ -1984,7 +1997,7 @@ export default defineAgent<ProcessUserData>({
             getCallId: () => currentCallId() ?? 'call',
             // Turn metrics: the tool output carrying the agent's answer.
             onAnswer: (startedAt) => turnMetrics.answerReady(startedAt),
-            ...(clientAgentLead ? { reach: clientAgentReach } : {}),
+            ...(clientAgentLead ? { reach: questionReach } : {}),
             // The one predicate (canPromiseOwnerRecap) for the "no answer"
             // text: unless the recap can carry it, never offer a message.
             hasOwnerChannel: cfg.hasOwnerChannel,
