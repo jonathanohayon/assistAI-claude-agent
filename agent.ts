@@ -74,7 +74,6 @@ import { callEndSkipped, callMeConfig } from './src/call-me.js';
 import { canPromiseOwnerRecap, ownerChannelBlock, ownerChannelLogLine, ownerChannelServed } from './src/owner-channel.js';
 import { makeUnconfirmedWrites, withUnconfirmedWrites, type UnconfirmedWrites } from './src/unconfirmed-writes.js';
 import { ConfigRefusedError } from './src/config-refusal.js';
-import { handleConfigRefusal } from './src/config-refusal-play.js';
 import { deleteRoom } from './src/hangup.js';
 import {
   END_CALL_HARD_CAP_MS,
@@ -329,24 +328,17 @@ export default defineAgent<ProcessUserData>({
       if (!(e instanceof ConfigRefusedError)) throw e;
       // The web refused this call (unknown number, trial over), or an
       // outbound call has no config: one error event, then drop the line.
-      // An inbound trial_exhausted first plays the neutral recorded message
-      // in the web's language (src/config-refusal-play.ts). Nothing else is
-      // posted: no transcript, no recap, no minutes.
+      await remoteLog(
+        'agent',
+        'call_refused',
+        `Appel refusé (${e.reason}) — ${originLabel(origin)}`,
+        'error',
+        { reason: e.reason, origin },
+      );
       // An outbound call dropped for lack of config (config_unavailable) must
       // not stay "in call" on the console. Idempotent.
-      await handleConfigRefusal({
-        reason: e.reason,
-        language: e.language,
-        outbound: origin.kind === 'campaign' || origin.kind === 'outbound_test',
-        message: `Appel refusé (${e.reason}) — ${originLabel(origin)}`,
-        metadata: { reason: e.reason, origin },
-        play: (pcm) => playPcmInRoom(ctx.room, pcm, 'config-refusal-message'),
-        hangup: async () => {
-          campaignProgress?.ended();
-          await deleteRoom(ctx.room.name ?? '');
-        },
-        remoteLog,
-      });
+      campaignProgress?.ended();
+      await deleteRoom(ctx.room.name ?? '');
       return;
     }
 
