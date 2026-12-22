@@ -131,7 +131,9 @@ import { enterSession, remoteLog } from './src/remote-log.js';
 import { createProviderRefusalReporter } from './src/provider-refusal.js';
 import { createFailoverOpenaiModel } from './src/failover-openai-model.js';
 import { GPTLiveModel } from '@livekit/agents/llm/openai_realtime/gpt_live_model';
+import { greetingInstructionsText } from './src/greeting-instructions.js';
 import {
+  customerAgentOnly,
   gptLiveModelOptions,
   withLiveHandOver,
   gptLiveSeedsGreeting,
@@ -1681,7 +1683,7 @@ export default defineAgent<ProcessUserData>({
         : '';
     const greetInstructions =
       customGreeting && customGreeting.length > 0
-        ? `Commence ta première réponse en prononçant TEXTUELLEMENT, mot pour mot et dans la même langue, la phrase d'accueil ci-dessous (entre triple guillemets). Ne reformule pas, ne paraphrase pas cette phrase. PUIS, dans la même réponse vocale (même tour, sans attendre que l'interlocuteur parle), enchaîne directement avec la PREMIÈRE étape de ton persona/workflow — par exemple poser la question d'ouverture (« comment puis-je vous aider », « quel est votre nom », etc.) si ton persona l'exige. Reste fluide, comme un humain qui se présente et embraye sur sa première question naturellement.\n\nPhrase d'accueil littérale :\n"""\n${customGreeting}\n"""`
+        ? greetingInstructionsText(customGreeting)
         : adminFallback;
     // GPT-Live only: the account's greeting is seeded word for word as the
     // session-start developer message (src/gpt-live.ts), not asked through
@@ -2012,6 +2014,8 @@ export default defineAgent<ProcessUserData>({
             // text: unless the recap can carry it, never offer a message.
             hasOwnerChannel: cfg.hasOwnerChannel,
             canDeliverOwnerRecap: cfg.canDeliverOwnerRecap,
+            // A call answered only for the customer's agent takes no message at all.
+            takesNoMessage: customerAgentOnly(cfg),
             // The same language as "voice", never an "en" default.
             getLanguage: callerLanguage,
             getCallerSaid: async () => {
