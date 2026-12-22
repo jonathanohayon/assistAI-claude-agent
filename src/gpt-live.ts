@@ -82,6 +82,8 @@ export interface AgentOnlyConfig {
   features?: { calendar?: boolean; crm?: boolean } | undefined;
   ordersEnabled?: boolean | undefined;
   business?: unknown;
+  /** Set = the call can be passed to a person (src/transfer.ts). */
+  transferNumber?: string | undefined;
 }
 
 /**
@@ -123,19 +125,35 @@ Do not delegate when:
 Delegate before you answer. While you wait, say at most a few words such as "Un instant, je vérifie." in the caller's language, then stay silent. Never guess the result: no price, no product, no advice and no fact before it arrives. When it arrives, say all of it with the same prices, figures and names, and add nothing.
 ──────────────────────────────────────────`;
 
+const LIVE_BYE_LINE = '- The caller asks to end the call';
+const LIVE_TRANSFER_LINE = '- The caller asks to speak to a person.';
+
+/** The live half: a caller asking for a person is handed over too, only when a transfer number is set. */
+export function liveHandOverBlock(cfg: AgentOnlyConfig): string {
+  return cfg.transferNumber?.trim() ? LIVE_HAND_OVER_BLOCK.replace(LIVE_BYE_LINE, `${LIVE_TRANSFER_LINE}\n${LIVE_BYE_LINE}`) : LIVE_HAND_OVER_BLOCK;
+}
+
 /** The other half, for the backend model that holds the tools. */
 export const LIVE_BACKEND_AGENT_BLOCK = `──────────────────────────────────────────
 **YOUR PART OF THE CALL**
 You work behind a voice that is speaking with the caller. It hands you the caller's requests.
-- For every question or request, call ask_client_agent with the caller's complete request, then return the agent's answer in the caller's language, with every price, figure, name and question unchanged. Add nothing.
+- For every question or request about the business, call ask_client_agent with the caller's complete request, then return the agent's answer in the caller's language, with every price, figure, name and question unchanged. Add nothing.
 - Never answer from your own knowledge and never return an answer without calling ask_client_agent first.
 - If it does not answer, say only that this can't be checked right now.
 - When the caller is ending the call, call end_call and nothing else.
 ──────────────────────────────────────────`;
 
+const BACKEND_BYE_LINE = '- When the caller is ending the call,';
+const BACKEND_TRANSFER_LINE = '- When the caller asks to speak to a person, call transfer_call if you have it, not ask_client_agent.';
+
+/** The backend half, with the transfer only when a number is set. */
+export function liveBackendAgentBlock(cfg: AgentOnlyConfig): string {
+  return cfg.transferNumber?.trim() ? LIVE_BACKEND_AGENT_BLOCK.replace(BACKEND_BYE_LINE, `${BACKEND_TRANSFER_LINE}\n${BACKEND_BYE_LINE}`) : LIVE_BACKEND_AGENT_BLOCK;
+}
+
 /** The session (live) instructions of a call on `provider`: today's text, plus the hand-over rule where GPT-Live needs it. */
 export function withLiveHandOver(provider: RealtimeProvider, cfg: AgentOnlyConfig, instructions: string): string {
-  return provider === 'openai_live' && customerAgentOnly(cfg) ? `${LIVE_HAND_OVER_BLOCK}\n\n${instructions}` : instructions;
+  return provider === 'openai_live' && customerAgentOnly(cfg) ? `${liveHandOverBlock(cfg)}\n\n${instructions}` : instructions;
 }
 
 /** The GPTLiveModel options of a call. `voice` = the session's resolved GPT-Live voice. */
@@ -155,7 +173,7 @@ export function gptLiveModelOptions(
       model: GPT_LIVE_BACKEND_MODEL,
       reasoning: { effort: GPT_LIVE_BACKEND_REASONING_EFFORT },
       ...(cfg.instructions
-        ? { instructions: customerAgentOnly(cfg) ? `${LIVE_BACKEND_AGENT_BLOCK}\n\n${cfg.instructions}` : cfg.instructions }
+        ? { instructions: customerAgentOnly(cfg) ? `${liveBackendAgentBlock(cfg)}\n\n${cfg.instructions}` : cfg.instructions }
         : {}),
     },
   };

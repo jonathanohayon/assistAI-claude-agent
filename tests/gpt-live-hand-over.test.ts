@@ -28,6 +28,15 @@ for (const cfg of others) {
 
 assert.equal(withLiveHandOver('openai_live', only, 'Mock rules.'), `${LIVE_HAND_OVER_BLOCK}\n\nMock rules.`);
 assert.equal(backend(only), `${LIVE_BACKEND_AGENT_BLOCK}\n\nMock rules.`);
+// A transfer number: a caller asking for a person is handed over, and the backend uses transfer_call. Without one: nothing.
+for (const none of [undefined, '', '  ']) {
+  const cfg = { ...only, transferNumber: none };
+  assert.ok(!withLiveHandOver('openai_live', cfg, '').includes('speak to a person'));
+  assert.ok(!backend(cfg)?.includes('transfer_call'));
+}
+const transfer = { ...only, transferNumber: '+15550000199' };
+assert.match(withLiveHandOver('openai_live', transfer, ''), /Delegate to the backend when:[\s\S]*speak to a person\.\n- The caller asks to end the call[\s\S]*Do not delegate when:/);
+assert.match(backend(transfer) ?? '', /speak to a person, call transfer_call if you have it, not ask_client_agent\.\n- When the caller is ending/);
 // The other engines hold the tool themselves, a failover from GPT-Live included.
 for (const p of ['openai', 'gemini', 'xai'] as const) assert.equal(withLiveHandOver(p, only, 'Mock rules.'), 'Mock rules.');
 
