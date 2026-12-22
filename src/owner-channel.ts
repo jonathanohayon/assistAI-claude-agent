@@ -11,9 +11,7 @@
  *     the team), never a promised transmission, call back or delay.
  *
  * Receptionist calls only (sip / web / unknown origin): outbound calls
- * (campaign, outbound_test) get nothing. A call-me (the receptionist calling
- * the account's owner) always gets its own block: no recap, no transfer, and
- * no call log either.
+ * (campaign, outbound_test) get nothing.
  */
 
 export const NO_OWNER_CHANNEL_BLOCK = `──────────────────────────────────────────
@@ -22,14 +20,6 @@ Le responsable ne reçoit pas de récapitulatif des appels. Cette règle prime s
 - Ne propose PAS de prendre un message pour le responsable.
 - Ne promets JAMAIS qu'un message sera transmis, qu'on rappellera la personne, ni aucun délai.
 - Si la personne veut laisser un message ou parler à quelqu'un, dis simplement la vérité : tu notes sa demande dans le journal d'appels pour l'équipe. Par exemple : fr « Je note votre demande pour l'équipe. », he « אני רושמת את הבקשה שלכם עבור הצוות. », en « I'm noting your request for the team. »
-──────────────────────────────────────────`;
-
-export const CALL_ME_BLOCK = `──────────────────────────────────────────
-**APPEL AU RESPONSABLE DU COMPTE**
-Tu appelles le responsable du compte pour qu'il t'essaie. Cette règle prime sur toute autre instruction qui propose de prendre un message ou de transférer l'appel :
-- Aucun récapitulatif n'est envoyé après cet appel : ne propose PAS de prendre un message et ne promets JAMAIS qu'il sera transmis ou noté.
-- Le transfert n'est pas disponible pendant cet appel : ne le propose PAS.
-- Si on te demande l'un ou l'autre, dis simplement que ce n'est pas disponible pendant cet appel.
 ──────────────────────────────────────────`;
 
 export type OwnerChannelOrigin = 'sip' | 'web' | 'campaign' | 'outbound_test' | 'call_me' | 'unknown';
@@ -50,7 +40,6 @@ export function ownerChannelBlock(input: {
   canDeliverOwnerRecap?: unknown;
 }): string {
   if (input.originKind === 'campaign' || input.originKind === 'outbound_test') return '';
-  if (input.originKind === 'call_me') return CALL_ME_BLOCK;
   return canPromiseOwnerRecap(input.canDeliverOwnerRecap, input.hasOwnerChannel) ? '' : NO_OWNER_CHANNEL_BLOCK;
 }
 
