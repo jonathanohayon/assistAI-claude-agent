@@ -86,6 +86,7 @@ import { fetchOpenerPcm, pcmToFrameStream } from './src/greeting-player.js';
 import { runPrerenderedOpenerStep } from './src/opener-gate.js';
 import { logLangSniff, sniffLang } from './src/lang-sniff.js';
 import { languageReminder } from './src/language-reminder.js';
+import { createCallerLines, sameAsLast } from './src/caller-line-once.js';
 import { callerLanguageOf, callerSaidLogLine, createCallerTurnTracker, finalAfterLogLine } from './src/caller-turn.js';
 import { createStallGate } from './src/stall-gate.js';
 import { detectOrigin, sipFromOf, sipToOf } from './src/origin.js';
@@ -1066,6 +1067,7 @@ export default defineAgent<ProcessUserData>({
       }
     };
 
+    const callerLines = createCallerLines();
     // Belt & braces: realtime models commit final user turns via
     // ConversationItemAdded too, but UserInputTranscribed is the canonical
     // STT-style event. Keep both, dedupe by skipping empty text.
@@ -1073,10 +1075,16 @@ export default defineAgent<ProcessUserData>({
       if (!ev.isFinal) {
         // T5c "lead": the caller's words so far, used when the tool runs
         // before this turn's final transcript (src/caller-turn.ts).
+        // A finished sentence Grok sends again is not the caller's new words.
+        if (callerLines.alreadyFinal(ev.itemId, (ev.transcript ?? '').trim())) return;
         callerTurns.interimTranscript(ev.transcript ?? '', ev.itemId);
         return;
       }
       const text = (ev.transcript ?? '').trim();
+      // Grok can finalise the same item again after it spoke: not a new turn, so
+      // neither tracker below may see it (a tool waiting for the next question
+      // would be released with the previous one).
+      if (text && callerLines.repeated(ev.itemId, text)) return;
       // Before the empty check: an empty final transcript ends the turn too.
       callerTurns.finalTranscript(text, ev.itemId);
       // Turn metrics: an empty caller turn is never blamed on the agent.
@@ -1177,6 +1185,7 @@ export default defineAgent<ProcessUserData>({
 
     session.on(voice.AgentSessionEventTypes.ConversationItemAdded, (ev) => {
       const item = ev.item as {
+        id?: string;
         type?: string;
         role?: string;
         content?: unknown;
@@ -1186,8 +1195,9 @@ export default defineAgent<ProcessUserData>({
       const text = extractText(item.content);
       if (!text) return;
       // Dedupe vs the parallel UserInputTranscribed stream.
-      const last = transcript[transcript.length - 1];
-      if (last && last.role === item.role && last.text === text) return;
+      if (sameAsLast(transcript, item.role, text)) return;
+      // A copy that arrives after the agent's line (src/caller-line-once.ts).
+      if (item.role === 'user' && callerLines.repeated(item.id, text)) return;
       const entry: TranscriptEntry = {
         role: item.role as 'user' | 'assistant',
         text,
