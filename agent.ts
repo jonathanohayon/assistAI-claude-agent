@@ -1075,17 +1075,21 @@ export default defineAgent<ProcessUserData>({
       if (!ev.isFinal) {
         // T5c "lead": the caller's words so far, used when the tool runs
         // before this turn's final transcript (src/caller-turn.ts).
+        // A finished sentence Grok sends again is not the caller's new words.
+        if (callerLines.alreadyFinal(ev.itemId, (ev.transcript ?? '').trim())) return;
         callerTurns.interimTranscript(ev.transcript ?? '', ev.itemId);
         return;
       }
       const text = (ev.transcript ?? '').trim();
+      // Grok can finalise the same item again after it spoke: not a new turn, so
+      // neither tracker below may see it (a tool waiting for the next question
+      // would be released with the previous one).
+      if (text && callerLines.repeated(ev.itemId, text)) return;
       // Before the empty check: an empty final transcript ends the turn too.
       callerTurns.finalTranscript(text, ev.itemId);
       // Turn metrics: an empty caller turn is never blamed on the agent.
       turnMetrics.callerFinalTranscript(text);
       if (!text) return;
-      // Grok can finalise the same item again after it spoke: not a new turn.
-      if (callerLines.repeated(ev.itemId, text)) return;
       const entry: TranscriptEntry = { role: 'user', text };
       transcript.push(entry);
       publishWebTranscript(entry);

@@ -17,6 +17,10 @@ import type { TranscriptEntry } from './types.js';
 export function createCallerLines() {
   const seen = new Map<string, string>();
   return {
+    /** Read only: this item is already final with this exact text (Grok also announces the repeat as an interim). */
+    alreadyFinal(itemId: string | null | undefined, text: string): boolean {
+      return !!itemId && seen.get(itemId) === text;
+    },
     /** True when this exact sentence of this item was already taken; else remembers it. */
     repeated(itemId: string | null | undefined, text: string): boolean {
       if (!itemId) return false;
