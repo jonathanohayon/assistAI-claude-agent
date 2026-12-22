@@ -70,7 +70,7 @@ import { readStoredVoice } from './src/voice-contract.js';
 import { reportUsage, usageCallId } from './src/usage-report.js';
 import { classifyRealtimeError, createFatalGate, geminiErrorCode } from './src/realtime-errors.js';
 import { fetchConfig, isFallbackConfig } from './src/config-fetcher.js';
-import { recapSkipped } from './src/call-me.js';
+import { callEndSkipped, callMeConfig } from './src/call-me.js';
 import { canPromiseOwnerRecap, ownerChannelBlock, ownerChannelLogLine, ownerChannelServed } from './src/owner-channel.js';
 import { makeUnconfirmedWrites, withUnconfirmedWrites, type UnconfirmedWrites } from './src/unconfirmed-writes.js';
 import { ConfigRefusedError } from './src/config-refusal.js';
@@ -94,7 +94,7 @@ import { roomInputOptions } from './src/text-input.js';
 import { startHeartbeat } from './src/heartbeat.js';
 import { buildPerCallContext, buildSessionInstructions, callTimeZone, withClosingLanguageRule } from './src/per-call-context.js';
 import { clientProfileLine } from './src/client-profile.js';
-import { findSipCallerIdentity, transferCall, transferEligible } from './src/transfer.js';
+import { findSipCallerIdentity, transferCall, transferEligible, transferToolFor } from './src/transfer.js';
 import { makeTransferFlow } from './src/transfer-flow.js';
 import {
   DEFAULT_VOICE_PROFILE,
@@ -316,7 +316,8 @@ export default defineAgent<ProcessUserData>({
       // detectOrigin resolved; withheld number → no profile.
       let caller = '';
       for (const [, p] of ctx.room.remoteParticipants) caller ||= sipFromOf(p);
-      cfg = await fetchConfig(origin, { caller, voiceTest });
+      // A call-me: no transfer number, no recap promise (src/call-me.ts).
+      cfg = callMeConfig(origin, await fetchConfig(origin, { caller, voiceTest }));
     } catch (e) {
       if (!(e instanceof ConfigRefusedError)) throw e;
       // The web refused this call (unknown number, trial over), or an
@@ -1191,9 +1192,7 @@ export default defineAgent<ProcessUserData>({
       if (recapSent) return;
       recapSent = true;
       // Test live d'un agent (dashboard) → aucun recap ni persistance.
-      // "Call me" (origin call_me, CALL_ME_ORIGIN=on): the owner testing their
-      // own receptionist → no recap (src/call-me.ts recapSkipped).
-      if (recapSkipped(origin)) return;
+      if (callEndSkipped(origin)) return;
       // Appel sortant de campagne → résultat vers /api/agent/campaign-result
       // (analyse IA + transition contact côté web), pas le pipeline inbound.
       if (origin.kind === 'campaign') {
@@ -1219,9 +1218,10 @@ export default defineAgent<ProcessUserData>({
       // + the owner recap's "to check" lines (omitted when none).
       // #671: a call GPT-Live SERVED (engine.provider after any failover) → the recap states the caller's side only.
       const baseExtras = withGptLiveRecap(withUnconfirmedWrites(callEndExtras(reached, cfg.connectorRoute), unconfirmedWrites?.list()), engine.provider);
-      // A voice_test or the dashboard's live test (origin 'web') sends one
-      // marked test end (no transcript, no recap; the minutes count); every
-      // other call sends exactly the postCallEnd it sent before.
+      // A voice_test, the dashboard's live test (origin 'web') or a call-me
+      // (origin call_me) sends one marked test end (no transcript, no recap;
+      // the minutes count); every other call sends exactly the postCallEnd it
+      // sent before.
       await sendInboundCallEnd(
         inboundTestEndOf(origin, voiceTest),
         {
@@ -1509,7 +1509,6 @@ export default defineAgent<ProcessUserData>({
     // (TRANSFER_REFER_TIMEOUT_MS). No number, a failed or capped REFER → the
     // fixed TRANSFER sentence + the next step by the one predicate
     // (src/transfer-flow.ts, src/owner-channel.ts canPromiseOwnerRecap).
-    const isPstnCall = origin.kind === 'sip' && origin.channel === 'pstn';
     const canTransfer = transferEligible({
       originKind: origin.kind,
       channel: origin.kind === 'sip' ? origin.channel : undefined,
@@ -2071,7 +2070,7 @@ export default defineAgent<ProcessUserData>({
         ...ordersTools,
         ...businessTools,
         end_call: endCallTool,
-        ...(isPstnCall ? { transfer_call: transferCallTool } : {}),
+        ...transferToolFor(origin, transferCallTool),
         ...clientAgentTools,
       },
     };

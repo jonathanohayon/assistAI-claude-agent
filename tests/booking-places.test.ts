@@ -58,7 +58,7 @@ assert.match(agentSrc, /const agent = new TenantAgent\(agentOptions\);/);
 const registration = agentSrc.slice(registrationAt);
 assert.match(
   registration,
-  /tools: \{\s*\.\.\.calendarTools,\s*\.\.\.ordersTools,\s*\.\.\.businessTools,\s*end_call: endCallTool,\s*\.\.\.\(isPstnCall \? \{ transfer_call: transferCallTool \} : \{\}\),\s*\.\.\.clientAgentTools,\s*\}/,
+  /tools: \{\s*\.\.\.calendarTools,\s*\.\.\.ordersTools,\s*\.\.\.businessTools,\s*end_call: endCallTool,\s*\.\.\.transferToolFor\(origin, transferCallTool\),\s*\.\.\.clientAgentTools,\s*\}/,
   'agent.ts registers a tool map this test does not build',
 );
 

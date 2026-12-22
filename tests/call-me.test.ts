@@ -2,7 +2,7 @@
 // Mock ids/numbers only. Run with:  npx tsx tests/call-me.test.ts
 import assert from 'node:assert/strict';
 
-import { callMeOriginOn, recapSkipped } from '../src/call-me.js';
+import { callEndSkipped, callMeOriginOn } from '../src/call-me.js';
 import { callMeFromRoomName, detectOrigin, parseCallMeMeta } from '../src/origin.js';
 import { transferEligible } from '../src/transfer.js';
 import { inboundTestEndOf, sendInboundCallEnd } from '../src/voice-test.js';
@@ -68,7 +68,7 @@ for (const off of ['', 'off', 'true', '1']) {
 delete process.env['CALL_ME_ORIGIN'];
 // the recap: not skipped, and the ordinary postCallEnd with the line's number
 {
-  assert.equal(recapSkipped(INBOUND), false, 'off: recap not skipped');
+  assert.equal(callEndSkipped(INBOUND), false, 'off: the end is posted');
   const posted: unknown[][] = [];
   await sendInboundCallEnd(
     inboundTestEndOf(INBOUND, null),
@@ -94,10 +94,11 @@ delete process.env['CALL_ME_ORIGIN'];
   assert.equal(posted[0]![2], '+97220000000', 'off: recap toNumber = the line number');
   assert.equal(posted[0]![4], 'pstn');
 }
-assert.equal(recapSkipped({ kind: 'call_me', userId: UID }), true, 'call_me: no recap');
-assert.equal(recapSkipped({ kind: 'outbound_test', agentId: 'a', userId: UID }), true, 'outbound_test unchanged');
-assert.equal(recapSkipped({ kind: 'web', userId: UID }), false);
-assert.equal(recapSkipped({ kind: 'campaign', campaignId: 'c', contactId: 'k', userId: UID }), false);
+// call_me: an end IS posted (a marked test end: tests/call-me-rules.test.ts)
+assert.equal(callEndSkipped({ kind: 'call_me', userId: UID }), false, 'call_me: its minutes must count');
+assert.equal(callEndSkipped({ kind: 'outbound_test', agentId: 'a', userId: UID }), true, 'outbound_test unchanged');
+assert.equal(callEndSkipped({ kind: 'web', userId: UID }), false);
+assert.equal(callEndSkipped({ kind: 'campaign', campaignId: 'c', contactId: 'k', userId: UID }), false);
 
 // ── Switch ON: the call_me origin.
 process.env['CALL_ME_ORIGIN'] = 'on';
