@@ -76,71 +76,9 @@ export function gptLiveHebrewFallback(provider: RealtimeProvider, primaryLanguag
   return provider === 'openai_live' && (primaryLanguage ?? '').trim().toLowerCase().slice(0, 2) === 'he';
 }
 
-/** What says that a call has ONE source of answers: the customer's agent. */
-export interface AgentOnlyConfig {
-  clientAgent?: { mode?: string } | undefined;
-  features?: { calendar?: boolean; crm?: boolean } | undefined;
-  ordersEnabled?: boolean | undefined;
-  business?: unknown;
-}
-
-/**
- * A "lead" customer's agent and no tool of our own (no booking, contact, order
- * or company-sheet tool): the web serves this on a connector's number. An
- * account that has both keeps today's two prompts.
- */
-export function customerAgentOnly(cfg: AgentOnlyConfig): boolean {
-  return (
-    cfg.clientAgent?.mode === 'lead' &&
-    cfg.features?.calendar === false &&
-    cfg.features?.crm === false &&
-    cfg.ordersEnabled !== true &&
-    !cfg.business
-  );
-}
-
-/**
- * GPT-Live never sees our tools: they belong to the backend model, and the
- * LIVE prompt alone decides when work is handed over ("Live needs to know what
- * the backend can do so it can delegate accurately", OpenAI's live-migration
- * guide; wording from its live-prompting template). Without this block it
- * answered 0 of 10 questions through the customer's agent (measured 22/12).
- * GPT-Live only: another engine, a failover included, holds the tool itself.
- */
-export const LIVE_HAND_OVER_BLOCK = `──────────────────────────────────────────
-**HANDING OVER TO THE BACKEND**
-The backend can ask the business's own agent. That agent is the only source for anything about the business: products, services, prices, advice, orders, appointments, accounts, opening hours, policies. In these instructions, "appeler ask_client_agent" means: delegate to the backend.
-
-Delegate to the backend when:
-- The caller asks a question or makes a request about the business or its field, even a general one, even if you think you know the answer.
-- The caller answers a question that the business's agent asked, or corrects an earlier request.
-- The caller asks to end the call or says goodbye: say goodbye, then delegate so that the backend ends the call.
-
-Do not delegate when:
-- The caller only greets you, or asks you to repeat a result already given.
-- You did not understand the words and need the caller to repeat.
-
-Delegate before you answer. While you wait, say at most a few words such as "Un instant, je vérifie." in the caller's language, then stay silent. Never guess the result: no price, no product, no advice and no fact before it arrives. When it arrives, say all of it with the same prices, figures and names, and add nothing.
-──────────────────────────────────────────`;
-
-/** The other half, for the backend model that holds the tools. */
-export const LIVE_BACKEND_AGENT_BLOCK = `──────────────────────────────────────────
-**YOUR PART OF THE CALL**
-You work behind a voice that is speaking with the caller. It hands you the caller's requests.
-- For every question or request, call ask_client_agent with the caller's complete request, then return the agent's answer in the caller's language, with every price, figure, name and question unchanged. Add nothing.
-- Never answer from your own knowledge and never return an answer without calling ask_client_agent first.
-- If it does not answer, say only that this can't be checked right now.
-- When the caller is ending the call, call end_call and nothing else.
-──────────────────────────────────────────`;
-
-/** The session (live) instructions of a call on `provider`: today's text, plus the hand-over rule where GPT-Live needs it. */
-export function withLiveHandOver(provider: RealtimeProvider, cfg: AgentOnlyConfig, instructions: string): string {
-  return provider === 'openai_live' && customerAgentOnly(cfg) ? `${LIVE_HAND_OVER_BLOCK}\n\n${instructions}` : instructions;
-}
-
 /** The GPTLiveModel options of a call. `voice` = the session's resolved GPT-Live voice. */
 export function gptLiveModelOptions(
-  cfg: { voice?: string | null; instructions?: string | null } & AgentOnlyConfig,
+  cfg: { voice?: string | null; instructions?: string | null },
   voice: string,
   env: Env,
 ): GPTLiveModelOptions {
@@ -154,9 +92,7 @@ export function gptLiveModelOptions(
     responsesOptions: {
       model: GPT_LIVE_BACKEND_MODEL,
       reasoning: { effort: GPT_LIVE_BACKEND_REASONING_EFFORT },
-      ...(cfg.instructions
-        ? { instructions: customerAgentOnly(cfg) ? `${LIVE_BACKEND_AGENT_BLOCK}\n\n${cfg.instructions}` : cfg.instructions }
-        : {}),
+      ...(cfg.instructions ? { instructions: cfg.instructions } : {}),
     },
   };
 }
