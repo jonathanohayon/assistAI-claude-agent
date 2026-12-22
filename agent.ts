@@ -131,6 +131,7 @@ import { createFailoverOpenaiModel } from './src/failover-openai-model.js';
 import { GPTLiveModel } from '@livekit/agents/llm/openai_realtime/gpt_live_model';
 import {
   gptLiveModelOptions,
+  withLiveHandOver,
   gptLiveSeedsGreeting,
   initialAgentChatCtx,
   installGreetingOnce,
@@ -2063,7 +2064,8 @@ export default defineAgent<ProcessUserData>({
       withClosingLanguageRule(
         buildSessionInstructions(
           [
-            STATIC_INSTRUCTIONS,
+            // GPT-Live, a customer's agent alone: when to hand over to it (src/gpt-live.ts).
+            withLiveHandOver(provider, cfg, STATIC_INSTRUCTIONS),
             profileInstructions(profile, provider, {
               ...mapCtx,
               voiceGender: servedVoiceGender(provider, servedVoiceName, cfg.voice).gender,
