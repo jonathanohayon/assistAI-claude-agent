@@ -6,22 +6,21 @@
  * connection and for a reconnection mid-call. Few attempts would make the start
  * short but would lose a call on a 1 s network cut (a refused socket fails at
  * once, so 2 attempts are over in 100 ms). So the plugin keeps its 4 attempts,
- * each shorter (REALTIME_CONN_OPTIONS), and this clock alone bounds the start.
+ * each bounded (engineConnOptions), and this clock alone bounds the start.
  *
  * The numbers:
- *   - timeoutMs, FIRST attempt 8 000: a slow engine answers late rather than
- *     never. Cut at 2 s and begun again, one that always needs 3 s never
- *     connected. The clocks below still bound the caller's wait, and 8 s leaves
- *     time for one more attempt before the call's end.
- *   - timeoutMs, every later attempt 2 000 (a reconnection mid-call included): a
- *     handshake is about 4 round trips (0.5 s at 120 ms) and one lost SYN costs
- *     1 s more (the SDK default is 10 s).
+ *   - one attempt may take 8 s at the start of a call and 6 s after a cut: a slow
+ *     engine answers late rather than never. Cut at 2 s and begun again, one that
+ *     always needs 3 s never connected.
+ *   - the attempts share one budget, counted from the first one: a long attempt
+ *     leaves less to the next, a refused one (over at once) leaves nearly all.
  *   - ENGINE_START_MS 4 500: then the other engine starts, when there is one.
  *   - CALL_START_MS 10 500, from the first engine's start: the other engine gets
  *     6 s; with no other engine, the first one keeps trying. Then the call is
  *     over: one recorded sentence (src/refusal-message.ts), under 12 s.
- *   - mid-call, not bounded here: 100 ms + 2 s + 2 s of waits and 3 attempts of
- *     2 s: at most 10.1 s, and any cut under 4 s recovers as with the defaults.
+ *   - mid-call, not bounded by this clock: a service that never answers again is
+ *     given up 12.2 s after the cut at most (reconnectWorstCaseMs); one that
+ *     refuses, after 4.1 s, so any cut under 4 s recovers.
  *
  * On expiry: one unrecoverable `error` on the session, as the connect guard
  * does (src/connect-guard.ts): the path a refused connection already takes.
@@ -31,38 +30,68 @@ import { APITimeoutError } from '@livekit/agents';
 
 import { logConnectAttempts } from './connect-log.js';
 
-/** OpenAI Realtime and Grok (the same plugin base). SDK defaults: 10 000 / 3 / 2 000. */
-export const REALTIME_CONN_OPTIONS = Object.freeze({ timeoutMs: 2_000, maxRetry: 3, retryIntervalMs: 2_000 });
-/** The first connection's own limit (see the numbers above). */
-export const FIRST_CONNECT_MS = 8_000;
+/** The plugin's own waits (OpenAI Realtime and Grok, the same base): the first retry, then each other one. */
+export const FIRST_RETRY_MS = 100;
+export const RETRY_INTERVAL_MS = 2_000;
+export const MAX_RETRY = 3;
+/** The longest single attempt: at the start of a call, and after a cut. */
+export const START_ATTEMPT_MS = 8_000;
+export const RECONNECT_ATTEMPT_MS = 6_000;
+/** What the attempts of one connection share (start, after a cut), and the least an attempt gets once it is spent. */
+export const START_BUDGET_MS = 10_100;
+export const RECONNECT_BUDGET_MS = 8_000;
+export const LAST_ATTEMPT_MS = 100;
+
+export interface EngineConnOptions {
+  timeoutMs: number;
+  maxRetry: number;
+  retryIntervalMs: number;
+  /** The engine answered: the next attempt begins a new connection. */
+  opened: () => void;
+}
 
 /**
  * One engine's connect options, for ONE model (one call, one session): the
- * plugin reads `timeoutMs` at each attempt, so the first read is the first
- * connection's. Never spread the result: a copy would freeze the first value.
+ * plugin reads `timeoutMs` at each attempt. Never spread the result: a copy
+ * would freeze the first value.
  */
-export function engineConnOptions(): { timeoutMs: number; maxRetry: number; retryIntervalMs: number } {
-  let first = true;
-  return {
-    maxRetry: REALTIME_CONN_OPTIONS.maxRetry,
-    retryIntervalMs: REALTIME_CONN_OPTIONS.retryIntervalMs,
+export function engineConnOptions(): EngineConnOptions {
+  let everOpened = false;
+  let firstAt: number | null = null;
+  const o = {
+    maxRetry: MAX_RETRY,
+    retryIntervalMs: RETRY_INTERVAL_MS,
     get timeoutMs() {
-      if (!first) return REALTIME_CONN_OPTIONS.timeoutMs;
-      first = false;
-      return FIRST_CONNECT_MS;
+      const now = Date.now();
+      firstAt ??= now;
+      const [attempt, budget] = everOpened ? [RECONNECT_ATTEMPT_MS, RECONNECT_BUDGET_MS] : [START_ATTEMPT_MS, START_BUDGET_MS];
+      return Math.max(LAST_ATTEMPT_MS, Math.min(attempt, firstAt + budget - now));
     },
   };
+  // Not enumerable: the plugin's options stay the SDK's three keys.
+  return Object.defineProperty(o, 'opened', {
+    value: () => {
+      everOpened = true;
+      firstAt = null;
+    },
+  }) as EngineConnOptions;
 }
-/** The plugin's wait before the first retry (@livekit/agents/dist/types.js:22). */
-export const FIRST_RETRY_MS = 100;
 
 export const ENGINE_START_MS = 4_500;
 export const CALL_START_MS = 10_500;
 
-/** The longest silence of a mid-call reconnection before it is given up. */
-export function reconnectWorstCaseMs(c: { timeoutMs: number; maxRetry: number; retryIntervalMs: number } = REALTIME_CONN_OPTIONS): number {
-  if (c.maxRetry <= 0) return 0;
-  return c.maxRetry * c.timeoutMs + FIRST_RETRY_MS + (c.maxRetry - 1) * c.retryIntervalMs;
+/**
+ * The longest a mid-call reconnection may last before it is given up (a service
+ * that never answers): one attempt at once, then MAX_RETRY more, the first
+ * after FIRST_RETRY_MS, the others after RETRY_INTERVAL_MS.
+ */
+export function reconnectWorstCaseMs(): number {
+  let t = 0;
+  for (let i = 0; i <= MAX_RETRY; i++) {
+    if (i > 0) t += i === 1 ? FIRST_RETRY_MS : RETRY_INTERVAL_MS;
+    t += Math.max(LAST_ATTEMPT_MS, Math.min(RECONNECT_ATTEMPT_MS, RECONNECT_BUDGET_MS - t));
+  }
+  return t;
 }
 
 type EmitterSession = {
@@ -107,7 +136,11 @@ export function createStartDeadline(deps: StartDeadlineDeps) {
           if (!('activeSession' in sess)) return;
         } else {
           logConnectAttempts(sess, engine, deps.connectLog);
+          // The model's own options object (engineConnOptions). Gone (an SDK
+          // change) → a reconnection keeps the start's budget, already spent.
+          const conn = (sess as { _options?: { connOptions?: Partial<EngineConnOptions> } })._options?.connOptions;
           sess.on('openai_server_event_received', (ev) => {
+            if ((ev as { type?: string } | undefined)?.type !== 'error') conn?.opened?.();
             if (connected || (ev as { type?: string } | undefined)?.type === 'error') return;
             connected = true;
             stop();

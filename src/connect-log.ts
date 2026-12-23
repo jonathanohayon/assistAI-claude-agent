@@ -8,7 +8,7 @@
  * runs from the attempt's start to the engine's first event, or to its failure.
  * Not covered: Gemini (no "connected" event) and a reconnection mid-call.
  */
-import { FIRST_RETRY_MS, REALTIME_CONN_OPTIONS } from './start-deadline.js';
+import { FIRST_RETRY_MS, RETRY_INTERVAL_MS } from './start-deadline.js';
 
 type Emitter = { on(event: string, listener: (...args: unknown[]) => void): unknown };
 
@@ -36,7 +36,7 @@ export function logConnectAttempts(session: Emitter, engine: string, log: (line:
       return;
     }
     // The plugin waits before the next attempt.
-    startedAt = Date.now() + (attempt === 1 ? FIRST_RETRY_MS : REALTIME_CONN_OPTIONS.retryIntervalMs);
+    startedAt = Date.now() + (attempt === 1 ? FIRST_RETRY_MS : RETRY_INTERVAL_MS);
     attempt++;
   });
 }
