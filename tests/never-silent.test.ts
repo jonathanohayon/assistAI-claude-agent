@@ -33,8 +33,8 @@ import { createRefusalMessage } from '../src/refusal-message.js';
 import {
   CALL_START_MS,
   ENGINE_START_MS,
-  FIRST_CONNECT_MS,
-  REALTIME_CONN_OPTIONS,
+  RECONNECT_ATTEMPT_MS,
+  START_ATTEMPT_MS,
   createStartDeadline,
   engineConnOptions,
   reconnectWorstCaseMs,
@@ -359,12 +359,30 @@ test('fatal error with no other engine, on each engine: the recorded sentence, t
 });
 
 // ── 3. The start clock ────────────────────────────────────────────────────
-test('the numbers: engine 4.5 s, call 10.5 s, reconnection at most 10.1 s', () => {
-  const c = REALTIME_CONN_OPTIONS;
-  assert.ok(ENGINE_START_MS < FIRST_CONNECT_MS, 'the clock, not the attempt, moves the call to the other engine');
-  assert.ok(CALL_START_MS - ENGINE_START_MS >= 2 * c.timeoutMs + 100, 'and two of the other one');
+test('the numbers: engine 4.5 s, call 10.5 s, reconnection at most 12.2 s', () => {
+  assert.ok(ENGINE_START_MS < START_ATTEMPT_MS, 'the clock, not the attempt, moves the call to the other engine');
   assert.ok(CALL_START_MS < 12_000);
-  assert.equal(reconnectWorstCaseMs(), 10_100);
+  assert.equal(reconnectWorstCaseMs(), 12_200);
+});
+
+test('one attempt: 8 s at the start, 6 s after a cut; the attempts share a budget; each model has its own', () => {
+  mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  try {
+    const c = engineConnOptions();
+    assert.deepEqual(Object.keys(c).sort(), ['maxRetry', 'retryIntervalMs', 'timeoutMs']);
+    const next = (after: number) => (mock.timers.setTime(Date.now() + after), c.timeoutMs);
+    // Start: hangs, then what is left.
+    assert.deepEqual([next(0), next(8_100), next(4_000)], [START_ATTEMPT_MS, 2_000, 100]);
+    c.opened();
+    // A cut, minutes later: hangs, then what is left.
+    assert.deepEqual([next(300_000), next(6_100), next(3_900)], [RECONNECT_ATTEMPT_MS, 1_900, 100]);
+    c.opened();
+    // A cut whose first attempts are refused at once: the next one still has its time.
+    assert.deepEqual([next(5_000), next(100), next(2_000), next(2_000)], [RECONNECT_ATTEMPT_MS, RECONNECT_ATTEMPT_MS, 5_900, 3_900]);
+    assert.equal(engineConnOptions().timeoutMs, START_ATTEMPT_MS);
+  } finally {
+    mock.timers.reset();
+  }
 });
 
 test('start clock: moves at 4.5 s when it can, else ends at 10.5 s; a connected or speaking engine is left alone', () => {
@@ -506,39 +524,63 @@ test('an engine that always needs 3 s to connect answers, at its first attempt, 
   );
 });
 
-test('the first connection has 8 s, every later one 2 s; each model has its own', () => {
-  const c = engineConnOptions();
-  assert.deepEqual([c.timeoutMs, c.timeoutMs, c.timeoutMs], [FIRST_CONNECT_MS, 2_000, 2_000]);
-  assert.deepEqual([c.maxRetry, c.retryIntervalMs], [REALTIME_CONN_OPTIONS.maxRetry, REALTIME_CONN_OPTIONS.retryIntervalMs]);
-  assert.equal(engineConnOptions().timeoutMs, FIRST_CONNECT_MS);
-  assert.ok(FIRST_CONNECT_MS + 100 + REALTIME_CONN_OPTIONS.timeoutMs <= CALL_START_MS, 'one more attempt before the call ends');
+/** Connects at once, says hello, is cut; every later upgrade goes to `later`. */
+async function cutThen(plugin: 'openai' | 'xai', later: (accept: () => void) => void) {
+  const http = createServer();
+  const wss = new WebSocketServer({ noServer: true });
+  let n = 0;
+  http.on('upgrade', (req, socket, head) => {
+    socket.on('error', () => {});
+    const accept = () => {
+      if (!socket.destroyed) wss.handleUpgrade(req, socket, head, (ws) => void setTimeout(() => ws.send(JSON.stringify({ type: 'session.created', event_id: 'e', session: {} })), 50));
+    };
+    if (++n === 1) accept();
+    else later(accept);
+  });
+  await new Promise<void>((r) => http.listen(0, '127.0.0.1', () => r()));
+  const d = createStartDeadline({ canMove: () => false, engineSpoke: () => true, log: () => {}, connectLog: () => {} });
+  const sess = realModel(plugin, `ws://127.0.0.1:${(http.address() as net.AddressInfo).port}/v1`).session();
+  const out = { attempts: () => n, reconnectedMs: 0, gaveUpMs: 0, close: async () => {} };
+  let cutAt = 0;
+  sess.on('session_reconnected', () => void (out.reconnectedMs ||= Date.now() - cutAt));
+  sess.on('error', (x: { recoverable: boolean }) => void (x.recoverable || (out.gaveUpMs ||= Date.now() - cutAt)));
+  d.watch(sess, plugin);
+  await new Promise<void>((r) => sess.on('openai_server_event_received', () => r()));
+  await sleep(100);
+  cutAt = Date.now();
+  for (const c of wss.clients) c.terminate();
+  out.close = async () => {
+    d.stop();
+    await sess.close();
+    for (const c of wss.clients) c.terminate();
+    http.closeAllConnections();
+    http.close();
+  };
+  return out;
+}
+
+test('real plugins: a cut mid-call, each new connection takes 3 s (or 5 s): the call goes on', async () => {
+  await Promise.all(
+    (['openai', 'xai'] as const).flatMap((plugin) =>
+      [3_000, 5_000].map(async (ms) => {
+        const c = await cutThen(plugin, (accept) => void setTimeout(accept, ms));
+        await sleep(ms + 1_500);
+        await c.close();
+        assert.ok(c.reconnectedMs >= ms && c.reconnectedMs < ms + 1_000, `${plugin} ${ms}: ${c.reconnectedMs} ms`);
+        assert.equal(c.attempts(), 2);
+        assert.equal(c.gaveUpMs, 0);
+      }),
+    ),
+  );
 });
 
-test('real plugins: after a slow first connection, a mid-call reconnection is limited to 2 s', async () => {
+test('real plugins: a cut mid-call and a service that never answers again: given up in time', async () => {
   await Promise.all(
     (['openai', 'xai'] as const).map(async (plugin) => {
-      let n = 0;
-      const seen: number[] = [];
-      const http = createServer();
-      const wss = new WebSocketServer({ noServer: true });
-      http.on('upgrade', (req, socket, head) => {
-        socket.on('error', () => {});
-        const at = Date.now();
-        if (++n === 1) return wss.handleUpgrade(req, socket, head, () => {});
-        socket.resume();
-        socket.once('end', () => seen.push(Date.now() - at)); // never answered: the plugin's own limit ends it
-      });
-      await new Promise<void>((r) => http.listen(0, '127.0.0.1', () => r()));
-      const sess = realModel(plugin, `ws://127.0.0.1:${(http.address() as net.AddressInfo).port}/v1`).session();
-      sess.on('error', () => {});
-      while (!wss.clients.size) await sleep(20);
-      await sleep(50);
-      for (const c of wss.clients) c.terminate();
-      await sleep(3_000);
-      await sess.close();
-      http.closeAllConnections();
-      http.close();
-      assert.ok(seen[0]! >= 1_900 && seen[0]! < 2_600, `${plugin}: ${seen[0]} ms`);
+      const c = await cutThen(plugin, () => {});
+      await sleep(13_200);
+      await c.close();
+      assert.ok(c.gaveUpMs >= 11_900 && c.gaveUpMs < 12_900, `${plugin}: ${c.gaveUpMs} ms`);
     }),
   );
 });
@@ -645,6 +687,21 @@ test('a refused call hangs up without waiting for a slow log', async () => {
   await p;
 });
 
+test('connected and never spoke: the other engine once, else the recorded sentence, then the line closes', async () => {
+  const lost = new Error('connected and never spoke');
+  const two = ending({ provider: 'openai' });
+  two.failover.onFatalError(two.failover.provider(), lost);
+  await sleep(20);
+  assert.deepEqual(two.steps, ['swap:xai']);
+  two.failover.onFatalError(two.failover.provider(), lost); // the second one never speaks either
+  await sleep(50);
+  assert.deepEqual(two.steps, ['swap:xai', 'play:neutral.fr.wav', 'close']);
+  const one = ending({ provider: 'openai', env: { OPENAI_API_KEY: 'test-openai' } });
+  one.failover.onFatalError(one.failover.provider(), lost);
+  await sleep(50);
+  assert.deepEqual(one.steps, ['play:neutral.fr.wav', 'close']);
+});
+
 // ── 5. Wiring ─────────────────────────────────────────────────────────────
 test('agent.ts wires them', () => {
   const src = readFileSync(new URL('../agent.ts', import.meta.url), 'utf8');
@@ -658,5 +715,6 @@ test('agent.ts wires them', () => {
   assert.match(src, /session\.interrupt\(\{ force: true \}\);[\s\S]{0,80}return playPcmInRoom\(ctx\.room, pcm\);/, 'nothing covers the recording');
   assert.match(src, /hangUpAfterSentence\('max_duration', 'max_duration'\);/);
   assert.match(src, /hangUpAfterSentence\('silence', `silence_/);
+  assert.match(src, /if \(kind === 'silence' && !agentAudio\.heard\(\)\) \{\s+resetActivity\(\);\s+activeFailover\.onFatalError\(activeFailover\.provider\(\),/);
   assert.equal(src.match(/closingSentence\.callerSpoke\(\);/g)?.length, 2);
 });

@@ -1588,6 +1588,14 @@ export default defineAgent<ProcessUserData>({
         void closeSession(reason);
         return;
       }
+      // The agent always speaks first: not one sound by now is an engine that
+      // connected and never spoke. It is not asked for the sentence: the other
+      // engine takes the call, else the recorded one, then the line closes.
+      if (kind === 'silence' && !agentAudio.heard()) {
+        resetActivity();
+        activeFailover.onFatalError(activeFailover.provider(), new Error('connected and never spoke'));
+        return;
+      }
       if (kind === 'max_duration') {
         try {
           session.interrupt(); // a long answer would hold the sentence back
