@@ -38,8 +38,6 @@ export type OpenerStepDeps<Audio> = {
   toAudio: (pcm: Buffer, sampleRate: number) => Audio;
   onPlayError: (e: unknown) => void;
   playoutGuardMs?: number;
-  /** Around the pre-rendered playout: our audio, not the engine's (src/agent-audio.ts). */
-  onOpener?: (step: 'started' | 'ended', text: string) => void;
 };
 
 /**
@@ -59,7 +57,6 @@ export async function runPrerenderedOpenerStep<Audio>(
   if (!opener) return 'model';
   try {
     deps.session.input.setAudioEnabled(false);
-    deps.onOpener?.('started', opener.text);
     const handle = deps.session.say(opener.text, {
       audio: deps.toAudio(opener.pcm, opener.sampleRate),
       addToChatCtx: true,
@@ -74,7 +71,6 @@ export async function runPrerenderedOpenerStep<Audio>(
     deps.onPlayError(e);
     return 'model';
   } finally {
-    deps.onOpener?.('ended', opener.text);
     deps.session.input.setAudioEnabled(true);
   }
 }

@@ -3,7 +3,6 @@
 // EventEmitter emitting the SDK's event names in the real order.
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import type https from 'node:https';
 
@@ -774,24 +773,17 @@ const harness = (mode: 'tool' | 'verbatim') => {
       { t_ms: 11000 },
       { t_ms: 15000, agent_ms: 2500, agentTimedOut: true, first_sound_ms: 1600, reply_ms: 3900, heldWithFiller: true },
     ],
-    { engine: 'xai', mode: 'lead' },
     (l) => lines.push(l),
   );
   assert.deepEqual(lines, [
-    `[latency] call=${CALL_ID} turn=1 t_ms=6250 reply_ms=850 agent_ms=400 first_sound_ms=- filler=0 timeout=0 engine=xai mode=lead`,
-    `[latency] call=${CALL_ID} turn=2 t_ms=11000 reply_ms=- agent_ms=- first_sound_ms=- filler=0 timeout=0 engine=xai mode=lead`,
-    `[latency] call=${CALL_ID} turn=3 t_ms=15000 reply_ms=3900 agent_ms=2500 first_sound_ms=1600 filler=1 timeout=1 engine=xai mode=lead`,
+    `[latency] call=${CALL_ID} turn=1 t_ms=6250 reply_ms=850 agent_ms=400 first_sound_ms=- filler=0 timeout=0`,
+    `[latency] call=${CALL_ID} turn=2 t_ms=11000 reply_ms=- agent_ms=- first_sound_ms=- filler=0 timeout=0`,
+    `[latency] call=${CALL_ID} turn=3 t_ms=15000 reply_ms=3900 agent_ms=2500 first_sound_ms=1600 filler=1 timeout=1`,
   ]);
   const shape =
-    /^\[latency\] call=[0-9a-f]+ turn=\d+ t_ms=\d+ reply_ms=(\d+|-) agent_ms=(\d+|-) first_sound_ms=(\d+|-) filler=[01] timeout=[01] engine=(openai|gemini|xai|openai_live|-) mode=(lead|voice|-)$/;
+    /^\[latency\] call=[0-9a-f]+ turn=\d+ t_ms=\d+ reply_ms=(\d+|-) agent_ms=(\d+|-) first_sound_ms=(\d+|-) filler=[01] timeout=[01]$/;
   for (const l of lines) assert.match(l, shape);
-  assert.match(latencyLogLine(CALL_ID, 3, { t_ms: 0, reply_ms: 0 }), / engine=- mode=-$/);
-  assert.match(latencyLogLine(CALL_ID, 3, { t_ms: 0 }, { engine: 'openai_live', mode: 'voice' }), / engine=openai_live mode=voice$/);
-  assert.match(latencyLogLine(CALL_ID, 3, { t_ms: 0 }, { engine: 'mock words', mode: 'other' as never }), / engine=- mode=-$/, 'enum values only');
-  assert.match(latencyLogLine(CALL_ID, 3, { t_ms: 0 }), shape);
-  // agent.ts passes the engine record the failover updates, not the configured provider.
-  const agentSrc = readFileSync(new URL('../agent.ts', import.meta.url), 'utf8');
-  assert.match(agentSrc, /logTurnLatencies\(currentCallId\(\) \?\? 'none', measured, \{ engine: engine\.provider, mode: clientAgentMode \}\);/);
+  assert.match(latencyLogLine(CALL_ID, 3, { t_ms: 0, reply_ms: 0 }), shape);
 }
 
 // ── the switch

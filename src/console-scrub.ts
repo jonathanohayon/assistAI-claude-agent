@@ -177,41 +177,20 @@ export function scrubConsoleMetadata(metadata: Record<string, unknown>): Record<
   return scrubValue(null, null, metadata, new WeakSet(), 0) as Record<string, unknown>;
 }
 
-const TOOL_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
-
-/** What a chatctx_snapshot event carries: lengths, counts and tool names only. */
-export function chatctxSnapshotMetadata(ctx: {
-  systemPrompt: string;
-  perCallContext: string;
-  greetingInstructions: string | null | undefined;
-  callerHintBlock: string | null | undefined;
-  toolsRegistered: string[];
-}): Record<string, unknown> {
-  return {
-    systemPromptChars: textLength(ctx.systemPrompt),
-    perCallContextChars: textLength(ctx.perCallContext),
-    greetingInstructionsChars: textLength(ctx.greetingInstructions),
-    callerHintBlockChars: textLength(ctx.callerHintBlock),
-    toolCount: ctx.toolsRegistered.length,
-    toolsRegistered: ctx.toolsRegistered.map((t) => (TOOL_NAME.test(t) ? t : '?')),
-  };
-}
-
 /**
  * The ONE console line of a chatctx_snapshot event: sizes and tool names only
- * (no prompt text, no per-call context, no numbers), from the metadata made by
- * chatctxSnapshotMetadata.
+ * (no prompt text, no per-call context, no numbers). The event itself is
+ * posted unchanged.
  */
 export function chatctxSnapshotConsoleLine(source: string, event: string, metadata: Record<string, unknown>): string {
   const tools = Array.isArray(metadata['toolsRegistered'])
     ? (metadata['toolsRegistered'] as unknown[]).filter((t): t is string => typeof t === 'string')
     : [];
-  const safeTools = tools.map((t) => (TOOL_NAME.test(t) ? t : '?'));
-  const chars = (key: string) => (typeof metadata[key] === 'number' ? metadata[key] : '?');
+  const safeTools = tools.map((t) => (/^[A-Za-z0-9_.-]{1,64}$/.test(t) ? t : '?'));
   return (
-    `[${source}:${event}] system ${chars('systemPromptChars')} chars · ` +
-    `per-call ${chars('perCallContextChars')} chars · ` +
-    `greeting ${chars('greetingInstructionsChars')} chars · ` +
+    `[${source}:${event}] system ${textLength(metadata['systemPrompt'])} chars · ` +
+    `per-call ${textLength(metadata['perCallContext'])} chars · ` +
+    `greeting ${textLength(metadata['greetingInstructions'])} chars · ` +
     `tools ${safeTools.length}: ${safeTools.join(', ')}`
   );
 }

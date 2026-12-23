@@ -52,7 +52,6 @@ export const SILENCE_GRACE_START_MS = 10_000;
 /**
  * Timeout du fetch `/api/agent/config` au début de chaque appel.
  * Au-delà : fallback neutre (defaultConfig(), src/fallback-persona.ts).
- * Kept at 5 s: a shorter limit would only give a slow call the wrong agent.
  */
 export const CONFIG_FETCH_TIMEOUT_MS = 5_000;
 
