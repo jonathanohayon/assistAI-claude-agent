@@ -10,6 +10,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import net from 'node:net';
 import { mock, test } from 'node:test';
 
@@ -32,8 +33,10 @@ import { createRefusalMessage } from '../src/refusal-message.js';
 import {
   CALL_START_MS,
   ENGINE_START_MS,
+  FIRST_CONNECT_MS,
   REALTIME_CONN_OPTIONS,
   createStartDeadline,
+  engineConnOptions,
   reconnectWorstCaseMs,
 } from '../src/start-deadline.js';
 
@@ -358,7 +361,7 @@ test('fatal error with no other engine, on each engine: the recorded sentence, t
 // ── 3. The start clock ────────────────────────────────────────────────────
 test('the numbers: engine 4.5 s, call 10.5 s, reconnection at most 10.1 s', () => {
   const c = REALTIME_CONN_OPTIONS;
-  assert.ok(ENGINE_START_MS >= 2 * c.timeoutMs + 100, 'two whole attempts fit before the other engine');
+  assert.ok(ENGINE_START_MS < FIRST_CONNECT_MS, 'the clock, not the attempt, moves the call to the other engine');
   assert.ok(CALL_START_MS - ENGINE_START_MS >= 2 * c.timeoutMs + 100, 'and two of the other one');
   assert.ok(CALL_START_MS < 12_000);
   assert.equal(reconnectWorstCaseMs(), 10_100);
@@ -451,8 +454,94 @@ function realModel(plugin: 'openai' | 'xai', url: string) {
   if (plugin === 'xai') {
     return new xai.realtime.RealtimeModel({ ...grokModelOptions({ model: 'm', voice: 'eve', apiKey: 'test-key' } as never, {}, 'eve'), baseURL: url } as never);
   }
-  return new openai.realtime.RealtimeModel({ apiKey: 'test-key', model: 'm', baseURL: url, connOptions: { ...REALTIME_CONN_OPTIONS } });
+  return new openai.realtime.RealtimeModel({ apiKey: 'test-key', model: 'm', baseURL: url, connOptions: engineConnOptions() });
 }
+
+/** Answers every upgrade after `ms` (counts them), then behaves. */
+async function slowService(ms: number) {
+  const http = createServer();
+  const wss = new WebSocketServer({ noServer: true });
+  let attempts = 0;
+  http.on('upgrade', (req, socket, head) => {
+    attempts++;
+    socket.on('error', () => {});
+    setTimeout(() => {
+      if (!socket.destroyed) wss.handleUpgrade(req, socket, head, (ws) => void setTimeout(() => ws.send(JSON.stringify({ type: 'session.created', event_id: 'e', session: {} })), 50));
+    }, ms);
+  });
+  await new Promise<void>((r) => http.listen(0, '127.0.0.1', () => r()));
+  return {
+    url: `ws://127.0.0.1:${(http.address() as net.AddressInfo).port}/v1`,
+    attempts: () => attempts,
+    close: () => {
+      for (const c of wss.clients) c.terminate();
+      http.closeAllConnections();
+      http.close();
+    },
+  };
+}
+
+test('an engine that always needs 3 s to connect answers, at its first attempt, with or without another engine', async () => {
+  await Promise.all(
+    (['openai', 'xai'] as const).flatMap((plugin) =>
+      [true, false].map(async (canMove) => {
+        const service = await slowService(3_000);
+        const d = createStartDeadline({ canMove: () => canMove, engineSpoke: () => false, log: () => {} });
+        const errors: unknown[] = [];
+        let connectedAt = 0;
+        const t0 = Date.now();
+        const sess = realModel(plugin, service.url).session();
+        sess.on('error', (x: unknown) => void errors.push(x));
+        sess.on('openai_server_event_received', () => void (connectedAt ||= Date.now() - t0));
+        d.watch(sess, plugin);
+        await sleep(5_000);
+        d.stop();
+        await sess.close();
+        service.close();
+        assert.ok(connectedAt >= 2_900 && connectedAt < 4_000, `${plugin} canMove=${canMove}: ${connectedAt} ms`);
+        assert.equal(service.attempts(), 1);
+        assert.equal(errors.length, 0);
+      }),
+    ),
+  );
+});
+
+test('the first connection has 8 s, every later one 2 s; each model has its own', () => {
+  const c = engineConnOptions();
+  assert.deepEqual([c.timeoutMs, c.timeoutMs, c.timeoutMs], [FIRST_CONNECT_MS, 2_000, 2_000]);
+  assert.deepEqual([c.maxRetry, c.retryIntervalMs], [REALTIME_CONN_OPTIONS.maxRetry, REALTIME_CONN_OPTIONS.retryIntervalMs]);
+  assert.equal(engineConnOptions().timeoutMs, FIRST_CONNECT_MS);
+  assert.ok(FIRST_CONNECT_MS + 100 + REALTIME_CONN_OPTIONS.timeoutMs <= CALL_START_MS, 'one more attempt before the call ends');
+});
+
+test('real plugins: after a slow first connection, a mid-call reconnection is limited to 2 s', async () => {
+  await Promise.all(
+    (['openai', 'xai'] as const).map(async (plugin) => {
+      let n = 0;
+      const seen: number[] = [];
+      const http = createServer();
+      const wss = new WebSocketServer({ noServer: true });
+      http.on('upgrade', (req, socket, head) => {
+        socket.on('error', () => {});
+        const at = Date.now();
+        if (++n === 1) return wss.handleUpgrade(req, socket, head, () => {});
+        socket.resume();
+        socket.once('end', () => seen.push(Date.now() - at)); // never answered: the plugin's own limit ends it
+      });
+      await new Promise<void>((r) => http.listen(0, '127.0.0.1', () => r()));
+      const sess = realModel(plugin, `ws://127.0.0.1:${(http.address() as net.AddressInfo).port}/v1`).session();
+      sess.on('error', () => {});
+      while (!wss.clients.size) await sleep(20);
+      await sleep(50);
+      for (const c of wss.clients) c.terminate();
+      await sleep(3_000);
+      await sess.close();
+      http.closeAllConnections();
+      http.close();
+      assert.ok(seen[0]! >= 1_900 && seen[0]! < 2_600, `${plugin}: ${seen[0]} ms`);
+    }),
+  );
+});
 
 test('real OpenAI and xAI plugins, a service that never answers: the other engine at 4.5 s', async () => {
   await Promise.all(
