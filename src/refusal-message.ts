@@ -7,13 +7,16 @@
  * is temporarily unavailable, please call back later"), then the line closes.
  *
  * Rules:
- *   - Only when the refusal arrives BEFORE the agent produced any audio on
- *     this call. Mid-conversation, nothing new happens (today's behaviour).
+ *   - Before the caller heard anything: the message above. After (the supplier
+ *     is lost mid-call): the `midcall` sentence (src/ending-sentences.ts),
+ *     the neutral recording until assets/refusal/midcall.<lang>.wav exists.
  *   - Pre-recorded WAVs (assets/refusal/neutral.{fr,en,he}.wav), no model and
  *     no TTS at call time: the provider that refused cannot be the one that
  *     apologises, and a TTS call could fail the same way.
- *   - At most once per call. Fail-open: a missing / invalid file or a playout
- *     error logs one line and leaves today's ending untouched. Never throws.
+ *   - At most once per call. The line ALWAYS closes afterwards: the SDK closes
+ *     its session but never the room, so a missing / invalid file or a playout
+ *     error (one log line) must not leave the caller on an open silent line.
+ *     The only exception: the caller was transferred. Never throws.
  *
  * A2b, the OWNER variant: when the web says the caller is the account's owner
  * or a platform admin (`callerIsAccountStaff`, only a literal true counts),
@@ -38,7 +41,7 @@ export const REFUSAL_LANGUAGES = ['fr', 'en', 'he'] as const;
 export type RefusalLanguage = (typeof REFUSAL_LANGUAGES)[number];
 export const REFUSAL_VARIANT = 'neutral';
 /** What the caller heard: the neutral message, or one of the two owner ones. */
-export type RefusalVariant = 'neutral' | 'owner_generic' | 'owner_credits';
+export type RefusalVariant = 'neutral' | 'owner_generic' | 'owner_credits' | 'midcall';
 export const OWNER_KINDS = ['generic', 'credits'] as const;
 export type OwnerKind = (typeof OWNER_KINDS)[number];
 /** The providers that have their own owner recordings (every RealtimeProvider). */
@@ -60,6 +63,11 @@ export function refusalLanguage(primaryLanguage: unknown): RefusalLanguage {
 /** The neutral recording of a language. */
 export function refusalAudioFile(language: RefusalLanguage): string {
   return `${REFUSAL_VARIANT}.${language}.wav`;
+}
+
+/** The recording of a call lost midway (text: src/ending-sentences.ts). May not exist yet. */
+export function midcallAudioFile(language: RefusalLanguage): string {
+  return `midcall.${language}.wav`;
 }
 
 /** An owner recording: owner.{generic|credits}.{provider}.{language}.wav */
@@ -117,6 +125,7 @@ export function refusalVariantFor(staff: boolean, creditsKnown: boolean): Refusa
 
 function variantFile(variant: RefusalVariant, provider: RealtimeProvider, language: RefusalLanguage): string {
   if (variant === 'neutral') return refusalAudioFile(language);
+  if (variant === 'midcall') return midcallAudioFile(language);
   return ownerRefusalAudioFile(variant === 'owner_credits' ? 'credits' : 'generic', provider, language);
 }
 
@@ -144,7 +153,8 @@ type RemoteLog = (
   metadata: Record<string, unknown>,
 ) => unknown;
 
-export type RefusalMessageOutcome = 'played' | 'skipped_agent_spoke' | 'skipped_already' | 'failed';
+/** Every outcome but the two `skipped_already` / `skipped_transferred` also closed the line. */
+export type RefusalMessageOutcome = 'played' | 'skipped_nothing_to_say' | 'skipped_transferred' | 'skipped_already' | 'failed';
 
 /** Margin on top of the recording's length before a hung playout is abandoned. */
 export const PLAYOUT_MARGIN_MS = 5_000;
@@ -154,8 +164,14 @@ export interface RefusalMessageDeps {
   primaryLanguage: unknown;
   /** The web's `callerIsAccountStaff` (A2b): only a literal true plays the owner variant. */
   callerIsAccountStaff?: unknown;
-  /** True once any agent audio played on this call (greeting included). */
+  /** True once the caller heard any agent audio (pre-rendered greeting included): the midcall sentence. */
   hasAgentAudio: () => boolean;
+  /** The language spoken by then, for the midcall sentence (default: primaryLanguage). */
+  callLanguage?: () => unknown;
+  /** True when no sentence is due: the goodbye was already said, or the caller left. The line still closes. */
+  nothingToSay?: () => boolean;
+  /** A transfer under way (null: none): resolves true when the caller was transferred, and nothing is played or closed. */
+  transferInFlight?: () => Promise<boolean> | null;
   /** Publishes the PCM into the room as the agent's audio; resolves at the end of playout. */
   play: (pcm: Buffer) => Promise<void>;
   /** Closes the line the way end_call does (session close + deleteRoom). */
@@ -189,72 +205,83 @@ export function createRefusalMessage(deps: RefusalMessageDeps): RefusalMessage {
   let creditsKnown = false;
   let inFlight: Promise<void> = Promise.resolve();
 
-  const run = async (): Promise<RefusalMessageOutcome> => {
+  /** Loads and plays the call's recording, bounded. Throws when nothing could be played. */
+  const playRecording = async (): Promise<void> => {
+    const midcall = deps.hasAgentAudio();
+    const language = refusalLanguage(midcall ? (deps.callLanguage?.() ?? deps.primaryLanguage) : deps.primaryLanguage);
+    let variant: RefusalVariant = midcall ? 'midcall' : refusalVariantFor(callerIsStaff(deps.callerIsAccountStaff), creditsKnown);
+    let audio: { pcm: Buffer; durationSec: number };
     try {
-      if (deps.hasAgentAudio()) return 'skipped_agent_spoke';
-      const language = refusalLanguage(deps.primaryLanguage);
-      let variant = refusalVariantFor(callerIsStaff(deps.callerIsAccountStaff), creditsKnown);
-      let done: () => void = () => {};
-      inFlight = new Promise<void>((resolve) => {
-        done = resolve;
-      });
-      try {
-        let audio: { pcm: Buffer; durationSec: number };
-        try {
-          audio = load(variantFile(variant, deps.provider, language));
-        } catch (e) {
-          if (variant === 'neutral') throw e;
-          // A missing / invalid owner file: the neutral message, never silence.
-          log(
-            `[refusal] owner recording ${variantFile(variant, deps.provider, language)} unavailable (${(e as Error)?.message ?? 'error'}), playing the neutral message`,
-          );
-          variant = 'neutral';
-          audio = load(refusalAudioFile(language));
-        }
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        try {
-          await Promise.race([
-            deps.play(audio.pcm),
-            new Promise<never>((_, reject) => {
-              timer = setTimeout(
-                () => reject(new Error('playout timeout')),
-                Math.ceil(audio.durationSec * 1000) + PLAYOUT_MARGIN_MS,
-              );
-            }),
-          ]);
-        } finally {
-          clearTimeout(timer);
-        }
-        log(`[refusal] message played provider=${deps.provider} language=${language} variant=${variant}`);
-        const heard =
-          variant === 'owner_credits'
-            ? `the account's owner / an admin heard the ${language} "no credit left at ${PROVIDER_LABEL[deps.provider]}" message`
-            : variant === 'owner_generic'
-              ? `the account's owner / an admin heard the ${language} "${PROVIDER_LABEL[deps.provider]} refuses the connection, check the credits and the key" message`
-              : `the caller heard the ${language} "temporarily unavailable" message`;
-        void Promise.resolve(
-          deps.remoteLog(
-            'agent',
-            'provider_refusal_message_played',
-            `Provider ${deps.provider} refused: ${heard}, then the line closed`,
-            'info',
-            { provider: deps.provider, language, variant },
-          ),
-        ).catch(() => {});
-      } finally {
-        done();
-      }
-      try {
-        await deps.hangup();
-      } catch (e) {
-        log(`[refusal] hangup after the message threw (${(e as Error)?.message ?? 'error'})`);
-      }
-      return 'played';
+      audio = load(variantFile(variant, deps.provider, language));
     } catch (e) {
-      // Today's ending: nothing more than this line.
-      log(`[refusal] message not played (${(e as Error)?.message ?? 'error'}), call ends as before`);
-      return 'failed';
+      if (variant === 'neutral') throw e;
+      // A missing / invalid owner or midcall file: the neutral message, never silence.
+      log(
+        `[refusal] ${variant === 'midcall' ? 'midcall' : 'owner'} recording ${variantFile(variant, deps.provider, language)} unavailable (${(e as Error)?.message ?? 'error'}), playing the neutral message`,
+      );
+      if (variant !== 'midcall') variant = 'neutral';
+      audio = load(refusalAudioFile(language));
     }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        deps.play(audio.pcm),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error('playout timeout')),
+            Math.ceil(audio.durationSec * 1000) + PLAYOUT_MARGIN_MS,
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+    log(`[refusal] message played provider=${deps.provider} language=${language} variant=${variant}`);
+    const heard =
+      variant === 'owner_credits'
+        ? `the account's owner / an admin heard the ${language} "no credit left at ${PROVIDER_LABEL[deps.provider]}" message`
+        : variant === 'owner_generic'
+          ? `the account's owner / an admin heard the ${language} "${PROVIDER_LABEL[deps.provider]} refuses the connection, check the credits and the key" message`
+          : variant === 'midcall'
+            ? `the caller heard the ${language} recorded message`
+            : `the caller heard the ${language} "temporarily unavailable" message`;
+    void Promise.resolve(
+      deps.remoteLog(
+        'agent',
+        'provider_refusal_message_played',
+        `Provider ${deps.provider} ${midcall ? 'lost mid-call' : 'refused'}: ${heard}, then the line closed`,
+        'info',
+        { provider: deps.provider, language, variant },
+      ),
+    ).catch(() => {});
+  };
+
+  const run = async (): Promise<RefusalMessageOutcome> => {
+    let outcome: RefusalMessageOutcome = 'failed';
+    let done: () => void = () => {};
+    inFlight = new Promise<void>((resolve) => {
+      done = resolve;
+    });
+    try {
+      const transfer = deps.transferInFlight?.();
+      if (transfer && (await transfer)) return 'skipped_transferred';
+      if (deps.nothingToSay?.()) {
+        outcome = 'skipped_nothing_to_say';
+      } else {
+        await playRecording();
+        outcome = 'played';
+      }
+    } catch (e) {
+      log(`[refusal] message not played (${(e as Error)?.message ?? 'error'}), the line closes without it`);
+    } finally {
+      done();
+    }
+    try {
+      await deps.hangup();
+    } catch (e) {
+      log(`[refusal] hangup after the message threw (${(e as Error)?.message ?? 'error'})`);
+    }
+    return outcome;
   };
 
   return {

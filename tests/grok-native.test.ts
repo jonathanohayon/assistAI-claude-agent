@@ -106,6 +106,6 @@ assert.equal(agent.match(/\.\.\.grokTranscriptionOption\(grokNativeFields\),/g)?
 assert.equal(agent.match(/\.\.\.grokSpeedOption\(grokMapped\.speed\),/g)?.length, 1, 'native speed on the Grok model');
 // The fallback's block is built for the fallback engine (Grok → OpenAI gets its pronunciations back as lines).
 // The failover's voice: the one rule for both fallbacks (src/provider-fallback.ts fallbackVoiceFor).
-assert.equal(agent.match(/instructions: sessionInstructionsWith\(provider, fallbackVoiceFor\(provider, cfg\.voice\)\),/g)?.length, 1);
+assert.equal(agent.match(/instructions:\s+sessionInstructionsWith\(provider, fallbackVoiceFor\(provider, cfg\.voice\)\)/g)?.length, 1);
 
 console.log('ALL GROK NATIVE TESTS PASSED');
