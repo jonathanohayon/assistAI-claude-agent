@@ -124,3 +124,10 @@ export async function probeRegionsAtStartup(): Promise<void> {
     },
   );
 }
+
+/** Starts the probe and returns at once: a call process never waits for a measurement. */
+export function probeRegionsInBackground(probe: () => Promise<void> = probeRegionsAtStartup): void {
+  void (async () => probe())().catch((e: unknown) => {
+    console.warn('[region-probe] failed:', (e as Error)?.message);
+  });
+}

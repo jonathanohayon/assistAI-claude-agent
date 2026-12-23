@@ -51,6 +51,8 @@ function mainOpenaiOptions(cfg: { model: string }, voiceName: string, oaMapped: 
       language: oaMapped.transcriptionLanguage as 'he' | 'fr' | 'en',
     },
     turnDetection: oaMapped.turnDetection as never,
+    // Added since: the connect limits (src/start-deadline.ts), the first connection's own.
+    connOptions: { maxRetry: 3, retryIntervalMs: 2_000, timeoutMs: 8_000 },
   };
 }
 
