@@ -29,6 +29,8 @@
  */
 import { APITimeoutError } from '@livekit/agents';
 
+import { logConnectAttempts } from './connect-log.js';
+
 /** OpenAI Realtime and Grok (the same plugin base). SDK defaults: 10 000 / 3 / 2 000. */
 export const REALTIME_CONN_OPTIONS = Object.freeze({ timeoutMs: 2_000, maxRetry: 3, retryIntervalMs: 2_000 });
 /** The first connection's own limit (see the numbers above). */
@@ -74,6 +76,8 @@ export interface StartDeadlineDeps {
   /** True while a refusal right now would move the call to another engine. */
   canMove: () => boolean;
   log?: (line: string) => void;
+  /** One line per connection attempt (src/connect-log.ts); default: the console. */
+  connectLog?: (line: string) => void;
 }
 
 /**
@@ -102,6 +106,7 @@ export function createStartDeadline(deps: StartDeadlineDeps) {
           // (an SDK change) → no deadline, rather than cutting healthy calls.
           if (!('activeSession' in sess)) return;
         } else {
+          logConnectAttempts(sess, engine, deps.connectLog);
           sess.on('openai_server_event_received', (ev) => {
             if (connected || (ev as { type?: string } | undefined)?.type === 'error') return;
             connected = true;
