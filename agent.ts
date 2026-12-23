@@ -126,7 +126,7 @@ import {
 } from './src/client-agent-reach.js';
 import { createCampaignProgressReporter } from './src/campaign-progress.js';
 import { computeCallCostUsd } from './src/pricing.js';
-import { probeRegionsAtStartup } from './src/region-probe.js';
+import { probeRegionsInBackground } from './src/region-probe.js';
 import { enterSession, remoteLog } from './src/remote-log.js';
 import { createProviderRefusalReporter } from './src/provider-refusal.js';
 import { createFailoverOpenaiModel } from './src/failover-openai-model.js';
@@ -212,12 +212,9 @@ export default defineAgent<ProcessUserData>({
     // Probe région : mesure RTT réels depuis le container LK Cloud Agent
     // vers Twilio / LK SFU / OpenAI / Web. Loggé dans /dashboard/logs
     // sous l'event `infra_region_probe` pour corréler env INFRA_* vs réalité.
-    // Best-effort, ne bloque pas le boot si ça foire.
-    try {
-      await probeRegionsAtStartup();
-    } catch (e) {
-      console.warn('[region-probe] failed:', (e as Error).message);
-    }
+    // In the background: awaited, a web app that accepts and never answers held
+    // it 5 s + 5 s, past the SDK's 10 s start limit, and no process could start.
+    probeRegionsInBackground();
   },
 
   entry: async (ctx: JobContext<ProcessUserData>) => {
