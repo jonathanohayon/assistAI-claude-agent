@@ -127,6 +127,11 @@ export interface FetchedConfig {
    *  pour le STT input_audio_transcription. */
   primaryLanguage?: 'he' | 'fr' | 'en' | string;
   /**
+   * EVERY language this call may use (the web's language rule of the call),
+   * not only the main one. Absent = unknown: nothing is told to the engine.
+   */
+  callLanguages?: string[];
+  /**
    * Template injecté en chatCtx au début de chaque appel. Contient des
    * placeholders runtime : `{date_fr}`, `{iso_date}`, `{time}`,
    * `{caller_hint_block}`. Édité depuis `/admin`. Vide → fallback ci-bas.

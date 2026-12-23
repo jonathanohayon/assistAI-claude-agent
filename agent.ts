@@ -760,7 +760,7 @@ export default defineAgent<ProcessUserData>({
         // (resolveSessionVoice). May THROW (no key / bad options): the caller falls back (rtModel below).
         new GreetOnceGPTLiveModel(gptLiveModelOptions(cfg, voiceName, process.env))
       : rtProvider === 'gemini'
-      ? new LoggingGeminiModel(geminiModelOptions(geminiLiveOptions(cfg, process.env), geminiMapped, voiceName))
+      ? new LoggingGeminiModel(geminiModelOptions(geminiLiveOptions(cfg, process.env), geminiMapped, voiceName, cfg.callLanguages))
       : rtProvider === 'xai'
         ? new LoggingGrokModel({
             ...grokModelOptions(grokOptions(cfg, process.env), grokMapped, voiceName),
