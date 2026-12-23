@@ -687,6 +687,21 @@ test('a refused call hangs up without waiting for a slow log', async () => {
   await p;
 });
 
+test('connected and never spoke: the other engine once, else the recorded sentence, then the line closes', async () => {
+  const lost = new Error('connected and never spoke');
+  const two = ending({ provider: 'openai' });
+  two.failover.onFatalError(two.failover.provider(), lost);
+  await sleep(20);
+  assert.deepEqual(two.steps, ['swap:xai']);
+  two.failover.onFatalError(two.failover.provider(), lost); // the second one never speaks either
+  await sleep(50);
+  assert.deepEqual(two.steps, ['swap:xai', 'play:neutral.fr.wav', 'close']);
+  const one = ending({ provider: 'openai', env: { OPENAI_API_KEY: 'test-openai' } });
+  one.failover.onFatalError(one.failover.provider(), lost);
+  await sleep(50);
+  assert.deepEqual(one.steps, ['play:neutral.fr.wav', 'close']);
+});
+
 // ── 5. Wiring ─────────────────────────────────────────────────────────────
 test('agent.ts wires them', () => {
   const src = readFileSync(new URL('../agent.ts', import.meta.url), 'utf8');
@@ -700,5 +715,6 @@ test('agent.ts wires them', () => {
   assert.match(src, /session\.interrupt\(\{ force: true \}\);[\s\S]{0,80}return playPcmInRoom\(ctx\.room, pcm\);/, 'nothing covers the recording');
   assert.match(src, /hangUpAfterSentence\('max_duration', 'max_duration'\);/);
   assert.match(src, /hangUpAfterSentence\('silence', `silence_/);
+  assert.match(src, /if \(kind === 'silence' && !agentAudio\.heard\(\)\) \{\s+resetActivity\(\);\s+activeFailover\.onFatalError\(activeFailover\.provider\(\),/);
   assert.equal(src.match(/closingSentence\.callerSpoke\(\);/g)?.length, 2);
 });
