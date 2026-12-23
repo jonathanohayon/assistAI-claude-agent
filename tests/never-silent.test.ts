@@ -509,6 +509,8 @@ test('real OpenAI plugin: a 3 s network cut mid-call still recovers', async () =
 test('web app down: the fallback config in 5 s, whatever the log does', async () => {
   const realFetch = globalThis.fetch;
   const env = { ...process.env };
+  // The request's own timer does not keep the process alive.
+  const alive = setInterval(() => {}, 1_000);
   process.env['APP_URL'] = 'http://127.0.0.1:9';
   process.env['INTERNAL_SECRET'] = 'mock';
   // Never answers: only the request's own timeout ends it.
@@ -526,6 +528,7 @@ test('web app down: the fallback config in 5 s, whatever the log does', async ()
     assert.ok(took >= 4_900 && took < 5_500, `${took} ms (was 10 s)`);
     assert.equal(seen.filter((u) => u.includes('/api/events')).length, 1, 'the log is still sent');
   } finally {
+    clearInterval(alive);
     globalThis.fetch = realFetch;
     process.env = env;
   }
