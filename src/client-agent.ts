@@ -14,6 +14,7 @@ import { createHmac } from 'node:crypto';
 import { postToAgent, type AgentPostDeps } from './net/agent-post.js';
 import { checkUrlShape, type UnsafeReason } from './net/safe-url.js';
 import { remoteLog } from './remote-log.js';
+import { spokenAnswer } from './spoken-answer.js';
 import { STALL_AFTER_MS } from './stall-gate.js';
 import type { AgentTiming } from './turn-metrics.js';
 
@@ -153,7 +154,8 @@ export async function askClientAgent(
   try {
     const parsed = JSON.parse(outcome.text) as { answer?: unknown; reply?: unknown };
     const raw = typeof parsed.answer === 'string' ? parsed.answer : parsed.reply;
-    if (typeof raw === 'string' && raw.trim()) answer = raw.trim();
+    // Plain words only; technical text is no answer (src/spoken-answer.ts).
+    if (typeof raw === 'string') answer = spokenAnswer(raw);
   } catch {
     // non-JSON body → shape failure below
   }
@@ -173,13 +175,23 @@ function refused(reason: UnsafeReason, startedAt: number): ClientAgentResult {
   return { answer: null, elapsedMs: Date.now() - startedAt, failure: 'unsafe_url' };
 }
 
+/**
+ * A call answered only for the customer's agent: what to say when its answer
+ * lacks the information. Offering to "check again" made the voice talk about
+ * "the agent" to the caller. Also in GPT-Live's backend block (src/gpt-live.ts).
+ */
+export const MISSING_INFORMATION_RULE =
+  "If the answer does not contain the information the caller asked for, even if it is about something else, say so first in one short sentence in their language (French: « Je n'ai pas cette information. »; English: \"I don't have that information.\"; Hebrew: « המידע הזה לא נמצא אצלי. »), then ask the assistant's own question as it is, if there is one. Never mention an assistant, an agent or a system to the caller, never offer to check or ask again, and never fill the gap yourself.";
+
 /** What the model gets back from the tool (it decides the spoken words). */
 export function toolResultText(result: ClientAgentResult, opts: { hasOwnerChannel?: boolean; takesNoMessage?: boolean } = {}): string {
   if (result.answer) {
     return [
       `The business's assistant answered: «${result.answer}»`,
       'Tell the caller in their language. You may rephrase and translate, but repeat EXACTLY, unchanged: prices, dates, times, numbers, names, quantities and any yes/no.',
-      'If the answer does not make sense for the question, say you will check again or ask the caller to clarify; never fill the gap yourself.',
+      opts.takesNoMessage === true
+        ? MISSING_INFORMATION_RULE
+        : 'If the answer does not make sense for the question, say you will check again or ask the caller to clarify; never fill the gap yourself.',
     ].join('\n');
   }
   // A call answered only for the customer's agent (src/gpt-live.ts
