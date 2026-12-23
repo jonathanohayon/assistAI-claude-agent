@@ -506,7 +506,7 @@ test('real OpenAI plugin: a 3 s network cut mid-call still recovers', async () =
 });
 
 // ── 4. The web app down ───────────────────────────────────────────────────
-test('web app down: the fallback config in 3 s, whatever the log does', async () => {
+test('web app down: the fallback config in 5 s, whatever the log does', async () => {
   const realFetch = globalThis.fetch;
   const env = { ...process.env };
   process.env['APP_URL'] = 'http://127.0.0.1:9';
@@ -523,7 +523,7 @@ test('web app down: the fallback config in 3 s, whatever the log does', async ()
     const cfg = await fetchConfig({ kind: 'sip', calledNumber: '+15550000001', channel: 'pstn' });
     const took = Date.now() - t0;
     assert.equal(isFallbackConfig(cfg), true);
-    assert.ok(took >= 2_900 && took < 3_500, `${took} ms (was 10 s)`);
+    assert.ok(took >= 4_900 && took < 5_500, `${took} ms (was 10 s)`);
     assert.equal(seen.filter((u) => u.includes('/api/events')).length, 1, 'the log is still sent');
   } finally {
     globalThis.fetch = realFetch;

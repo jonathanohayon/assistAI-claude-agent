@@ -52,11 +52,9 @@ export const SILENCE_GRACE_START_MS = 10_000;
 /**
  * Timeout du fetch `/api/agent/config` au début de chaque appel.
  * Au-delà : fallback neutre (defaultConfig(), src/fallback-persona.ts).
- * 3 s (was 5): the caller hears nothing meanwhile. It covers one lost SYN
- * (1 s) and a 2 s answer; past that the web app is down, not slow, and the
- * neutral agent greets about 5 s after the answer instead of 12.
+ * Kept at 5 s: a shorter limit would only give a slow call the wrong agent.
  */
-export const CONFIG_FETCH_TIMEOUT_MS = 3_000;
+export const CONFIG_FETCH_TIMEOUT_MS = 5_000;
 
 /**
  * Timeout du POST `/api/calls/end` (recap WhatsApp/email post-appel).
