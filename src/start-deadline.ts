@@ -9,15 +9,19 @@
  * each bounded (engineConnOptions), and this clock alone bounds the start.
  *
  * The numbers:
- *   - one attempt may take 8 s at the start of a call and 6 s after a cut: a slow
+ *   - one attempt may take 10 s at the start of a call and 6 s after a cut: a slow
  *     engine answers late rather than never. Cut at 2 s and begun again, one that
  *     always needs 3 s never connected.
  *   - the attempts share one budget, counted from the first one: a long attempt
  *     leaves less to the next, a refused one (over at once) leaves nearly all.
- *   - ENGINE_START_MS 4 500: then the other engine starts, when there is one.
- *   - CALL_START_MS 10 500, from the first engine's start: the other engine gets
- *     6 s; with no other engine, the first one keeps trying. Then the call is
- *     over: one recorded sentence (src/refusal-message.ts), under 12 s.
+ *   - ENGINE_START_MS 4 500: the first engine is NOT dropped; a second, bare
+ *     connection is opened beside it (src/standby.ts), to the other engine, or
+ *     to the same one when there is no other. The first to open serves. The
+ *     other one waits until the caller hears the engine: it takes the call if
+ *     the serving one fails before that.
+ *   - CALL_START_MS 10 500, from the first engine's start: nothing opened, the
+ *     call is over: one recorded sentence (src/refusal-message.ts). An engine
+ *     that has just been connected always has ENGINE_START_MS to say something.
  *   - mid-call, not bounded by this clock: a service that never answers again is
  *     given up 12.2 s after the cut at most (reconnectWorstCaseMs); one that
  *     refuses, after 4.1 s, so any cut under 4 s recovers.
@@ -29,13 +33,14 @@
 import { APITimeoutError } from '@livekit/agents';
 
 import { logConnectAttempts } from './connect-log.js';
+import type { BareModel, Standby } from './standby.js';
 
 /** The plugin's own waits (OpenAI Realtime and Grok, the same base): the first retry, then each other one. */
 export const FIRST_RETRY_MS = 100;
 export const RETRY_INTERVAL_MS = 2_000;
 export const MAX_RETRY = 3;
 /** The longest single attempt: at the start of a call, and after a cut. */
-export const START_ATTEMPT_MS = 8_000;
+export const START_ATTEMPT_MS = 10_000;
 export const RECONNECT_ATTEMPT_MS = 6_000;
 /** What the attempts of one connection share (start, after a cut), and the least an attempt gets once it is spent. */
 export const START_BUDGET_MS = 10_100;
@@ -77,6 +82,10 @@ export function engineConnOptions(): EngineConnOptions {
   }) as EngineConnOptions;
 }
 
+/** The errors by which the clock moves a call whose engine was only slow: it may still be come back to. */
+const slowStarts = new WeakSet<object>();
+export const isSlowStart = (error: unknown): boolean => typeof error === 'object' && error !== null && slowStarts.has(error);
+
 export const ENGINE_START_MS = 4_500;
 export const CALL_START_MS = 10_500;
 
@@ -104,6 +113,10 @@ export interface StartDeadlineDeps {
   engineSpoke: () => boolean;
   /** True while a refusal right now would move the call to another engine. */
   canMove: () => boolean;
+  /** The call's bare connections (src/standby.ts). Without it the call moves at ENGINE_START_MS. */
+  standby?: Standby;
+  /** The engine the call would move to, and its model (src/provider-fallback.ts `prepare`). */
+  other?: () => { engine: string; model: unknown } | null;
   log?: (line: string) => void;
   /** One line per connection attempt (src/connect-log.ts); default: the console. */
   connectLog?: (line: string) => void;
@@ -117,12 +130,20 @@ export function createStartDeadline(deps: StartDeadlineDeps) {
   const log = deps.log ?? ((l: string) => console.warn(l));
   let callT0: number | null = null;
   let timers: Array<ReturnType<typeof setTimeout>> = [];
+  let expired = false;
   const stop = () => {
     for (const t of timers) clearTimeout(t);
     timers = [];
   };
   return {
-    stop,
+    /** The call is over: no clock, no waiting connection. */
+    stop: () => {
+      stop();
+      deps.standby?.stop();
+    },
+    /** May the call move to this engine now? Past the limit: only onto a connection already open. */
+    mayMove: (engine: string): boolean =>
+      expired ? (deps.standby?.isOpen(engine) ?? false) : !(deps.standby?.refused(engine) ?? false),
     watch(session: unknown, engine: string): void {
       try {
         const sess = session as EmitterSession & { activeSession?: unknown };
@@ -147,19 +168,51 @@ export function createStartDeadline(deps: StartDeadlineDeps) {
           });
         }
         const isConnected = () => connected || (engine === 'gemini' && sess.activeSession !== undefined);
-        const check = (afterMs: number, last: boolean) => () => {
+        const report = (what: string, slow: boolean) => {
+          stop();
+          log(`[realtime] start_deadline engine=${engine} after_ms=${Date.now() - now}: ${what}, reported as unrecoverable`);
+          const error = new APITimeoutError({ message: 'realtime connection timed out at call start', options: { retryable: false } });
+          if (slow) slowStarts.add(error);
+          sess.emit('error', { type: 'realtime_model_error', timestamp: Date.now(), label: engine, error, recoverable: false });
+        };
+        /** True: the second connection is on its way (or was already used), this engine keeps its time. */
+        const openStandby = (): boolean => {
+          const standby = deps.standby;
+          if (!standby) return false;
+          if (standby.used()) return true;
+          const move = deps.canMove();
+          const to = move ? deps.other?.() : { engine, model: (sess as { realtimeModel?: unknown }).realtimeModel };
+          const model = to?.model as Partial<BareModel> | undefined;
+          if (!to || typeof model?.openBare !== 'function') return false;
+          standby.start(to.engine, () => model.openBare!(), () => {
+            try {
+              if (isConnected() || deps.engineSpoke()) return;
+              if (deps.canMove()) report('not connected and another engine is', true);
+              else standby.end();
+            } catch {
+              // never break the session
+            }
+          });
+          return true;
+        };
+        const check = (last: boolean) => () => {
           try {
             if (isConnected() || deps.engineSpoke()) return stop();
-            if (!last && !deps.canMove()) return; // nobody else to answer: keep trying
-            stop();
-            log(`[realtime] start_deadline engine=${engine} after_ms=${afterMs}: not connected, reported as unrecoverable`);
-            sess.emit('error', {
-              type: 'realtime_model_error',
-              timestamp: Date.now(),
-              label: engine,
-              error: new APITimeoutError({ message: 'realtime connection timed out at call start', options: { retryable: false } }),
-              recoverable: false,
-            });
+            if (!last) {
+              try {
+                if (openStandby()) return;
+              } catch {
+                // the move without a second connection, below
+              }
+              if (!deps.canMove()) return; // nobody else to answer: keep trying
+            } else {
+              // Its connection has just opened: it gets the time to say something.
+              const openedAt = deps.standby?.openedAt(sess) ?? 0;
+              const more = openedAt ? openedAt + ENGINE_START_MS - Date.now() : 0;
+              if (more > 0) return void timers.push(setTimeout(check(true), more));
+              expired = true;
+            }
+            report('not connected', false);
           } catch {
             // never break the session
           }
@@ -167,8 +220,8 @@ export function createStartDeadline(deps: StartDeadlineDeps) {
         // A session that starts late (the pre-rendered greeting played first, so
         // no silence yet) still gets one engine's time.
         const callLeft = Math.max(ENGINE_START_MS, callT0 + CALL_START_MS - now);
-        timers = [setTimeout(check(CALL_START_MS, true), callLeft)];
-        if (ENGINE_START_MS < callLeft) timers.push(setTimeout(check(ENGINE_START_MS, false), ENGINE_START_MS));
+        timers = [setTimeout(check(true), callLeft)];
+        if (ENGINE_START_MS < callLeft) timers.push(setTimeout(check(false), ENGINE_START_MS));
       } catch {
         // fail-open: the plugin's own limits
       }

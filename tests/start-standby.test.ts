@@ -1,0 +1,717 @@
+// A slow engine at the start of a call: a second, bare connection is opened
+// beside it (src/standby.ts), and the engine that is not serving keeps its own
+// until the serving one is heard. Loopback only, mock data.
+//   1. The REAL AgentSession and the REAL OpenAI and Grok plugins against local
+//      WebSocket servers, wired as agent.ts wires them. Each call checks at its
+//      end that no connection is left open, and that a waiting one was sent nothing.
+//   2. The decision itself on fake sockets: same tick, both orders.
+//   3. agent.ts wiring (source guard: agent.ts cannot run in a unit test).
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type net from 'node:net';
+import { after, describe, test } from 'node:test';
+
+import { initializeLogger, voice } from '@livekit/agents';
+import * as openai from '@livekit/agents-plugin-openai';
+import * as xai from '@livekit/agents-plugin-xai';
+import type { AudioFrame } from '@livekit/rtc-node';
+import { WebSocketServer } from 'ws';
+
+import { createAgentAudio } from '../src/agent-audio.js';
+import { installConnectGuard } from '../src/connect-guard.js';
+import { grokModelOptions } from '../src/grok-connection.js';
+import { openaiSessionOptions } from '../src/openai-session-options.js';
+import { createProviderFailover, installCloseGate, type ProviderFailover } from '../src/provider-fallback.js';
+import { createFatalGate } from '../src/realtime-errors.js';
+import type { RealtimeProvider } from '../src/realtime-provider.js';
+import { createRefusalMessage } from '../src/refusal-message.js';
+import { withSessionHook } from '../src/session-hook.js';
+import { CALL_START_MS, ENGINE_START_MS, START_ATTEMPT_MS, createStartDeadline } from '../src/start-deadline.js';
+import { createStandby, withStandby, type BareSocket } from '../src/standby.js';
+import { resolveVoiceProfile } from '../src/voice-profile.js';
+
+initializeLogger({ pretty: false, level: 'silent' });
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+type Name = 'openai' | 'xai';
+
+interface Engine {
+  /** Milliseconds before the connection is answered, per attempt (the last one repeats). */
+  delay?: number | 'hang' | Array<number | 'hang'>;
+  /** HTTP status instead of a connection. */
+  refuse?: number;
+  /**
+   * Once connected: speaks (default); refuses the session; has no credit at the
+   * first answer; closes each connection; never sends a thing.
+   */
+  then?: 'speaks' | 'refuses_session' | 'no_credit' | 'cuts' | 'nothing';
+}
+
+interface Conn {
+  url: string;
+  auth: string;
+  got: Array<{ type: string; session?: { model?: string; audio?: { output?: { voice?: string } }; voice?: string } }>;
+  openedAt: number;
+}
+
+/** Closed at the end whatever happened: a failed check must not keep the process alive. */
+const cleanups: Array<() => void> = [];
+after(() => cleanups.forEach((f) => f()));
+
+async function service(e: Engine, t0: number) {
+  const http = createServer();
+  const wss = new WebSocketServer({ noServer: true });
+  const sockets = new Set<net.Socket>();
+  const conns: Conn[] = [];
+  const dials: number[] = [];
+  http.on('connection', (s) => {
+    sockets.add(s);
+    s.on('close', () => sockets.delete(s));
+    s.on('error', () => {});
+  });
+  http.on('upgrade', (req, socket, head) => {
+    dials.push(Date.now() - t0);
+    const delays = Array.isArray(e.delay) ? e.delay : [e.delay ?? 0];
+    const delay = delays[Math.min(dials.length, delays.length) - 1]!;
+    // Unanswered, but read: the server sees the other side close.
+    socket.on('end', () => socket.destroy());
+    if (delay === 'hang') return void socket.resume();
+    setTimeout(() => {
+      if (socket.destroyed) return;
+      if (e.refuse) return void socket.end(`HTTP/1.1 ${e.refuse} No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
+      wss.handleUpgrade(req, socket as net.Socket, head, (ws) => {
+        const conn: Conn = { url: req.url ?? '', auth: String(req.headers.authorization), got: [], openedAt: Date.now() - t0 };
+        conns.push(conn);
+        const send = (type: string, o: object = {}) => ws.readyState === 1 && ws.send(JSON.stringify({ type, event_id: 'e', ...o }));
+        const fatal = () => send('error', { error: { type: 'invalid_request_error', code: 'insufficient_quota', message: 'mock' } });
+        ws.on('error', () => {});
+        if (e.then === 'nothing') return void ws.on('message', (raw) => conn.got.push(JSON.parse(raw.toString())));
+        send('session.created', { session: {} });
+        if (e.then === 'cuts') setTimeout(() => ws.close(1000), 20);
+        ws.on('message', (raw) => {
+          const ev = JSON.parse(raw.toString());
+          if (ev.type === 'input_audio_buffer.append') return;
+          conn.got.push(ev);
+          if (ev.type === 'session.update') {
+            if (e.then === 'refuses_session') return fatal();
+            send('session.updated', { session: ev.session });
+          }
+          if (ev.type !== 'response.create' || e.then === 'cuts') return;
+          if (e.then === 'no_credit') return fatal();
+          const at = { response_id: 'r', item_id: 'i', output_index: 0, content_index: 0 };
+          const item = { id: 'i', type: 'message', role: 'assistant', content: [] };
+          send('response.created', { response: { id: 'r', status: 'in_progress', output: [], metadata: ev.response?.metadata ?? null } });
+          send('response.output_item.added', { response_id: 'r', output_index: 0, item });
+          send('conversation.item.added', { previous_item_id: null, item });
+          send('response.content_part.added', { ...at, part: { type: 'audio', transcript: '' } });
+          send('response.output_audio.delta', { ...at, delta: Buffer.alloc(9_600).toString('base64') });
+          send('response.output_audio.done', at);
+          send('response.output_audio_transcript.done', { ...at, transcript: 'mock' });
+          send('response.output_item.done', { response_id: 'r', output_index: 0, item: { ...item, status: 'completed' } });
+          send('response.done', { response: { id: 'r', status: 'completed', output: [], usage: null } });
+        });
+      });
+    }, delay);
+  });
+  await new Promise<void>((r) => http.listen(0, '127.0.0.1', () => r()));
+  cleanups.push(() => {
+    for (const s of sockets) s.destroy();
+    http.close();
+  });
+  return {
+    url: `ws://127.0.0.1:${(http.address() as net.AddressInfo).port}/v1`,
+    dials,
+    conns,
+    /** WebSockets open now. */
+    open: () => wss.clients.size,
+    /** Every TCP connection, an unanswered one included. */
+    tcp: () => sockets.size,
+    close: () => {
+      for (const s of sockets) s.destroy();
+      http.close();
+    },
+  };
+}
+
+class Speaker extends voice.AudioOutput {
+  constructor() {
+    super(24_000);
+  }
+  private ms = 0;
+  override async captureFrame(frame: AudioFrame) {
+    await super.captureFrame(frame);
+    if (!this.ms) this.onPlaybackStarted(Date.now());
+    this.ms += (frame.samplesPerChannel / frame.sampleRate) * 1000;
+  }
+  override flush() {
+    super.flush();
+    if (!this.ms) return;
+    const ms = this.ms;
+    this.ms = 0;
+    setTimeout(() => this.onPlaybackFinished({ playbackPosition: ms / 1000, interrupted: false }), ms);
+  }
+  override clearBuffer() {}
+}
+
+const VOICE = { openai: 'cedar', xai: 'rex' } as const;
+
+/** One call, wired as agent.ts wires it. Runs until `untilMs`, then the caller hangs up. */
+async function call(o: { first: Name; openai: Engine; xai?: Engine; untilMs: number }) {
+  const t0 = Date.now();
+  const at = () => Date.now() - t0;
+  const servers = { openai: await service(o.openai, t0), xai: await service(o.xai ?? { delay: 'hang' }, t0) };
+  const steps: string[] = [];
+  const times: Record<string, number> = {};
+  const lines: string[] = [];
+  const mark = (step: string) => {
+    steps.push(step);
+    times[step] ??= at();
+  };
+  const audio = createAgentAudio();
+  const standby = createStandby((l) => lines.push(l));
+  let failover: ProviderFailover | null = null;
+  const deadline = createStartDeadline({
+    engineSpoke: audio.engineSpoke,
+    canMove: () => failover?.eligible() ?? false,
+    standby,
+    other: () => failover?.prepare() ?? null,
+    log: () => {},
+    connectLog: () => {},
+  });
+  const OpenaiModel = withSessionHook(withStandby(openai.realtime, 'openai', standby), (sess) => {
+    const gate = createFatalGate();
+    deadline.watch(sess, 'openai');
+    installConnectGuard(sess, { engine: 'openai', hasAgentAudio: audio.engineSpoke, log: () => {} });
+    sess.on('openai_server_event_received', (ev: { type?: string; error?: { code?: string } }) => {
+      if (ev.type === 'error' && gate(ev.error?.code ?? '')) failover!.onFatalError('openai', { message: 'mock', body: ev.error });
+    });
+  });
+  const GrokModel = withSessionHook(withStandby(xai.realtime, 'xai', standby), (sess) => {
+    const gate = createFatalGate();
+    deadline.watch(sess, 'xai');
+    installConnectGuard(sess, { engine: 'xai', hasAgentAudio: audio.engineSpoke, log: () => {} });
+    sess.on('error', (ev: { error?: { code?: string; body?: { code?: string } } }) => {
+      const code = ev?.error?.code ?? ev?.error?.body?.code ?? '';
+      if (code && gate(code)) failover!.onFatalError('xai', ev.error);
+    });
+  });
+  const mapCtx = { model: 'gpt-realtime-2.1', speed: 1, primaryLanguage: 'fr', webhookMode: false } as never;
+  const build = (p: RealtimeProvider, voiceName: string) =>
+    (p === 'xai'
+      ? new GrokModel(grokModelOptions({ model: 'grok-mock', voice: voiceName, apiKey: 'test-xai' } as never, { reasoningEffort: 'none' }, voiceName, servers.xai.url) as never)
+      : new OpenaiModel(
+          openaiSessionOptions({
+            apiKey: 'test-openai',
+            baseURL: servers.openai.url,
+            model: 'gpt-realtime-2.1',
+            modalities: ['audio'],
+            voice: voiceName,
+            transcriptionModel: 'mock',
+            profile: resolveVoiceProfile(undefined as never),
+            mapCtx,
+          }) as never,
+        )) as unknown;
+  const first = build(o.first, VOICE[o.first]);
+  const session = new voice.AgentSession({ llm: first as never });
+  session.output.audio = new Speaker() as never;
+  class MockAgent extends voice.Agent {
+    override async onEnter() {
+      await this.session.generateReply({ instructions: 'mock' });
+    }
+  }
+  let closed = false;
+  const close = async () => {
+    if (closed) return;
+    closed = true;
+    await session.close();
+  };
+  const gateInstalled = installCloseGate(session, (e) => failover?.shouldDropError(e) ?? false);
+  let ready = false;
+  let pending: (() => void) | null = null;
+  failover = createProviderFailover<unknown>({
+    initialProvider: o.first,
+    initialModel: first,
+    env: { OPENAI_API_KEY: 'test-openai', ...(o.xai ? { XAI_API_KEY: 'test-xai' } : {}) },
+    gateInstalled,
+    hasAgentAudio: audio.engineSpoke,
+    buildModel: build,
+    buildFirstModel: () => build(o.first, VOICE[o.first]),
+    mayMove: deadline.mayMove,
+    standby,
+    swapModel: (model, provider) => {
+      mark(`swap:${provider}`);
+      const swap = () => {
+        try {
+          session.interrupt({ force: true });
+        } catch {
+          // nothing to interrupt
+        }
+        session.updateAgent(new MockAgent({ instructions: 'mock', llm: model as never }));
+      };
+      if (ready) swap();
+      else pending = swap;
+    },
+    makeRefusalMessage: (provider) =>
+      createRefusalMessage({
+        provider,
+        primaryLanguage: 'fr',
+        hasAgentAudio: audio.heard,
+        nothingToSay: () => closed,
+        load: () => ({ pcm: Buffer.alloc(480), durationSec: 0.01 }),
+        play: async () => mark('sentence'),
+        hangup: close,
+        remoteLog: () => {},
+        log: () => {},
+      }),
+    makeRefusalReporter: () => () => true,
+    remoteLog: () => {},
+    log: () => {},
+  });
+  session.on(voice.AgentSessionEventTypes.AgentStateChanged, (ev) => {
+    if (ev.newState !== 'speaking') return;
+    audio.speaking();
+    mark(`heard:${failover!.provider()}`);
+    if (audio.engineSpoke()) standby.spoke(failover!.provider());
+  });
+  session.on(voice.AgentSessionEventTypes.Error, (ev) => failover!.onSessionError(ev));
+  const over = new Promise<void>((r) => session.once(voice.AgentSessionEventTypes.Close, () => r()));
+  session.on(voice.AgentSessionEventTypes.Close, (ev) => {
+    if (String(ev.reason) === 'error') void failover!.lineLost();
+  });
+  await session.start({ agent: new MockAgent({ instructions: 'mock' }), record: false });
+  ready = true;
+  (pending as (() => void) | null)?.();
+  await Promise.race([over, sleep(o.untilMs - at())]);
+  const whileRunning = { openai: servers.openai.open(), xai: servers.xai.open() };
+  const t1 = Date.now();
+  await close();
+  const closeMs = Date.now() - t1;
+  deadline.stop();
+  await sleep(150);
+  const left = servers.openai.open() + servers.xai.open();
+  return {
+    steps,
+    times,
+    lines,
+    servers,
+    whileRunning,
+    closeMs,
+    /** Checks the end of every call: nothing open, then nothing opens later. */
+    end: async () => {
+      assert.equal(left, 0, `connections left open: ${left}`);
+      // An attempt still in progress at the end lives at most START_ATTEMPT_MS.
+      await sleep(Math.max(0, ENGINE_START_MS + START_ATTEMPT_MS + 300 - at()));
+      assert.equal(servers.openai.open() + servers.xai.open(), 0, 'nothing opens and stays after the end');
+      assert.equal(servers.openai.tcp() + servers.xai.tcp(), 0, 'no attempt is left either');
+      servers.openai.close();
+      servers.xai.close();
+    },
+  };
+}
+type Call = Awaited<ReturnType<typeof call>>;
+const near = (ms: number | undefined, from: number, to: number, what: string) =>
+  assert.ok(ms !== undefined && ms >= from && ms < to, `${what}: ${ms} ms, expected ${from} to ${to}`);
+const other = (n: Name): Name => (n === 'openai' ? 'xai' : 'openai');
+const voiceOf = (c: Conn) => {
+  const s = c.got.find((e) => e.type === 'session.update')?.session;
+  return s?.audio?.output?.voice ?? s?.voice;
+};
+/** The same call, OpenAI first and Grok first, at the same time. */
+const both = (run: (first: Name, second: Name) => Promise<Call>) =>
+  Promise.all((['openai', 'xai'] as const).map(async (first) => (await run(first, other(first))).end()));
+const engines = (first: Name, a: Engine, b: Engine) => (first === 'openai' ? { openai: a, xai: b } : { openai: b, xai: a });
+
+// ── 1. Real session, real plugins ─────────────────────────────────────────
+const cases: Array<[string, () => Promise<unknown>]> = [
+  ['a normal fast call opens no second connection', () =>
+    both(async (first, second) => {
+      const c = await call({ first, ...engines(first, {}, {}), untilMs: 6_000 });
+      assert.deepEqual(c.steps, [`heard:${first}`]);
+      assert.equal(c.servers[first].dials.length, 1);
+      assert.equal(c.servers[second].dials.length, 0);
+      assert.deepEqual(c.lines, []);
+      return c;
+    })],
+  ['the first engine connects first: it serves, the other one is closed unused', () =>
+    both(async (first, second) => {
+      const c = await call({ first, ...engines(first, { delay: 6_000 }, { delay: 3_000 }), untilMs: 8_500 });
+      assert.deepEqual(c.steps, [`heard:${first}`]);
+      near(c.times[`heard:${first}`], 5_900, 6_900, 'heard');
+      assert.equal(c.servers[first].dials.length, 1);
+      assert.equal(c.servers[second].dials.length, 1);
+      near(c.servers[second].dials[0], ENGINE_START_MS - 50, ENGINE_START_MS + 300, 'second connection');
+      assert.ok(c.servers[second].conns.every((x) => x.got.length === 0), 'nothing sent on it');
+      assert.equal(c.whileRunning[second], 0, 'closed before the end of the call');
+      return c;
+    })],
+  ['both engines need 5 s: the first one answers, no move', () =>
+    both(async (first, second) => {
+      const c = await call({ first, ...engines(first, { delay: 5_000 }, { delay: 5_000 }), untilMs: 10_000 });
+      assert.deepEqual(c.steps, [`heard:${first}`]);
+      near(c.times[`heard:${first}`], 4_900, 5_900, 'heard');
+      assert.ok(c.servers[second].conns.every((x) => x.got.length === 0));
+      return c;
+    })],
+  ['the second one opens first: it takes the call on that connection; the first one opens later and is closed, sent nothing', () =>
+    both(async (first, second) => {
+      const c = await call({ first, ...engines(first, { delay: 6_000 }, {}), untilMs: 7_000 });
+      assert.deepEqual(c.steps, [`swap:${second}`, `heard:${second}`]);
+      near(c.times[`heard:${second}`], 4_450, 5_300, 'heard');
+      assert.equal(c.servers[second].dials.length, 1, 'taken over, not dialled again');
+      const conn = c.servers[second].conns[0]!;
+      assert.match(conn.url, second === 'xai' ? /^\/v1\/realtime\?reasoning\.effort=none&model=grok-mock$/ : /^\/v1\/realtime\?model=gpt-realtime-2\.1$/);
+      assert.equal(conn.auth, `Bearer test-${second}`);
+      assert.equal(conn.got[0]!.type, 'session.update');
+      assert.ok(c.servers[first].conns.every((x) => x.got.length === 0), 'the engine left was sent nothing');
+      assert.equal(c.whileRunning[first], 0);
+      assert.match(c.lines[0]!, new RegExp(`^\\[engine_connect\\] engine=${second} standby=yes ms=\\d+ connected=yes$`));
+      assert.equal(c.lines[1], `[engine_connect] served=${second}`);
+      return c;
+    })],
+  ['the second one is refused: the first one keeps its time and answers', () =>
+    both(async (first, second) => {
+      const c = await call({ first, ...engines(first, { delay: 6_000 }, { refuse: 403 }), untilMs: 8_000 });
+      assert.deepEqual(c.steps, [`heard:${first}`]);
+      assert.equal(c.servers[second].dials.length, 1);
+      assert.match(c.lines[0]!, /standby=yes ms=\d+ connected=no$/);
+      return c;
+    })],
+  ['the first one is refused while the second is still opening: the call takes that attempt over', () =>
+    both(async (first, second) => {
+      const c = await call({ first, ...engines(first, { delay: 6_000, refuse: 401 }, { delay: 3_000 }), untilMs: 9_500 });
+      assert.deepEqual(c.steps, [`swap:${second}`, `heard:${second}`]);
+      near(c.times[`swap:${second}`], 5_900, 6_600, 'moved');
+      near(c.times[`heard:${second}`], 7_400, 8_300, 'heard');
+      assert.equal(c.servers[second].dials.length, 1);
+      return c;
+    })],
+  ['neither ready at the limit: one sentence, no new attempt', () =>
+    both(async (first, second) => {
+      const c = await call({ first, ...engines(first, { delay: 'hang' }, { delay: 'hang' }), untilMs: 20_000 });
+      assert.deepEqual(c.steps, ['sentence']);
+      near(c.times['sentence'], CALL_START_MS - 100, CALL_START_MS + 700, 'sentence');
+      assert.equal(c.servers[second].dials.length, 1, 'the second engine is not started from zero at the limit');
+      return c;
+    })],
+  ['both refused for good: the sentence at once', () =>
+    both(async (first, second) => {
+      const c = await call({ first, ...engines(first, { delay: 6_000, refuse: 401 }, { refuse: 403 }), untilMs: 20_000 });
+      assert.deepEqual(c.steps, ['sentence']);
+      near(c.times['sentence'], 5_900, 6_700, 'sentence');
+      assert.equal(c.servers[second].dials.length, 1);
+      return c;
+    })],
+  ['no other engine, the first attempt hangs: a second connection to the same engine serves', async () => {
+    const c = await call({ first: 'openai', openai: { delay: ['hang', 0] }, untilMs: 6_500 });
+    assert.deepEqual(c.steps, ['heard:openai']);
+    near(c.times['heard:openai'], 4_450, 5_300, 'heard');
+    assert.equal(c.servers.openai.dials.length, 2);
+    assert.equal(voiceOf(c.servers.openai.conns[0]!), VOICE.openai);
+    return c.end();
+  }],
+  ['no other engine, 9 s to connect: answered at the first attempt', async () => {
+    const c = await call({ first: 'openai', openai: { delay: 9_000 }, untilMs: 11_000 });
+    assert.deepEqual(c.steps, ['heard:openai']);
+    near(c.times['heard:openai'], 8_900, 9_900, 'heard');
+    return c.end();
+  }],
+  ['both engines need 9 s: the first one answers', () =>
+    both(async (first) => {
+      const c = await call({ first, ...engines(first, { delay: 9_000 }, { delay: 9_000 }), untilMs: 11_000 });
+      assert.deepEqual(c.steps, [`heard:${first}`]);
+      near(c.times[`heard:${first}`], 8_900, 9_900, 'heard');
+      return c;
+    })],
+  ['the caller hangs up during the wait: closed at once, nothing stays', () =>
+    both(async (first) => {
+      const c = await call({ first, ...engines(first, { delay: 7_000 }, { delay: 3_000 }), untilMs: 5_500 });
+      assert.deepEqual(c.steps, []);
+      assert.ok(c.closeMs < 700, `closing took ${c.closeMs} ms`);
+      return c;
+    })],
+  ['the second one opens, then fails before a sound: back to the first one, on its own connection, with its own voice', async () => {
+    await Promise.all(
+      (['refuses_session', 'no_credit', 'cuts'] as const).map((then) =>
+        both(async (first, second) => {
+          const c = await call({ first, ...engines(first, { delay: 6_000 }, { then }), untilMs: 9_000 });
+          assert.deepEqual(c.steps, [`swap:${second}`, `swap:${first}`, `heard:${first}`], then);
+          near(c.times[`heard:${first}`], 5_900, 7_000, 'heard');
+          assert.equal(c.servers[first].dials.length, 1, 'the attempt of the start, still opening, is the one used');
+          assert.equal(voiceOf(c.servers[first].conns[0]!), VOICE[first]);
+          assert.equal(c.whileRunning[second], 0);
+          return c;
+        }),
+      ),
+    );
+  }],
+  ['the first one opens, then refuses: the second one, on its waiting connection', () =>
+    both(async (first, second) => {
+      const c = await call({ first, ...engines(first, { delay: 5_500, then: 'no_credit' }, { delay: 2_000 }), untilMs: 9_000 });
+      assert.deepEqual(c.steps, [`swap:${second}`, `heard:${second}`]);
+      assert.equal(c.servers[second].dials.length, 1);
+      return c;
+    })],
+  ['the first one opens, then refuses, and the waiting connection failed: a fresh one', () =>
+    both(async (first, second) => {
+      const c = await call({ first, ...engines(first, { delay: 5_500, then: 'no_credit' }, { refuse: 503 }), untilMs: 6_500 });
+      assert.deepEqual(c.steps, [`swap:${second}`]);
+      assert.ok(c.servers[second].dials.length >= 2);
+      return c;
+    })],
+  ['both fail one after the other: two moves at most, one sentence', () =>
+    both(async (first, second) => {
+      const c = await call({ first, ...engines(first, { delay: 6_000, then: 'no_credit' }, { then: 'no_credit' }), untilMs: 20_000 });
+      assert.deepEqual(c.steps, [`swap:${second}`, `swap:${first}`, 'sentence']);
+      near(c.times['sentence'], 5_900, 7_000, 'sentence');
+      assert.equal(c.servers[second].dials.length, 1);
+      assert.equal(c.servers[first].dials.length, 1);
+      return c;
+    })],
+  ['connected just before the limit: it gets the time to say something', async () => {
+    const c = await call({ first: 'openai', openai: { delay: 9_000, then: 'nothing' }, xai: { refuse: 403 }, untilMs: 20_000 });
+    assert.deepEqual(c.steps, ['sentence']);
+    near(c.times['sentence'], 9_000 + ENGINE_START_MS - 50, 9_000 + ENGINE_START_MS + 700, 'sentence');
+    return c.end();
+  }],
+  ['the longest wait on the clock: both open late and never send a thing', () =>
+    both(async (first, second) => {
+      const c = await call({ first, ...engines(first, { delay: 9_700, then: 'nothing' }, { delay: 5_000, then: 'nothing' }), untilMs: 25_000 });
+      assert.deepEqual(c.steps, [`swap:${second}`, `swap:${first}`, 'sentence']);
+      near(c.times['sentence'], 18_000, 19_800, 'sentence');
+      return c;
+    })],
+];
+// Mostly waiting: side by side, or the file would take five minutes.
+describe('real calls', { concurrency: 6 }, () => {
+  for (const [name, run] of cases) test(name, run as () => Promise<void>);
+});
+
+// ── 2. The decision ───────────────────────────────────────────────────────
+function fakeSocket() {
+  const calls: string[] = [];
+  const s: BareSocket = { readyState: 1, pause: () => calls.push('pause'), resume: () => calls.push('resume'), terminate: () => ((s.readyState = 3), calls.push('terminate')) };
+  return { s, calls };
+}
+function deferred() {
+  let resolve!: (s: BareSocket) => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<BareSocket>((a, b) => ((resolve = a), (reject = b)));
+  return { promise, resolve, reject };
+}
+function race() {
+  const h = createStandby(() => {});
+  const a = deferred();
+  const b = deferred();
+  const sessionA = {};
+  const sessionB = {};
+  let moved = 0;
+  const gotA: BareSocket[] = [];
+  const dialled = h.dial(sessionA, 'openai', () => a.promise).then((s) => void gotA.push(s), () => {});
+  h.start('xai', () => b.promise, () => {
+    moved++;
+    h.leave(true);
+  });
+  return { h, a, b, sessionA, sessionB, gotA, dialled, moved: () => moved };
+}
+
+test('both open in the same tick, the first engine a step before: it serves', async () => {
+  const r = race();
+  const [a, b] = [fakeSocket(), fakeSocket()];
+  r.a.resolve(a.s);
+  r.b.resolve(b.s);
+  await sleep(5);
+  assert.equal(r.moved(), 0);
+  assert.deepEqual(r.gotA, [a.s]);
+  assert.deepEqual(b.calls, ['pause'], 'the other one waits');
+  r.h.spoke('openai');
+  assert.deepEqual(b.calls, ['pause', 'terminate']);
+  assert.ok(!a.calls.includes('terminate'));
+});
+
+test('both open in the same tick, the second engine a step before: it takes the call, once', async () => {
+  const r = race();
+  const [a, b] = [fakeSocket(), fakeSocket()];
+  r.b.resolve(b.s);
+  r.a.resolve(a.s);
+  await sleep(5);
+  assert.equal(r.moved(), 1);
+  assert.deepEqual(r.gotA, [], 'the session left never gets a connection');
+  assert.deepEqual(a.calls, ['pause']);
+  let dialledAgain = 0;
+  const got = await r.h.dial(r.sessionB, 'xai', () => (dialledAgain++, deferred().promise));
+  assert.equal(got, b.s);
+  assert.equal(dialledAgain, 0);
+  await sleep(5);
+  assert.deepEqual(b.calls, ['pause', 'resume']);
+  r.h.closed(r.sessionA);
+  await r.dialled; // its wait ended
+  assert.ok(!a.calls.includes('terminate'), 'kept until the engine is heard');
+  r.h.spoke('xai');
+  assert.ok(a.calls.includes('terminate'));
+});
+
+test('the call is over: every connection is closed, a later one too, and none is opened', async () => {
+  const r = race();
+  const b = fakeSocket();
+  r.b.resolve(b.s);
+  await sleep(5);
+  r.h.stop();
+  assert.ok(b.calls.includes('terminate'));
+  const a = fakeSocket();
+  r.a.resolve(a.s);
+  await sleep(5);
+  assert.ok(a.calls.includes('terminate'));
+  await assert.rejects(r.h.dial({}, 'xai', () => assert.fail('no attempt')));
+});
+
+test('a throw of ours: the plugin connects its own way, and the call still moves', async () => {
+  const t0 = Date.now();
+  const server = await service({}, t0);
+  const broken = { ...createStandby(() => {}), dial: () => { throw new Error('mock'); } };
+  const Model = withStandby(openai.realtime, 'openai', broken as never);
+  const sess = new Model({ apiKey: 'test-openai', model: 'm', baseURL: server.url }).session();
+  await new Promise<void>((r) => sess.on('openai_server_event_received', () => r()));
+  assert.equal(server.dials.length, 1);
+  await sess.close();
+  server.close();
+
+  const errors: unknown[] = [];
+  const d = createStartDeadline({
+    canMove: () => true,
+    engineSpoke: () => false,
+    log: () => {},
+    connectLog: () => {},
+    standby: createStandby(() => {}),
+    other: () => {
+      throw new Error('mock');
+    },
+  });
+  const fake = new EventEmitter();
+  fake.on('error', (e: unknown) => errors.push(e));
+  d.watch(fake, 'openai');
+  await sleep(ENGINE_START_MS + 200);
+  assert.equal(errors.length, 1, 'moved at the usual moment');
+  d.stop();
+});
+
+test('an engine without our hook (GPT-Live, Gemini) first: the other one takes the call when its connection opens, not when it is already connected', async () => {
+  for (const [engine, connect] of [
+    ['openai_live', (s: EventEmitter) => s.emit('openai_server_event_received', { type: 'session.started' })],
+    ['gemini', (s: EventEmitter) => Object.assign(s, { activeSession: {} })],
+  ] as const) {
+    await Promise.all(
+      [true, false].map(async (connects) => {
+        const b = deferred();
+        const socket = fakeSocket();
+        const h = createStandby(() => {});
+        const d = createStartDeadline({
+          canMove: () => true,
+          engineSpoke: () => false,
+          log: () => {},
+          connectLog: () => {},
+          standby: h,
+          other: () => ({ engine: 'openai', model: { openBare: () => b.promise } }),
+        });
+        const errors: unknown[] = [];
+        const sess = Object.assign(new EventEmitter(), { activeSession: undefined });
+        sess.on('error', (e) => errors.push(e));
+        d.watch(sess, engine);
+        await sleep(ENGINE_START_MS + 100);
+        assert.equal(errors.length, 0, 'not dropped at 4.5 s');
+        if (connects) connect(sess);
+        b.resolve(socket.s);
+        await sleep(10);
+        assert.equal(errors.length, connects ? 0 : 1, `${engine} connected=${connects}`);
+        assert.ok(h.isOpen('openai'));
+        d.stop();
+        assert.ok(socket.calls.includes('terminate'));
+      }),
+    );
+  }
+});
+
+/** The failover alone, on fake models. */
+function failoverOnly() {
+  const steps: string[] = [];
+  let spoke = false;
+  const f = createProviderFailover<{ id: string }>({
+    initialProvider: 'xai',
+    initialModel: { id: 'first' },
+    env: { OPENAI_API_KEY: 'k', XAI_API_KEY: 'k' },
+    gateInstalled: true,
+    hasAgentAudio: () => spoke,
+    buildModel: (provider, voiceName) => ({ id: `${provider}:${voiceName}` }),
+    buildFirstModel: () => ({ id: 'first again' }),
+    swapModel: (m, provider, back) => steps.push(`${provider} ${m.id} back=${back}`),
+    makeRefusalMessage: (p) => ({ observe: () => {}, onRefusal: async () => (steps.push(`sentence ${p}`), 'played'), playout: async () => {} }) as never,
+    makeRefusalReporter: () => () => true,
+    remoteLog: () => {},
+    log: () => {},
+  });
+  const fail = (error: unknown, source?: unknown) => {
+    const inner = { type: 'realtime_model_error', error, recoverable: false };
+    f.onSessionError({ error: inner, source });
+    return f.shouldDropError(inner);
+  };
+  return { f, steps, fail, speak: () => (spoke = true) };
+}
+/** The clock's own error, when the second connection opens first. */
+async function slowStartError(): Promise<unknown> {
+  const sess = new EventEmitter();
+  const d = createStartDeadline({
+    canMove: () => true,
+    engineSpoke: () => false,
+    log: () => {},
+    connectLog: () => {},
+    standby: createStandby(() => {}),
+    other: () => ({ engine: 'openai', model: { openBare: async () => fakeSocket().s } }),
+  });
+  const error = new Promise((r) => sess.on('error', (e: { error: unknown }) => r(e.error)));
+  d.watch(sess, 'xai');
+  const e = await error;
+  d.stop();
+  return e;
+}
+
+test('the way back: once, only to an engine that was slow, never after a sound, late errors ignored', async () => {
+  const slow = await slowStartError();
+  const a = failoverOnly();
+  assert.equal(a.fail(slow), true);
+  const second = { id: 'other' };
+  assert.equal(a.fail(new Error('refused'), undefined), true, 'the session is not closed by the SDK');
+  assert.deepEqual(a.steps, ['openai openai:marin back=false', 'xai first again back=true']);
+  assert.equal(a.f.provider(), 'xai');
+  assert.equal(a.fail(new Error('late'), second), true, 'late error of a replaced model');
+  a.f.onFatalError('openai', new Error('late'));
+  assert.equal(a.steps.length, 2);
+  assert.equal(a.f.eligible(), false);
+  assert.equal(a.fail(new Error('refused')), false, 'no third move');
+  assert.deepEqual(a.steps.slice(2), ['sentence xai']);
+
+  const refused = failoverOnly();
+  refused.fail(new Error('key refused'));
+  refused.fail(new Error('refused'));
+  assert.deepEqual(refused.steps, ['openai openai:marin back=false', 'sentence openai']);
+
+  const heard = failoverOnly();
+  heard.fail(slow);
+  heard.speak();
+  heard.fail(new Error('lost'));
+  assert.deepEqual(heard.steps, ['openai openai:marin back=false', 'sentence openai']);
+});
+
+// ── 3. Wiring ─────────────────────────────────────────────────────────────
+test('agent.ts wires them', () => {
+  const src = readFileSync(new URL('../agent.ts', import.meta.url), 'utf8');
+  assert.match(src, /withSessionHook\(withStandby\(openai\.realtime, 'openai', standby\), /);
+  assert.match(src, /withSessionHook\(withStandby\(xai\.realtime, 'xai', standby\), /);
+  assert.match(src, /standby,\n\s+other: \(\) => failover\?\.prepare\(\) \?\? null,/);
+  assert.match(src, /mayMove: startDeadline\.mayMove,\n\s+standby,/);
+  assert.match(src, /if \(agentAudio\.engineSpoke\(\)\) standby\.spoke\(engine\.provider\);/);
+  assert.match(src, /buildRealtimeModel\(firstModel\.provider, firstModel\.voice, firstModel\.failedOver\?\.openaiModel\)/, "the way back: the first session's voice and model");
+  assert.match(src, /engine\.model = back \? firstEngineModel : failoverModel\.engineModel\(provider\);/);
+  assert.match(src, /back \? servedVoice : fallbackVoiceFor\(provider, cfg\.voice\)/);
+  assert.equal(src.match(/startDeadline\.stop\(\);/g)?.length, 2, 'at the end of the call and of the job');
+});

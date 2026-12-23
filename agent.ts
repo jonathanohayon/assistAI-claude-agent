@@ -151,6 +151,7 @@ import { RESUME_INSTRUCTIONS, alreadyGreetedBlock, createAgentAudio, openingAfte
 import { createClosingSentence, speaksClosingSentence, type ClosingKind } from './src/closing-sentence.js';
 import { endingInstructions, endingText } from './src/ending-sentences.js';
 import { createStartDeadline } from './src/start-deadline.js';
+import { createStandby, withStandby } from './src/standby.js';
 import { playPcmInRoom } from './src/refusal-playout.js';
 import {
   createProviderFailover,
@@ -468,6 +469,7 @@ export default defineAgent<ProcessUserData>({
     const zombieWatch = createZombieWatch();
     ctx.addShutdownCallback(async () => {
       const { lastEventAgoMs } = zombieWatch.markShutdown();
+      startDeadline.stop();
       const result = await closeWithTimeout(capturedRtSession, 3_000);
       void remoteLog(
         'agent',
@@ -482,9 +484,13 @@ export default defineAgent<ProcessUserData>({
     // What the caller heard, and whether the ENGINE itself spoke (src/agent-audio.ts).
     const agentAudio = createAgentAudio();
     // Bounds the wait for the engine's connection (src/start-deadline.ts).
+    // A slow start: the second connection, and the one of the engine left (src/standby.ts).
+    const standby = createStandby();
     const startDeadline = createStartDeadline({
       engineSpoke: agentAudio.engineSpoke,
       canMove: () => failover?.eligible() ?? false,
+      standby,
+      other: () => failover?.prepare() ?? null,
     });
     // A fatal error (each session has its own createFatalGate, src/realtime-errors):
     // the other engine takes the call at once, else a recorded sentence, then the
@@ -494,7 +500,7 @@ export default defineAgent<ProcessUserData>({
       else void closeSession(reason);
     };
 
-    const LoggingRealtimeModel = withSessionHook(openai.realtime.RealtimeModel, (sess) => {
+    const LoggingRealtimeModel = withSessionHook(withStandby(openai.realtime, 'openai', standby), (sess) => {
       capturedRtSession = sess;
       const fatalGate = createFatalGate();
       startDeadline.watch(sess, 'openai');
@@ -629,7 +635,7 @@ export default defineAgent<ProcessUserData>({
     });
     // Grok Voice (xAI): OpenAI-compatible Realtime. Session captured for the
     // shutdown close (#14); its error events go through the same fatal gate.
-    const LoggingGrokModel = withSessionHook(xai.realtime.RealtimeModel, (sess) => {
+    const LoggingGrokModel = withSessionHook(withStandby(xai.realtime, 'xai', standby), (sess) => {
       capturedRtSession = sess;
       const fatalGate = createFatalGate();
       startDeadline.watch(sess, 'xai');
@@ -788,6 +794,8 @@ export default defineAgent<ProcessUserData>({
     });
     const rtModel = firstModel.model;
     let servedVoice = firstModel.voice;
+    /** The same model again, for a call that comes back to its first engine. */
+    const rebuildFirstModel = () => buildRealtimeModel(firstModel.provider, firstModel.voice, firstModel.failedOver?.openaiModel);
     if (firstModel.failedOver) {
       realtimeProvider = 'openai';
       engine.provider = 'openai';
@@ -840,6 +848,8 @@ export default defineAgent<ProcessUserData>({
     // admin (web's callerIsAccountStaff) hears why instead, before any audio.
     session.on(voice.AgentSessionEventTypes.AgentStateChanged, (ev) => {
       if ((ev as { newState?: string }).newState === 'speaking') agentAudio.speaking();
+      // The engine is heard: the other connection is closed.
+      if (agentAudio.engineSpoke()) standby.spoke(engine.provider);
     });
     // An owner's mic test only: the page is told which engine speaks
     // (src/test-engine-message.ts). A no-op on every other session.
@@ -903,6 +913,7 @@ export default defineAgent<ProcessUserData>({
     }
     // The model a failover session runs and the call's records then name.
     const failoverModel = createFailoverOpenaiModel({ storedModel: cfg.model, engineModelFor, remoteLog });
+    const firstEngineModel = engine.model;
     failover = createProviderFailover({
       initialProvider: realtimeProvider,
       initialModel: rtModel as unknown,
@@ -915,7 +926,10 @@ export default defineAgent<ProcessUserData>({
       // stored legacy default (src/failover-openai-model.ts).
       buildModel: (provider, voiceName) =>
         buildRealtimeModel(provider, voiceName, provider === 'openai' ? failoverModel.openaiModel() : undefined) as unknown,
-      swapModel: (model, provider) => {
+      buildFirstModel: () => rebuildFirstModel() as unknown,
+      mayMove: startDeadline.mayMove,
+      standby,
+      swapModel: (model, provider, back) => {
         const swap = () => {
           // The engine has not spoken: cancel the failed provider's pending
           // greeting so the old activity drains at once, then hand over. The
@@ -928,15 +942,19 @@ export default defineAgent<ProcessUserData>({
               // nothing to interrupt
             }
           }
-          session.updateAgent(fallbackAgent(model as typeof rtModel, provider));
+          session.updateAgent(fallbackAgent(model as typeof rtModel, provider, back));
         };
         // Before session.start() has returned, updateAgent would not start the
         // new agent (AgentSession.updateAgent returns early): done right after.
         if (sessionReadyAtMs === null) pendingSwap = swap;
         else swap();
         engine.provider = provider;
-        engine.model = failoverModel.engineModel(provider);
-        logSessionVoice(`[voice] provider=${provider} voice=${logSafe(fallbackVoiceFor(provider, cfg.voice))} source=fallback`);
+        engine.model = back ? firstEngineModel : failoverModel.engineModel(provider);
+        logSessionVoice(
+          back
+            ? `[voice] provider=${provider} voice=${logSafe(servedVoice)} source=first_engine`
+            : `[voice] provider=${provider} voice=${logSafe(fallbackVoiceFor(provider, cfg.voice))} source=fallback`,
+        );
       },
       makeRefusalMessage,
       makeRefusalReporter: (provider) => createProviderRefusalReporter({ provider, remoteLog }),
@@ -2229,10 +2247,12 @@ export default defineAgent<ProcessUserData>({
           PER_CALL_CONTEXT,
         ),
       );
+    // Empty, except on GPT-Live with a seeded greeting (src/gpt-live.ts).
+    const firstChatCtx = () =>
+      greetingSeeded ? initialAgentChatCtx(realtimeProvider, customGreeting, clientAgentVoice) : llm.ChatContext.empty();
     const agentOptions = {
       instructions: sessionInstructionsWith(realtimeProvider, servedVoice),
-      // Empty, except on GPT-Live with a seeded greeting (src/gpt-live.ts).
-      chatCtx: greetingSeeded ? initialAgentChatCtx(realtimeProvider, customGreeting, clientAgentVoice) : llm.ChatContext.empty(),
+      chatCtx: firstChatCtx(),
       tools: {
         ...calendarTools,
         ...ordersTools,
@@ -2248,13 +2268,14 @@ export default defineAgent<ProcessUserData>({
     // The fallback's voice-profile block is built for the fallback engine and
     // its default voice (pace, holding wording + gender; a Grok call's
     // pronunciations come back as prompt lines, since `replace` stays on Grok).
-    const fallbackAgent = (model: typeof rtModel, provider: RealtimeProvider): TenantAgent =>
+    // Back on the first engine: its own voice, and the greeting GPT-Live starts with.
+    const fallbackAgent = (model: typeof rtModel, provider: RealtimeProvider, back: boolean): TenantAgent =>
       new TenantAgent({
         ...fallbackAgentOptions(agentOptions, model),
         instructions:
-          sessionInstructionsWith(provider, fallbackVoiceFor(provider, cfg.voice)) +
+          sessionInstructionsWith(provider, back ? servedVoice : fallbackVoiceFor(provider, cfg.voice)) +
           (agentAudio.heard() ? `\n\n${alreadyGreetedBlock(openerText)}` : ''),
-        chatCtx: llm.ChatContext.empty(),
+        chatCtx: back && !agentAudio.heard() ? firstChatCtx() : llm.ChatContext.empty(),
       });
 
     // Wait until the session actually emits Close (caller hung up OR we

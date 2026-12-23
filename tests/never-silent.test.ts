@@ -360,12 +360,12 @@ test('fatal error with no other engine, on each engine: the recorded sentence, t
 
 // ── 3. The start clock ────────────────────────────────────────────────────
 test('the numbers: engine 4.5 s, call 10.5 s, reconnection at most 12.2 s', () => {
-  assert.ok(ENGINE_START_MS < START_ATTEMPT_MS, 'the clock, not the attempt, moves the call to the other engine');
+  assert.ok(ENGINE_START_MS < START_ATTEMPT_MS, 'the clock, not the attempt, calls the other engine');
   assert.ok(CALL_START_MS < 12_000);
   assert.equal(reconnectWorstCaseMs(), 12_200);
 });
 
-test('one attempt: 8 s at the start, 6 s after a cut; the attempts share a budget; each model has its own', () => {
+test('one attempt: 10 s at the start, 6 s after a cut; the attempts share a budget; each model has its own', () => {
   mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
   try {
     const c = engineConnOptions();
