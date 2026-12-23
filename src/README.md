@@ -31,6 +31,10 @@ ne peut pas extraire proprement sans gros refactor.
 | **`lang-sniff.ts`** | `sniffLang()` — détection cheap hébreu/latin par charset (variante stricte unifiée). Sert au log `[lang_sniff]` et au language-enforcement. |
 | **`transcript.ts`** | `extractText()` — extraction du texte brut depuis les `content[]` des ChatMessages Realtime. |
 | **`per-call-context.ts`** | `buildPerCallContext()` — assemble le system message per-call (date/heure Jérusalem + caller-hint + the next 7 days in the account language, `{days_ahead}`, auto-inserted when the template lacks it) depuis le template per-plan ou le fallback hardcodé. |
+| **`ending-sentences.ts`** | Every sentence said when WE end a call (supplier lost, long silence, maximum duration), fr/en/he. |
+| **`closing-sentence.ts`** | One bounded sentence by the live engine before a silence / maximum-duration hang-up. |
+| **`start-deadline.ts`** | How long a call waits for its engine to connect, and why these numbers. |
+| **`agent-audio.ts`** | What the caller heard: our pre-rendered greeting, or the engine's own voice. |
 
 ## `tools/` (racine du repo)
 

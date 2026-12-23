@@ -76,11 +76,11 @@ test('the event is emitted with provider, language and variant only', async () =
   ]);
 });
 
-test('a refusal after the agent already produced audio plays nothing', async () => {
+test('the engine lost after the agent spoke: the midcall recording, then the hangup', async () => {
   const h = harness({ primaryLanguage: 'fr', agentSpoke: true });
-  assert.equal(await h.msg.onRefusal(), 'skipped_agent_spoke');
-  assert.deepEqual(h.steps, []);
-  assert.deepEqual(h.calls, []);
+  assert.equal(await h.msg.onRefusal(), 'played');
+  assert.deepEqual(h.steps, ['load:midcall.fr.wav', 'play:480', 'hangup']);
+  assert.deepEqual(h.calls[0]!.metadata, { provider: 'xai', language: 'fr', variant: 'midcall' });
 });
 
 test('language: supported codes kept, unknown / missing / unsupported fall back to fr', async () => {
@@ -107,12 +107,12 @@ test('played at most once per call', async () => {
   assert.equal(h.calls.length, 1);
 });
 
-test('a missing WAV: today ending (no play, no new hangup), one log line, no throw', async () => {
+test('a missing WAV: no play, the line still closes, one log line, no throw', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'refmsg-'));
   try {
     const h = harness({ primaryLanguage: 'fr', load: (f) => loadRefusalAudioFile(f, dir) });
     assert.equal(await h.msg.onRefusal(), 'failed');
-    assert.deepEqual(h.steps, []);
+    assert.deepEqual(h.steps, ['hangup']);
     assert.deepEqual(h.calls, []);
     assert.equal(h.lines.length, 1);
     assert.match(h.lines[0]!, /^\[refusal\] message not played/);
@@ -121,7 +121,7 @@ test('a missing WAV: today ending (no play, no new hangup), one log line, no thr
   }
 });
 
-test('a corrupt or wrong-format WAV: today ending, logged, no throw', async () => {
+test('a corrupt or wrong-format WAV: the line still closes, logged, no throw', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'refmsg-'));
   try {
     const bad: Array<[string, Buffer]> = [
@@ -136,7 +136,7 @@ test('a corrupt or wrong-format WAV: today ending, logged, no throw', async () =
       writeFileSync(join(dir, 'neutral.fr.wav'), buf);
       const h = harness({ primaryLanguage: 'fr', load: (f) => loadRefusalAudioFile(f, dir) });
       assert.equal(await h.msg.onRefusal(), 'failed', label);
-      assert.deepEqual(h.steps, [], label);
+      assert.deepEqual(h.steps, ['hangup'], label);
       assert.equal(h.lines.length, 1, label);
     }
   } finally {
@@ -144,7 +144,7 @@ test('a corrupt or wrong-format WAV: today ending, logged, no throw', async () =
   }
 });
 
-test('a playout error: today ending, logged, no throw, no event', async () => {
+test('a playout error: the line still closes, logged, no throw, no event', async () => {
   const h = harness({
     primaryLanguage: 'fr',
     play: async () => {
@@ -153,7 +153,7 @@ test('a playout error: today ending, logged, no throw, no event', async () => {
   });
   assert.equal(await h.msg.onRefusal(), 'failed');
   assert.deepEqual(h.calls, []);
-  assert.ok(!h.steps.includes('hangup'));
+  assert.deepEqual(h.steps, ['load:neutral.fr.wav', 'hangup']);
   assert.match(h.lines[0]!, /publish failed/);
   await h.msg.playout(); // settled, never rejects
 });
@@ -210,7 +210,7 @@ test('agent.ts: refusal wired on the Error event, speaking tracked, hangup waits
   const fb = readFileSync(join(import.meta.dirname, '..', 'src', 'provider-fallback.ts'), 'utf8');
   assert.match(fb, /reporter\(ev\);\s*\n\s*message\.observe\(ev\);\s*\n\s*if \(!isSessionClosingProviderError\(ev\)\) return;/);
   assert.match(fb, /void message\.onRefusal\(\);/);
-  assert.match(src, /newState === 'speaking'\) agentProducedAudio = true;/);
+  assert.match(src, /newState === 'speaking'\) agentAudio\.speaking\(\);/);
   assert.match(src, /hangup: \(\) => closeSession\('provider_refused_message'\)/);
   // In closeSession, the wait is between session.close() and deleteRoom.
   const body = src.slice(src.indexOf('const closeSession = async'), src.indexOf('// ── Latency instrumentation'));

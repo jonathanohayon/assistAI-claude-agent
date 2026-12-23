@@ -9,6 +9,7 @@
  * reasoning default depends on the model (tamara-voice mapOpenAI), so a
  * failover on gpt-realtime-2.1 sends what a call started on 2.1 sends.
  */
+import { REALTIME_CONN_OPTIONS } from './start-deadline.js';
 import { mapOpenAI, type MapContext, type VoiceProfile } from './voice-profile.js';
 
 export interface OpenAISessionInput {
@@ -67,5 +68,7 @@ export function openaiSessionOptions(input: OpenAISessionInput) {
     //   la fin du tour user, sans attendre un trigger explicite.
     // Turn detection from the voice profile (default = server_vad 0.75 / 150 / 350 ms).
     turnDetection: oaMapped.turnDetection as never,
+    // Shorter attempts than the SDK's 10 s (src/start-deadline.ts).
+    connOptions: { ...REALTIME_CONN_OPTIONS },
   };
 }
