@@ -152,9 +152,11 @@ const isOutbound = (o: SessionOrigin) => o.kind === 'campaign' || o.kind === 'ou
  * when reachable). Inbound: the neutral message-taking agent. Outbound: we
  * placed the call and have no script → refused (dropped before speaking).
  */
-async function fallback(origin: SessionOrigin, code: FallbackCode, detail: string): Promise<FetchedConfig> {
+function fallback(origin: SessionOrigin, code: FallbackCode, detail: string): FetchedConfig {
   const outbound = isOutbound(origin);
-  await remoteLog(
+  // Never awaited: when the web app is down this log takes its whole timeout,
+  // and the caller would hear 5 s of silence for it (remoteLog never rejects).
+  void remoteLog(
     'agent',
     'config_fallback_used',
     outbound
@@ -254,7 +256,7 @@ function webVoiceTestSuffix(voiceTest: VoiceTestSession | null | undefined): str
 /**
  * Fetch la config tenant en routing selon l'origine de la session.
  *
- * Timeout strict (5s par défaut). En cas d'échec à n'importe quel niveau
+ * Timeout strict (CONFIG_FETCH_TIMEOUT_MS). En cas d'échec à n'importe quel niveau
  * (network, parse, HTTP error) → fallback sur `defaultConfig()` + warn
  * console.
  */

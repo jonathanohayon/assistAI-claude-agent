@@ -56,7 +56,8 @@ type Env = Record<string, string | undefined>;
  * Computed worst case before the failover (gptLiveWorstCaseStartMs):
  * 2 attempts × (3 s handshake + 3 s session start) + 100 ms backoff = 12 100 ms.
  * (3 s, not less: a healthy but slow start must not fail over; a false failover still answers.)
- * These apply to a mid-call reconnect too (2 attempts instead of 4).
+ * At call start the shared clock moves the call earlier, at 4.5 s
+ * (src/start-deadline.ts); this bound holds for a mid-call reconnect.
  */
 export const GPT_LIVE_CONN_OPTIONS = Object.freeze({ timeoutMs: 3_000, maxRetry: 1, retryIntervalMs: 2_000 });
 
