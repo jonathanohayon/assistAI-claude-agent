@@ -11,7 +11,7 @@ import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type net from 'node:net';
-import { after, describe, test } from 'node:test';
+import { after, describe, mock, test } from 'node:test';
 
 import { initializeLogger, voice } from '@livekit/agents';
 import * as openai from '@livekit/agents-plugin-openai';
@@ -40,8 +40,8 @@ type Name = 'openai' | 'xai';
 interface Engine {
   /** Milliseconds before the connection is answered, per attempt (the last one repeats). */
   delay?: number | 'hang' | Array<number | 'hang'>;
-  /** HTTP status instead of a connection. */
-  refuse?: number;
+  /** HTTP status instead of a connection; per attempt (the last one repeats, 0 accepts). */
+  refuse?: number | number[];
   /**
    * Once connected: speaks (default); refuses the session; has no credit at the
    * first answer; closes each connection; never sends a thing.
@@ -75,12 +75,14 @@ async function service(e: Engine, t0: number) {
     dials.push(Date.now() - t0);
     const delays = Array.isArray(e.delay) ? e.delay : [e.delay ?? 0];
     const delay = delays[Math.min(dials.length, delays.length) - 1]!;
+    const refusals = Array.isArray(e.refuse) ? e.refuse : [e.refuse ?? 0];
+    const refuse = refusals[Math.min(dials.length, refusals.length) - 1]!;
     // Unanswered, but read: the server sees the other side close.
     socket.on('end', () => socket.destroy());
     if (delay === 'hang') return void socket.resume();
     setTimeout(() => {
       if (socket.destroyed) return;
-      if (e.refuse) return void socket.end(`HTTP/1.1 ${e.refuse} No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
+      if (refuse) return void socket.end(`HTTP/1.1 ${refuse} No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
       wss.handleUpgrade(req, socket as net.Socket, head, (ws) => {
         const conn: Conn = { url: req.url ?? '', auth: String(req.headers.authorization), got: [], openedAt: Date.now() - t0 };
         conns.push(conn);
@@ -460,6 +462,33 @@ const cases: Array<[string, () => Promise<unknown>]> = [
       assert.ok(c.servers[second].dials.length >= 2);
       return c;
     })],
+  ['the first one hangs, the second fails once for a passing reason: tried again, it takes the call', () =>
+    both(async (first, second) => {
+      const c = await call({ first, ...engines(first, { delay: 'hang' }, { refuse: [503, 0] }), untilMs: 7_000 });
+      assert.deepEqual(c.steps, [`swap:${second}`, `heard:${second}`]);
+      near(c.times[`heard:${second}`], ENGINE_START_MS + 50, 5_500, 'heard');
+      assert.equal(c.servers[second].dials.length, 2);
+      return c;
+    })],
+  ['the first one is refused for good while the second waits to be tried again: its own session dials, once', () =>
+    both(async (first, second) => {
+      const c = await call({ first, ...engines(first, { delay: 5_500, refuse: 401 }, { refuse: [503, 503, 0] }), untilMs: 8_500 });
+      assert.deepEqual(c.steps, [`swap:${second}`, `heard:${second}`]);
+      near(c.times[`heard:${second}`], 5_400, 6_400, 'heard');
+      assert.equal(c.servers[second].dials.length, 3, 'two bare attempts, then the session');
+      assert.equal(c.whileRunning[second], 1);
+      await c.end();
+      assert.equal(c.servers[second].dials.length, 3);
+      return c;
+    })],
+  ['the caller hangs up while the second waits to be tried again: nothing opens afterwards', () =>
+    both(async (first, second) => {
+      const c = await call({ first, ...engines(first, { delay: 'hang' }, { refuse: [503, 503, 0] }), untilMs: 5_500 });
+      await c.end();
+      assert.deepEqual(c.steps, []);
+      assert.equal(c.servers[second].dials.length, 2);
+      return c;
+    })],
   ['both fail one after the other: two moves at most, one sentence', () =>
     both(async (first, second) => {
       const c = await call({ first, ...engines(first, { delay: 6_000, then: 'no_credit' }, { then: 'no_credit' }), untilMs: 20_000 });
@@ -573,6 +602,53 @@ test('the call is over: every connection is closed, a later one too, and none is
   a.calls.length = 0;
   await sleep(5);
   assert.deepEqual(a.calls, ['terminate']);
+});
+
+test('a second connection waiting to be tried again is not, once it is no longer wanted', async () => {
+  const passing = Object.assign(new Error('mock'), { retryable: true });
+  const refusal = Object.assign(new Error('mock'), { retryable: false });
+  type H = ReturnType<typeof createStandby>;
+  const wait = async (error: unknown, during: (h: H, first: ReturnType<typeof deferred>) => void, wanted = () => true) => {
+    const h = createStandby(() => {});
+    const first = deferred();
+    const session = {};
+    h.dial(session, 'openai', () => first.promise).catch(() => {});
+    let attempts = 0;
+    h.start('xai', () => (attempts++, attempts === 1 ? Promise.reject(error) : deferred().promise), () => {}, wanted);
+    await sleep(20);
+    during(h, first);
+    await sleep(200);
+    const n = attempts;
+    h.stop();
+    return n;
+  };
+  assert.equal(await wait(passing, () => {}), 2, 'presence: it is tried again');
+  assert.equal(await wait(refusal, () => {}), 1, 'refused for good');
+  assert.equal(await wait(passing, (_h, first) => first.resolve(fakeSocket().s)), 1, 'the first engine is connected');
+  assert.equal(await wait(passing, () => {}, () => false), 1, 'connected, on an engine without our hook');
+  assert.equal(await wait(passing, (h) => h.leave(false)), 1, 'the call has moved');
+  assert.equal(await wait(passing, (h) => h.spoke('openai')), 1, 'an engine was heard');
+  assert.equal(await wait(passing, (h) => h.end()), 1, 'the sentence plays');
+  assert.equal(await wait(passing, (h) => h.stop()), 1, 'the call is over');
+  let own = 0;
+  assert.equal(await wait(passing, (h) => void h.dial({}, 'xai', () => (own++, deferred().promise)).catch(() => {})), 1);
+  assert.equal(own, 1, 'the session dials by itself');
+});
+
+test('the second connection is given up after the plugin\'s number of attempts, at the plugin\'s rhythm', async () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  try {
+    const t0 = Date.now();
+    const at: number[] = [];
+    createStandby(() => {}).start('xai', () => (at.push(Date.now() - t0), Promise.reject(Object.assign(new Error('mock'), { retryable: true }))), () => {});
+    for (let i = 0; i < 200; i++) {
+      for (let j = 0; j < 5; j++) await Promise.resolve();
+      mock.timers.tick(100);
+    }
+    assert.deepEqual(at, [0, 100, 2_100, 4_100]);
+  } finally {
+    mock.timers.reset();
+  }
 });
 
 test('a throw of ours: the plugin connects its own way, and the call still moves', async () => {

@@ -25,6 +25,8 @@
 import { APIConnectionError } from '@livekit/agents';
 import type * as openai from '@livekit/agents-plugin-openai';
 
+import { FIRST_RETRY_MS, MAX_RETRY, RETRY_INTERVAL_MS } from './start-deadline.js';
+
 /** What is used of a `ws` WebSocket. */
 export interface BareSocket {
   readyState: number;
@@ -64,6 +66,8 @@ export function createStandby(log: (line: string) => void = (l) => console.log(l
   let over = false;
   let used = false;
   let heard = false;
+  /** The call has left its first engine: the next session dials by itself. */
+  let moved = false;
   let serving: Serving | null = null;
   /** The connections no session holds, one per engine. */
   const kept = new Map<string, Line>();
@@ -131,6 +135,7 @@ export function createStandby(log: (line: string) => void = (l) => console.log(l
   };
 
   const leave = (mayComeBack: boolean) => {
+    moved = true;
     const s = serving;
     if (!s) return;
     serving = null;
@@ -172,20 +177,32 @@ export function createStandby(log: (line: string) => void = (l) => console.log(l
 
     /**
      * Opens the second connection, once per call. `onOpen`: it opened while the
-     * serving session has none (never called for the same engine).
+     * serving session has none (never called for the same engine). A passing
+     * failure is tried again at the plugin's own rhythm, while `wanted`.
      */
-    start(engine: string, real: Dial, onOpen: () => void): void {
+    start(engine: string, real: Dial, onOpen: () => void, wanted: () => boolean = () => true): void {
       if (over || used) return;
       used = true;
-      const line = open(engine, real);
-      keep(line, (socket) => {
-        const s = serving;
-        if (s?.openedAt) {
-          if (s.engine === engine) drop(line);
-        } else if (s?.engine !== engine) onOpen();
-        else if (s.line) hand(s, line, socket);
-        // else: between two attempts, the next one takes it
-      });
+      const attempt = (retries: number) => {
+        const line = open(engine, real);
+        keep(line, (socket) => {
+          const s = serving;
+          if (s?.openedAt) {
+            if (s.engine === engine) drop(line);
+          } else if (s?.engine !== engine) onOpen();
+          else if (s.line) hand(s, line, socket);
+          // else: between two attempts, the next one takes it
+        });
+        line.onFail = (error) => {
+          if (retries === MAX_RETRY || (error as { retryable?: boolean } | undefined)?.retryable !== true) return;
+          setTimeout(() => {
+            // No longer kept: heard, ended, or a session has dialled this engine itself.
+            if (kept.get(engine) !== line || moved || serving?.openedAt || !wanted()) return;
+            attempt(retries + 1);
+          }, retries === 0 ? FIRST_RETRY_MS : RETRY_INTERVAL_MS);
+        };
+      };
+      attempt(0);
     },
     used: () => used,
 

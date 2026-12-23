@@ -202,7 +202,12 @@ export function createStartDeadline(deps: StartDeadlineDeps) {
             });
             return opening;
           };
-          standby.start(to.engine, open, () => moveNow('not connected and another engine is', true));
+          standby.start(
+            to.engine,
+            open,
+            () => moveNow('not connected and another engine is', true),
+            () => !isConnected() && !deps.engineSpoke(),
+          );
           return true;
         };
         const check = (last: boolean) => () => {
