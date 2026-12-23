@@ -123,8 +123,6 @@ export function slotOfStart(start: unknown, timeZone: string): { date?: string; 
  *     intent key stays in memory, it is never sent.
  *   - noteFound(eventId, start): find_appointment's DONE result, so a later
  *     cancel of that event can name its day / time.
- *   - wasFound(eventId): find_appointment returned it in THIS call. Cancel
- *     and reschedule take no other id (the model gets none from a booking).
  *   - list(): a copy of the entries, in order.
  */
 export function makeUnconfirmedWrites(timeZone: string) {
@@ -146,9 +144,6 @@ export function makeUnconfirmedWrites(timeZone: string) {
     /** The day / time find_appointment returned for this event in this call, else {}. */
     slotOf(eventId: string): { date?: string; time?: string } {
       return found.get(eventId) ?? {};
-    },
-    wasFound(eventId: string): boolean {
-      return found.has(eventId);
     },
     list(): UnconfirmedWrite[] {
       return entries.map((e) => ({ ...e }));

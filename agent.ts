@@ -109,7 +109,7 @@ import {
   grokNative,
   resolveVoiceProfile,
 } from './src/voice-profile.js';
-import { callerNumber } from './src/phone.js';
+import { toIsraeliLocal } from './src/phone.js';
 import { postCallEnd, postCampaignResult, postVoiceTestEnd } from './src/post-call.js';
 import { createTestAgentMessage } from './src/test-agent-message.js';
 import { createTestEngineMessage } from './src/test-engine-message.js';
@@ -1882,7 +1882,7 @@ export default defineAgent<ProcessUserData>({
       // Live getter — fromNumber may arrive AFTER tools are built (SIP attrs
       // race). Convert +972 → 0 here too so the WhatsApp the owner reads
       // shows the local format directly.
-      getCallerPhone: () => callerNumber(fromNumber),
+      getCallerPhone: () => toIsraeliLocal(fromNumber),
       // Plan features → drive quels tools sont enregistrés (calendar/crm).
       // Si le tenant a calendar=false, le modèle ne verra même pas les
       // tools check_availability/book_appointment/... et ne pourra donc
@@ -1923,7 +1923,7 @@ export default defineAgent<ProcessUserData>({
           dialedPhone: toNumber,
           getDialedPhone: () => toNumber,
           tenantUserId,
-          getCallerPhone: () => callerNumber(fromNumber),
+          getCallerPhone: () => toIsraeliLocal(fromNumber),
           // Same language source and owner-channel fact as the calendar tools.
           getLanguage: callerLanguage,
           hasOwnerChannel: cfg.hasOwnerChannel,
@@ -1943,7 +1943,7 @@ export default defineAgent<ProcessUserData>({
 
     // Numéro de l'appelant en format local israélien (+972… → 0…) — les
     // clientes dictent/écoutent en local, les tools stockent en local.
-    const localFromNumber = callerNumber(fromNumber);
+    const localFromNumber = toIsraeliLocal(fromNumber);
 
     // Contexte per-call (date/heure dans le fuseau de l'appel + caller-hint substitués dans
     // le template per-plan ou le fallback) — assemblé par

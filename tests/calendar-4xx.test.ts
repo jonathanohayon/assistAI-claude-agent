@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import { foundEvents } from './helpers/found-events.js';
 import { withExplicitDay } from './helpers/day-said.js';
 
 // Mock web env only — no real host, no real secret.
 process.env['APP_URL'] = 'http://web.invalid';
 process.env['INTERNAL_SECRET'] = 'test-secret';
 
-const { makeCalendarTools, parseReasoned4xx, formatRefusal, NEUTRAL_REFUSAL, SPEAKABLE_REFUSALS, AVAILABILITY_NOT_OPENING, FIND_FIRST } = await import(
+const { makeCalendarTools, parseReasoned4xx, formatRefusal, NEUTRAL_REFUSAL, SPEAKABLE_REFUSALS, AVAILABILITY_NOT_OPENING } = await import(
   '../tools/calendar.js'
 );
 const { notKnownText } = await import('../src/tool-outcome.js');
@@ -45,7 +44,6 @@ const run = (tool: any, args: unknown) => quiet(() => tool.execute(withExplicitD
 
 const freshTools = () =>
   makeCalendarTools({
-    unconfirmedWrites: foundEvents(),
     dialedPhone: '+15550000000',
     tenantUserId: '',
     getCallerPhone: () => '+15550000001',
@@ -153,9 +151,9 @@ assert.equal(await run(cal.check_availability, { date: '2030-01-07', duration: 3
 answer(400, { error: 'center invalide. Valeurs : jerusalem, ashdod, natanya' });
 assert.equal(await run(cal.list_available_dates, {}), nk('list_available_dates'));
 answer(400, { error: 'Téléphone requis' });
-assert.equal(await run(cal.find_appointment, { phone: '' }), 'Impossible : Téléphone requis');
+assert.equal(await run(cal.find_appointment, { phone: '' }), nk('find_appointment'));
 answer(400, { error: 'eventId requis' });
-assert.equal(await run(cal.cancel_appointment, { event_id: '' }), FIND_FIRST);
+assert.equal(await run(cal.cancel_appointment, { event_id: '' }), nk('cancel_appointment'));
 answer(400, { error: 'Nom et téléphone requis' });
 assert.equal(await run(cal.save_contact, { name: 'Mock Client' }), nk('save_contact'));
 answer(400, { error: 'some_code', message: 'Une raison lisible.' });
@@ -214,7 +212,6 @@ assert.deepEqual(
     'location_required',
     'outside_hours',
     'closed_day',
-    'phone_incomplete',
     'invalid_date',
     'invalid_datetime',
     'past_slot',

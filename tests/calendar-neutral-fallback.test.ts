@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { foundEvents } from './helpers/found-events.js';
 import { withExplicitDay } from './helpers/day-said.js';
 
 // Mock web env only — no real host, no real secret.
@@ -40,7 +39,6 @@ const run = (tool: any, args: unknown) => quiet(() => tool.execute(withExplicitD
 
 const freshTools = () =>
   makeCalendarTools({
-    unconfirmedWrites: foundEvents(),
     dialedPhone: '+15550000000',
     tenantUserId: '',
     getCallerPhone: () => '+15550000001',
