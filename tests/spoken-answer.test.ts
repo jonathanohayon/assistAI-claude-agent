@@ -66,6 +66,10 @@ const SPOKEN: Array<[string, string]> = [
   ['- 30 € la coupe\n- 15 € la barbe', '30 € la coupe\n15 € la barbe'],
   ['Voir [notre page](https://shop.example/a_(b)?t=1).', 'Voir notre page.'],
   ['[jean@example.com](mailto:jean@example.com)', 'jean@example.com'],
+  // A number or an address hidden behind the words is said; shown already, it is not said twice.
+  ['[Appelez-nous](tel:+15550100001)', 'Appelez-nous : +15550100001'],
+  ['[Écrivez-nous](mailto:jean@example.com?subject=x)', 'Écrivez-nous : jean@example.com'],
+  ['[(555) 010-0001](tel:+15550100001)', '(555) 010-0001'],
   ['![Photo du salon](https://shop.example/x.png)', 'Photo du salon'],
   ['Réservez sur https://www.shop.example/book?id=5&t=ab_c.', 'Réservez sur shop.example.'],
   ['www.shop.example/prix, ou <https://shop.example>', 'shop.example, ou shop.example'],

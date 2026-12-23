@@ -70,6 +70,14 @@ function domainOf(url: string): string {
 }
 
 const LINK = /!?\[([^\]\n]{0,300})\]\((?:https?:\/\/|mailto:|tel:|www\.|\/|#)(?:[^\s()]|\([^\s()]*\))*(?:\s+"[^"\n]*")?\)/gi;
+/** A link → its words; a phone number or an e-mail that the words don't show is said too. */
+function spokenLink(link: string, words: string): string {
+  const m = /\]\((?:tel|mailto):([^\s?)]+)/i.exec(link);
+  if (!m) return words;
+  const contact = m[1]!;
+  const key = (s: string) => (contact.includes('@') ? s.toLowerCase() : s.replace(/\D/g, '').slice(-8));
+  return key(words).includes(key(contact)) ? words : [words.trim(), contact].filter(Boolean).join(' : ');
+}
 const HTML_BREAK = /<br\s*\/?>|<\/(?:p|li|div|h[1-6])>/gi;
 const HTML_TAG = /<\/?(?:b|strong|i|em|u|p|ul|ol|li|span|div|h[1-6]|a)(?:\s+[a-z-]+=(?:"[^"\n]*"|'[^'\n]*'))*\s*>/gi;
 
@@ -91,7 +99,7 @@ function spokenLine(line: string, dashList: boolean): string | null {
 export function toSpokenText(raw: string): string {
   const text = raw
     .replace(/^\s*```[\w-]*\s*$/gm, '')
-    .replace(LINK, '$1')
+    .replace(LINK, spokenLink)
     .replace(/<((?:https?:\/\/|www\.)[^\s<>]+)>/gi, '$1')
     .replace(/(?<![\w@.-])(?:https?:\/\/|www\.(?=[^\s.]+\.))[^\s<>"'«»|]+/gi, domainOf)
     .replace(HTML_BREAK, '\n')
