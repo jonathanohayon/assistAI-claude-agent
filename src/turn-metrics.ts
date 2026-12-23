@@ -67,6 +67,7 @@
  *   turn whose figure could not be computed is simply unmeasured.
  * - Logs carry numbers only, never words.
  */
+import type { RealtimeProvider } from './realtime-provider.js';
 
 export const AGENT_MS_METHOD =
   "request sent → answer received (a timeout counts as the time waited), measured by Vox Tamara's server";
@@ -247,13 +248,24 @@ export function buildLatencyMetrics(turns: MeasuredTurn[]): LatencyMetricsPayloa
   };
 }
 
-/** The per-turn log line: numbers only ('-' for an unmeasured figure, 0/1 flags). */
-export function latencyLogLine(callId: string, turnIndex: number, t: MeasuredTurn): string {
+/** Which engine served the call (after any failover) and how the client agent was used; absent = '-'. */
+export interface LatencyLogContext {
+  engine?: string | undefined;
+  mode?: ClientAgentCallMode | undefined;
+}
+
+const ENGINES: ReadonlySet<string> = new Set<RealtimeProvider>(['openai', 'gemini', 'xai', 'openai_live']);
+const MODES: ReadonlySet<string> = new Set<ClientAgentCallMode>(['lead', 'voice']);
+
+/** The per-turn log line: numbers and enum values only ('-' when unmeasured or unknown, 0/1 flags). */
+export function latencyLogLine(callId: string, turnIndex: number, t: MeasuredTurn, ctx: LatencyLogContext = {}): string {
+  const oneOf = (allowed: ReadonlySet<string>, v: string | undefined) => (v !== undefined && allowed.has(v) ? v : '-');
   const n = (v: number | undefined) => (v === undefined ? '-' : String(v));
   const firstSound = t.heldWithFiller ? t.first_sound_ms : undefined;
   return (
     `[latency] call=${callId} turn=${turnIndex} t_ms=${t.t_ms} reply_ms=${n(t.reply_ms)} agent_ms=${n(t.agent_ms)}` +
-    ` first_sound_ms=${n(firstSound)} filler=${t.heldWithFiller ? 1 : 0} timeout=${t.agent_ms !== undefined && t.agentTimedOut ? 1 : 0}`
+    ` first_sound_ms=${n(firstSound)} filler=${t.heldWithFiller ? 1 : 0} timeout=${t.agent_ms !== undefined && t.agentTimedOut ? 1 : 0}` +
+    ` engine=${oneOf(ENGINES, ctx.engine)} mode=${oneOf(MODES, ctx.mode)}`
   );
 }
 
@@ -514,10 +526,15 @@ export function createTurnMetricsTracker(opts: { callStartMs: number; mode?: Ans
 
 export type TurnMetricsTracker = ReturnType<typeof createTurnMetricsTracker>;
 
-/** Logs one numbers-only line per turn. Never throws. */
-export function logTurnLatencies(callId: string, turns: MeasuredTurn[], log: (line: string) => void = console.log): void {
+/** Logs one line per turn (numbers and enum values). Never throws. */
+export function logTurnLatencies(
+  callId: string,
+  turns: MeasuredTurn[],
+  ctx: LatencyLogContext = {},
+  log: (line: string) => void = console.log,
+): void {
   try {
-    turns.forEach((t, i) => log(latencyLogLine(callId, i + 1, t)));
+    turns.forEach((t, i) => log(latencyLogLine(callId, i + 1, t, ctx)));
   } catch {
     /* logging never blocks the call end */
   }
