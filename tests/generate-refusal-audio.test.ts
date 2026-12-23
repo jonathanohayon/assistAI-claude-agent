@@ -8,7 +8,6 @@ import { test } from 'node:test';
 import { AudioFrame } from '@livekit/rtc-node';
 
 import { run, type Synthesize } from '../scripts/generate-refusal-audio.js';
-import { ENDING_SENTENCES } from '../src/ending-sentences.js';
 import { parseWorkerWav } from '../src/wav.js';
 
 const FAKE_KEY = 'sk-proj-TESTONLY0123456789abcdefghijABCDEFGHIJ';
@@ -177,31 +176,13 @@ test('--only owner: the 18 owner files, each from its own texts.json entry', asy
   }
 });
 
-test('no --only: all 24 (3 neutral, 18 owner, 3 midcall)', async () => {
+test('no --only: all 21 (3 neutral then 18 owner)', async () => {
   const s = setup();
   try {
     const r = await exec(['--key-file', s.keyFile, '--out', s.outDir], {}, fakeTts({ fr: 2, en: 2, he: 2 }));
     assert.equal(r.code, 0, r.err);
     const names = r.out.split('\n').map((l) => l.split(' ')[0]);
-    assert.deepEqual(names, ['neutral.fr.wav', 'neutral.en.wav', 'neutral.he.wav', ...OWNER_FILES, 'midcall.fr.wav', 'midcall.en.wav', 'midcall.he.wav']);
-  } finally {
-    rmSync(s.dir, { recursive: true, force: true });
-  }
-});
-
-test('--only midcall: the 3 files, from the texts of src/ending-sentences.ts', async () => {
-  const s = setup();
-  const texts: string[] = [];
-  try {
-    const tts: Synthesize = async (text, language, key) => {
-      texts.push(text);
-      return fakeTts({ fr: 2, en: 2, he: 2 })(text, language, key);
-    };
-    const r = await exec(['--key-file', s.keyFile, '--out', s.outDir, '--only', 'midcall'], {}, tts);
-    assert.equal(r.code, 0, r.err);
-    assert.deepEqual(readdirSync(s.outDir).sort(), ['midcall.en.wav', 'midcall.fr.wav', 'midcall.he.wav']);
-    const m = ENDING_SENTENCES.midcall;
-    assert.deepEqual(texts, [m.fr, m.en, m.he]);
+    assert.deepEqual(names, ['neutral.fr.wav', 'neutral.en.wav', 'neutral.he.wav', ...OWNER_FILES]);
   } finally {
     rmSync(s.dir, { recursive: true, force: true });
   }
@@ -212,7 +193,7 @@ test('a bad --only is refused before any TTS call', async () => {
   try {
     const r = await exec(['--key-file', s.keyFile, '--out', s.outDir, '--only', 'everything'], {}, neverCalled);
     assert.equal(r.code, 2);
-    assert.match(r.err, /--only must be neutral, owner or midcall/);
+    assert.match(r.err, /--only must be neutral or owner/);
   } finally {
     rmSync(s.dir, { recursive: true, force: true });
   }

@@ -7,12 +7,9 @@
  * call by hand. This module makes that manual switch unnecessary.
  *
  * Trigger: the SAME condition as #68's spoken message: an UNRECOVERABLE
- * realtime model error (isSessionClosingProviderError) BEFORE the ENGINE
- * produced any audio on this call (the pre-rendered greeting is ours: it does
- * not count, src/agent-audio.ts). Never mid-conversation, never on a
- * recoverable error (a 429 the plugin retries), except one the fatal gate
- * knows cannot recover (onFatalError: a bad key or no quota that Gemini's
- * plugin still retries).
+ * realtime model error (isSessionClosingProviderError) BEFORE the agent
+ * produced any audio on this call. Never mid-conversation, never on a
+ * recoverable error (a 429 the plugin retries).
  *
  * Action: ONE retry on the other configured provider (xai ↔ openai,
  * gemini → openai; openai → xai only when XAI_API_KEY is set), with that
@@ -129,7 +126,7 @@ export interface ProviderFailoverDeps<M> {
   webhookMode?: boolean;
   /** False when the close gate could not be installed: no fallback (today's behaviour). */
   gateInstalled: boolean;
-  /** True once the engine itself spoke on this call (the pre-rendered greeting does not count). */
+  /** True once any agent audio played on this call (greeting included). */
   hasAgentAudio: () => boolean;
   /** The account's OpenAI voice (`cfg.voice`): the fallback voice onto OpenAI (fallbackVoiceFor). */
   accountVoice?: string | null | undefined;
@@ -148,15 +145,6 @@ export interface ProviderFailoverDeps<M> {
 export interface ProviderFailover {
   /** The AgentSession `error` listener. Never throws. */
   onSessionError: (ev: unknown) => void;
-  /**
-   * The fatal gate's call (src/realtime-errors.ts): this error of `provider`
-   * can never recover, whatever its `recoverable` flag. Moves the call to the
-   * other provider, else plays the message and closes the line. `error` is the
-   * provider's error. Never throws.
-   */
-  onFatalError: (provider: RealtimeProvider, error: unknown) => void;
-  /** The session is gone and nobody handled it: the message, then the line closes. Once per call. */
-  lineLost: () => Promise<void>;
   /** The close gate's question: is this SDK error one to drop (do not close the session)? */
   shouldDropError: (error: unknown) => boolean;
   /** The provider currently serving the call. */
@@ -243,33 +231,7 @@ export function createProviderFailover<M>(deps: ProviderFailoverDeps<M>): Provid
     }
   };
 
-  /** The other provider when possible (true), else the message + the hangup (false). */
-  const moveOrEnd = (ev: Record<string, unknown>): boolean => {
-    const to = eligible() ? target() : null;
-    if (to && startFallback(to, ev)) return true;
-    void message.onRefusal();
-    return false;
-  };
-
   return {
-    onFatalError: (provider: RealtimeProvider, error: unknown) => {
-      try {
-        if (provider !== activeProvider) {
-          log(`[realtime] fatal from the replaced provider ${provider} ignored`);
-          return;
-        }
-        // Same shape as the AgentSession event, for #67's log and A2b's memory.
-        const ev = { error: { type: 'realtime_model_error', error, recoverable: false } };
-        reporter(ev);
-        message.observe(ev);
-        moveOrEnd(ev);
-      } catch (e) {
-        log(`[realtime] fatal error handler threw (${(e as Error)?.message ?? 'error'})`);
-      }
-    },
-    lineLost: async () => {
-      await message.onRefusal().catch(() => {});
-    },
     onSessionError: (ev: unknown) => {
       try {
         if (!isObj(ev)) return;
@@ -286,7 +248,14 @@ export function createProviderFailover<M>(deps: ProviderFailoverDeps<M>): Provid
         reporter(ev);
         message.observe(ev);
         if (!isSessionClosingProviderError(ev)) return;
-        if (moveOrEnd(ev)) drop(inner);
+        if (eligible()) {
+          const to = target();
+          if (to && startFallback(to, ev)) {
+            drop(inner);
+            return;
+          }
+        }
+        void message.onRefusal();
       } catch (e) {
         log(`[realtime] failover listener threw (${(e as Error)?.message ?? 'error'})`);
       }

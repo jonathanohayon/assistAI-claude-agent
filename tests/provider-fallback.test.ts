@@ -177,12 +177,12 @@ test('both providers refuse: exactly one fallback, then the message naming the l
   assert.equal(c.events('realtime_provider_fallback').length, 1);
 });
 
-test('a refusal AFTER the agent spoke: no fallback, the mid-call recording, then the line closes', async () => {
+test('a refusal AFTER the agent spoke: no fallback, today behaviour', async () => {
   const c = call({ agentSpoke: true });
   c.refuse(teamBlocked(), false);
   await flush();
   assert.equal(c.built.length, 0);
-  assert.deepEqual(c.steps, ['load:midcall.fr.wav', 'play', 'sdk_close', 'hangup'], 'the SDK closes its session, we close the line');
+  assert.deepEqual(c.steps, ['sdk_close'], 'the SDK closes as today; no message mid-conversation');
   assert.equal(c.events('realtime_provider_fallback').length, 0);
   assert.equal(c.f.provider(), 'xai');
 });

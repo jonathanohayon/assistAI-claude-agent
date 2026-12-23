@@ -6,13 +6,11 @@
  * The files:
  *   - the 3 neutral ones (neutral.{fr,en,he}.wav, `texts`),
  *   - the 18 owner ones (A2b, owner.{generic|credits}.{openai|xai|gemini}.{fr,en,he}.wav,
- *     `owner.<kind>.<provider>.<language>`),
- *   - the 3 mid-call ones (midcall.{fr,en,he}.wav), their text from
- *     src/ending-sentences.ts, not from texts.json.
+ *     `owner.<kind>.<provider>.<language>`).
  *
  * Run by a human, once, never at call time:
  *
- *   npx tsx scripts/generate-refusal-audio.ts --key-file ~/path/openai.key --out ./refusal-audio-out [--only neutral|owner|midcall]
+ *   npx tsx scripts/generate-refusal-audio.ts --key-file ~/path/openai.key --out ./refusal-audio-out [--only neutral|owner]
  *
  * Key handling: the key is read ONLY from --key-file, which must be a regular
  * file with mode 600 exactly. A key passed inline (--key, OPENAI_API_KEY in
@@ -25,13 +23,11 @@ import { fileURLToPath } from 'node:url';
 
 import type { AudioFrame } from '@livekit/rtc-node';
 
-import { ENDING_SENTENCES } from '../src/ending-sentences.js';
 import { scrubSecrets } from '../src/provider-refusal.js';
 import {
   OWNER_KINDS,
   REFUSAL_LANGUAGES,
   REFUSAL_PROVIDERS,
-  midcallAudioFile,
   ownerRefusalAudioFile,
   refusalAudioFile,
   type RefusalLanguage,
@@ -54,9 +50,9 @@ export interface RunDeps {
   textsFile?: string;
 }
 
-const USAGE = 'usage: npx tsx scripts/generate-refusal-audio.ts --key-file <path, mode 600> [--out <folder>] [--only neutral|owner|midcall]';
+const USAGE = 'usage: npx tsx scripts/generate-refusal-audio.ts --key-file <path, mode 600> [--out <folder>] [--only neutral|owner]';
 
-type Only = 'neutral' | 'owner' | 'midcall';
+type Only = 'neutral' | 'owner';
 
 /** One file to generate: its name, the texts.json key it reads, its language. */
 export interface RefusalJob {
@@ -66,16 +62,16 @@ export interface RefusalJob {
   text: unknown;
 }
 
-/** The files to generate, in order: the 3 neutral, the 18 owner, then the 3 mid-call ones. */
+/** The files to generate, in order: the 3 neutral, then the 18 owner ones. */
 export function refusalJobs(parsed: unknown, only?: Only): RefusalJob[] {
   const t = (parsed ?? {}) as { texts?: Record<string, unknown>; owner?: Record<string, Record<string, Record<string, unknown>>> };
   const jobs: RefusalJob[] = [];
-  if (only === undefined || only === 'neutral') {
+  if (only !== 'owner') {
     for (const language of REFUSAL_LANGUAGES) {
       jobs.push({ file: refusalAudioFile(language), key: `texts.${language}`, language, text: t.texts?.[language] });
     }
   }
-  if (only === undefined || only === 'owner') {
+  if (only !== 'neutral') {
     for (const kind of OWNER_KINDS) {
       for (const provider of REFUSAL_PROVIDERS) {
         for (const language of REFUSAL_LANGUAGES) {
@@ -87,11 +83,6 @@ export function refusalJobs(parsed: unknown, only?: Only): RefusalJob[] {
           });
         }
       }
-    }
-  }
-  if (only === undefined || only === 'midcall') {
-    for (const language of REFUSAL_LANGUAGES) {
-      jobs.push({ file: midcallAudioFile(language), key: `midcall.${language}`, language, text: ENDING_SENTENCES.midcall[language] });
     }
   }
   return jobs;
@@ -154,8 +145,8 @@ export async function run(deps: RunDeps): Promise<number> {
       deps.err(`unknown argument ${args.unknown}\n${USAGE}`);
       return 2;
     }
-    if (args.only !== undefined && !['neutral', 'owner', 'midcall'].includes(args.only)) {
-      deps.err(`--only must be neutral, owner or midcall\n${USAGE}`);
+    if (args.only !== undefined && args.only !== 'neutral' && args.only !== 'owner') {
+      deps.err(`--only must be neutral or owner\n${USAGE}`);
       return 2;
     }
     if (!args.keyFile) {
@@ -189,7 +180,7 @@ export async function run(deps: RunDeps): Promise<number> {
     // Every text checked BEFORE the first (paid) TTS call.
     for (const job of jobs) {
       if (typeof job.text !== 'string' || !job.text.trim()) {
-        deps.err(`no ${job.key} text`);
+        deps.err(`texts.json has no ${job.key} text`);
         return 1;
       }
     }

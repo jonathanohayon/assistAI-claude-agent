@@ -6,10 +6,8 @@
 // 1.5 s and not all-zero. Without the flag (plain `npm test`) it only checks
 // the files are valid and says which are still placeholders.
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 
-import { REFUSAL_AUDIO_DIR, REFUSAL_LANGUAGES, allRefusalAudioFiles, loadRefusalAudioFile, midcallAudioFile } from '../src/refusal-message.js';
+import { allRefusalAudioFiles, loadRefusalAudioFile } from '../src/refusal-message.js';
 
 const MIN_SECONDS = 1.5;
 const FINAL = process.env['REFUSAL_AUDIO_FINAL'] === '1';
@@ -25,12 +23,6 @@ function placeholderReason(pcm: Buffer, durationSec: number): string | null {
 
 const files = allRefusalAudioFiles();
 assert.equal(files.length, 21);
-// The mid-call recordings are optional until they are made (the neutral one
-// plays meanwhile); once committed, they pass the same checks.
-for (const f of REFUSAL_LANGUAGES.map(midcallAudioFile)) {
-  if (existsSync(join(REFUSAL_AUDIO_DIR, f))) files.push(f);
-  else console.log(`refusal audio: ${f} not recorded yet, the neutral recording plays instead`);
-}
 const placeholders = files
   .map((f) => {
     const { pcm, durationSec } = loadRefusalAudioFile(f);

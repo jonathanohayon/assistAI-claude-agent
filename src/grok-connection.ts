@@ -18,8 +18,6 @@
  * parameter is sent on the first socket and on every reconnect.
  */
 
-import { REALTIME_CONN_OPTIONS } from './start-deadline.js';
-
 /** The xAI plugin's own default (`XAI_BASE_URL` in agents-plugin-xai realtime_model.js:8). */
 export const XAI_REALTIME_BASE_URL = 'wss://api.x.ai/v1';
 
@@ -39,7 +37,7 @@ type GrokBase = ReturnType<typeof import('./realtime-provider.js').grokOptions>;
 
 /**
  * The xai.realtime.RealtimeModel options of a Grok call: tamara-voice's
- * options, the reasoning effort on the connection URL, the connect limits,
+ * options, the reasoning effort on the connection URL (the only addition),
  * the profile's turn detection, the session voice. Moved from agent.ts.
  * `base` is for tests only (a loopback server); production uses xAI's URL.
  */
@@ -56,7 +54,5 @@ export function grokModelOptions(
     ...(baseURL ? { baseURL } : {}),
     ...(mapped.turnDetection ? { turnDetection: mapped.turnDetection as never } : {}),
     voice,
-    // Shorter attempts than the SDK's 10 s (src/start-deadline.ts).
-    connOptions: { ...REALTIME_CONN_OPTIONS },
   };
 }
