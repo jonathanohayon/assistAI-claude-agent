@@ -166,6 +166,7 @@ import {
   wireTurnMetrics,
 } from './src/turn-metrics.js';
 import { extractText, withoutSayTags } from './src/transcript.js';
+import { installNeutralToolErrors } from './src/neutral-tool-errors.js';
 import type {
   ProcessUserData,
   TranscriptEntry,
@@ -1781,7 +1782,14 @@ export default defineAgent<ProcessUserData>({
             greetingSource = 'webhook';
             return;
           }
-          // No answer → the model greeting below, as in the legacy mode.
+          // No answer: the account's greeting by the voice that will say the
+          // answers, not by the realtime model's own (two voices in one call).
+          // No TTS or no greeting text → the model greeting below.
+          if (this.superseded()) return;
+          if (customGreeting && getTtsEngine()) {
+            await speakVerbatim(customGreeting);
+            return;
+          }
         } else if (webhookMode && agentWebhook) {
           const opening = await callAgentWebhook(agentWebhook, {
             roomName: ctx.room.name ?? 'call',
@@ -2059,6 +2067,9 @@ export default defineAgent<ProcessUserData>({
             }),
           })
         : {};
+    // A call answered only for the customer's agent: the SDK's own tool error
+    // messages never reach the model (src/neutral-tool-errors.ts).
+    if (customerAgentOnly(cfg)) installNeutralToolErrors(session);
 
     void remoteLog(
       'agent',
