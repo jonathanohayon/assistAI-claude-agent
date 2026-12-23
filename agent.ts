@@ -569,7 +569,7 @@ export default defineAgent<ProcessUserData>({
                   'error',
                   { code: errCode, rawEvent: event },
                 );
-                fatalClose('openai', `openai_fatal:${errCode}`, { message: errMsg, body: e.error });
+                fatalClose('openai', `openai_fatal:${errCode}`, { message: e.error?.message, body: e.error });
               }
               break;
             }
