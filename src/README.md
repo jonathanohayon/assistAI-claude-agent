@@ -27,7 +27,7 @@ ne peut pas extraire proprement sans gros refactor.
 | **`greeting-instructions.ts`** | `greetingInstructionsText()` — what the engine is told to open with: the greeting word for word, then the persona's first step, or stop and listen when the greeting already ends with a question. |
 | **`pricing.ts`** | `computeRealtimeCostUsd()` — coût USD d'un appel depuis le breakdown tokens (audio/texte/cached) au tarif du modèle. |
 | **`region-probe.ts`** | `probeRegionsAtStartup()` — RTT réels vers Twilio/LiveKit/OpenAI/Web au boot, loggé `infra_region_probe`. N'utilise PAS `web-api.ts` (sonde réseau bas niveau). |
-| **`phone.ts`** | `toIsraeliLocal()` — `+972…` → `0…`. Appliqué partout où un numéro E.164 entre dans le flux conversationnel ou les tools. |
+| **`phone.ts`** | `callerNumber()` — numéro masqué → vide (l'agent le demande). `toIsraeliLocal()` — `+972…` → `0…`. Appliqué partout où un numéro E.164 entre dans le flux conversationnel ou les tools. |
 | **`lang-sniff.ts`** | `sniffLang()` — détection cheap hébreu/latin par charset (variante stricte unifiée). Sert au log `[lang_sniff]` et au language-enforcement. |
 | **`transcript.ts`** | `extractText()` — extraction du texte brut depuis les `content[]` des ChatMessages Realtime. |
 | **`per-call-context.ts`** | `buildPerCallContext()` — assemble le system message per-call (date/heure Jérusalem + caller-hint + the next 7 days in the account language, `{days_ahead}`, auto-inserted when the template lacks it) depuis le template per-plan ou le fallback hardcodé. |

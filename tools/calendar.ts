@@ -306,6 +306,8 @@ export const SPEAKABLE_REFUSALS: readonly { name: string; test: (error: string) 
   { name: 'location_required', test: (e) => e === 'location_required' },
   { name: 'outside_hours', test: (e) => e === 'outside_hours' },
   { name: 'closed_day', test: (e) => e === 'closed_day' },
+  // find: no number, or not a whole one (the web's `message` asks for it).
+  { name: 'phone_incomplete', test: (e) => e === 'phone_incomplete' || e === 'Téléphone requis' },
   // lib/iso-date invalidDateError + lib/booking-request: "date invalide : …"
   { name: 'invalid_date', test: (e) => /^date invalide : /i.test(e) },
   // book / reschedule: "Date/heure invalide : …"
@@ -374,6 +376,10 @@ export const formatRefusal = (data: { error?: unknown; message?: unknown }): str
   return `Impossible : ${data.error.slice(0, 200)}`;
 };
 
+
+/** Cancel / reschedule with an id find_appointment did not return in this call: no request. */
+export const FIND_FIRST =
+  "Impossible : cherche d'abord le rendez-vous avec find_appointment dans cet appel, puis utilise l'eventId renvoyé.";
 
 /** The web's place / opening-hours refusal codes (G1). */
 export const PLACE_REFUSAL_CODES: readonly string[] = [
@@ -1043,6 +1049,10 @@ export const makeCalendarTools = (ctx: ToolContext) => {
     }),
     execute: async ({ event_id }) => {
       logToolCall('cancel_appointment', { event_id });
+      if (!unconfirmed.wasFound(event_id)) {
+        console.log('[calendar] cancel_appointment before a lookup: not sent');
+        return FIND_FIRST;
+      }
       // No retry in this call: the same appointment after a NOT_KNOWN gets
       // the same instruction, with no request.
       if (intents.has('cancel_appointment', event_id)) return notKnown('cancel_appointment', 'repeat');
@@ -1085,6 +1095,10 @@ export const makeCalendarTools = (ctx: ToolContext) => {
     }),
     execute: async ({ day_said, next_said, event_id, new_date: givenDate, new_time, place, duration, weekday_said }) => {
       logToolCall('reschedule_appointment', { event_id, new_date: givenDate, new_time, place, duration, day_said, next_said, weekday_said });
+      if (!unconfirmed.wasFound(event_id)) {
+        console.log('[calendar] reschedule_appointment before a lookup: not sent');
+        return FIND_FIRST;
+      }
       const spot = resolveLocation(places, place);
       if (!spot.ok) return spot.message;
       const asked = dayForTool(ctx, readback, { day_said, next_said, weekday_said, date: givenDate, time: new_time });

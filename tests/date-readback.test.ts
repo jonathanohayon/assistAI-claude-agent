@@ -14,6 +14,7 @@
 // formatting failure falls back to the historical ISO-only text, never a throw.
 // Run with:  npx tsx tests/date-readback.test.ts   (and under TZ=UTC)
 import assert from 'node:assert/strict';
+import { foundEvents } from './helpers/found-events.js';
 import { withExplicitDay } from './helpers/day-said.js';
 import { createHash } from 'node:crypto';
 
@@ -58,6 +59,7 @@ const JERUSALEM = 'Asia/Jerusalem';
 const PARIS = 'Europe/Paris';
 const toolsFor = (language: unknown, timeZone: unknown = JERUSALEM) =>
   makeCalendarTools({
+    unconfirmedWrites: foundEvents(),
     dialedPhone: '+15550000000',
     tenantUserId: '',
     getCallerPhone: () => '+15550000001',
