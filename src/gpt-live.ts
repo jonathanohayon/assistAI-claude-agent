@@ -23,7 +23,6 @@
 import { llm } from '@livekit/agents';
 import type { GPTLiveModelOptions } from '@livekit/agents/llm/openai_realtime/gpt_live_model';
 
-import { MISSING_INFORMATION_RULE } from './client-agent.js';
 import { gptLiveOptions, type RealtimeProvider } from './realtime-provider.js';
 
 /**
@@ -123,7 +122,7 @@ Do not delegate when:
 - The caller only greets you, or asks you to repeat a result already given.
 - You did not understand the words and need the caller to repeat.
 
-Delegate before you answer. While you wait, say at most a few words such as "Un instant, je vérifie." in the caller's language, then stay silent. Never guess the result: no price, no product, no advice and no fact before it arrives. When it arrives, say all of it with the same prices, figures and names, and add nothing. If it says that the information is missing, say so and stop there, or ask the question it contains: never offer to check or ask again, and never tell the caller about a backend or about the business's agent behind you.
+Delegate before you answer. While you wait, say at most a few words such as "Un instant, je vérifie." in the caller's language, then stay silent. Never guess the result: no price, no product, no advice and no fact before it arrives. When it arrives, say all of it with the same prices, figures and names, and add nothing.
 ──────────────────────────────────────────`;
 
 const LIVE_BYE_LINE = '- The caller asks to end the call';
@@ -138,8 +137,7 @@ export function liveHandOverBlock(cfg: AgentOnlyConfig): string {
 export const LIVE_BACKEND_AGENT_BLOCK = `──────────────────────────────────────────
 **YOUR PART OF THE CALL**
 You work behind a voice that is speaking with the caller. It hands you the caller's requests.
-- For every question or request about the business, call ask_client_agent with the caller's complete request, then return the agent's answer in the caller's language, with every price, figure, name and question unchanged. Add nothing, except what the next line asks.
-- ${MISSING_INFORMATION_RULE}
+- For every question or request about the business, call ask_client_agent with the caller's complete request, then return the agent's answer in the caller's language, with every price, figure, name and question unchanged. Add nothing.
 - Never answer from your own knowledge and never return an answer without calling ask_client_agent first.
 - If it does not answer, say only that this can't be checked right now.
 - When the caller is ending the call, call end_call and nothing else.

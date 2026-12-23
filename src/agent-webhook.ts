@@ -4,7 +4,6 @@ import { postToAgent, type AgentPostDeps } from './net/agent-post.js';
 import { checkUrlShape, type UnsafeReason } from './net/safe-url.js';
 import { remoteLog } from './remote-log.js';
 import { callIdFromRoomName } from './session-context.js';
-import { spokenAnswer } from './spoken-answer.js';
 
 /**
  * Mode « agent webhook » (BYO-agent) — le cerveau vit chez le client.
@@ -155,8 +154,9 @@ export async function callAgentWebhook(
   let reply: string | null = null;
   try {
     const parsed = JSON.parse(outcome.text) as { reply?: unknown };
-    // Plain words only; technical text is no answer (src/spoken-answer.ts).
-    if (typeof parsed.reply === 'string') reply = spokenAnswer(parsed.reply);
+    if (typeof parsed.reply === 'string' && parsed.reply.trim()) {
+      reply = parsed.reply.trim();
+    }
   } catch {
     // Corps non-JSON → traité comme une réponse mal formée.
   }
