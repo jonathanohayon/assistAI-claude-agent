@@ -13,12 +13,3 @@
 export function toIsraeliLocal(phone: string): string {
   return phone.startsWith('+972') ? '0' + phone.slice(4) : phone;
 }
-
-/**
- * The caller's number for the prompt and the tools, '' when it is hidden: the
- * phone network then gives a word ("anonymous") or nothing. '' makes the
- * agent ask for the number.
- */
-export function callerNumber(from: string): string {
-  return from.replace(/\D/g, '').length >= 7 ? toIsraeliLocal(from) : '';
-}
