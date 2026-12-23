@@ -15,6 +15,8 @@
  */
 import type { AudioFrame } from '@livekit/rtc-node';
 
+import { errorFactsText } from './error-facts.js';
+
 export interface VerbatimTts {
   speak(
     text: string,
@@ -64,7 +66,7 @@ export function makeSpeakVerbatim(deps: SpeakVerbatimDeps): (text: string) => Pr
         ]);
         return;
       } catch (err) {
-        warn(`[tts] ${(err as Error).message} — repli sur le modèle`);
+        warn(`[tts] ${errorFactsText(err)} — repli sur le modèle`);
       }
     }
     await deps.session.generateReply({ instructions: verbatimInstructions(text) });
