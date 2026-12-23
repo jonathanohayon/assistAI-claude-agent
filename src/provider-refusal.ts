@@ -69,7 +69,7 @@ function capDetail(text: string): string {
 }
 
 /** A code is a short identifier; anything else is dropped. */
-export function cleanCode(v: unknown): string | null {
+function cleanCode(v: unknown): string | null {
   if (typeof v !== 'string') return null;
   const s = v.trim();
   if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(s)) return null;
@@ -103,7 +103,7 @@ function jsonInMessage(message: string): Obj | null {
  * `body` when it is itself an error (retries exhausted) and `error` when the
  * provider nests its error object (`{ error: { code, message } }`).
  */
-export function unwrapProviderError(error: unknown): { status: number | null; body: Obj | null; message: string } {
+function unwrap(error: unknown): { status: number | null; body: Obj | null; message: string } {
   let status: number | null = null;
   let body: Obj | null = null;
   const messages: string[] = [];
@@ -167,7 +167,7 @@ const REFUSALS: ReadonlySet<RefusalReason> = new Set(['team_blocked', 'credits',
 
 /** Describes the SDK error object (the `error` of a `realtime_model_error`). */
 export function describeProviderRefusal(provider: RealtimeProvider, error: unknown): ProviderRefusal {
-  const { status, body, message } = unwrapProviderError(error);
+  const { status, body, message } = unwrap(error);
   const code = cleanCode(body?.['code']) ?? cleanCode(body?.['type']) ?? cleanCode(body?.['reason_code']) ?? null;
   const reason = classify(status, code, body, message);
   return { provider, status, code, reason, detail: capDetail(message) };

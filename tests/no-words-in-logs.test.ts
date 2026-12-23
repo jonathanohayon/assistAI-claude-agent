@@ -145,8 +145,8 @@ async function main() {
 
   // ── 4. The wiring ────────────────────────────────────────────────────
   const agent = readFileSync(new URL('../agent.ts', import.meta.url), 'utf8');
-  assert.equal(/^import .*$/m.exec(agent)?.[0], "import './src/output-guard.js';", 'the first import of agent.ts');
-  assert.match(readFileSync(new URL('../src/output-guard.ts', import.meta.url), 'utf8'), /^installPiiStdoutFilter\(\);$/m, 'it installs the filter');
+  const install = agent.indexOf('installPiiStdoutFilter();');
+  assert.ok(install > 0 && install < agent.indexOf('\nimport {\n  AutoSubscribe'), 'installed before the SDK imports run anything');
   assert.match(agent, /await session\.start\(\{\s*agent,\s*room: ctx\.room,[\s\S]{0,400}?record: false,/, 'session.start({ record: false })');
   assert.match(agent, /const r = reasonToken\(reason, END_CALL_REASONS, 'llm_end'\);/);
   assert.match(readFileSync(new URL('../src/transfer-flow.ts', import.meta.url), 'utf8'), /const why = reasonToken\(reason, TRANSFER_REASONS, 'caller_asked_for_person'\);/);

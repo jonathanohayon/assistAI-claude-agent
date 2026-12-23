@@ -1,9 +1,12 @@
-// FIRST import, before anything that loads a logger: technical output keeps
-// codes and counts only, here and in every job process (src/output-guard.ts).
-import './src/output-guard.js';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config as loadDotenv } from 'dotenv';
+import { installPiiStdoutFilter } from './src/pii-stdout-filter.js';
+
+// No conversation text in stdout from the LiveKit SDK's own logger (its
+// `lk.pii.*` fields: tool arguments, transcripts). Before anything logs; every
+// job process loads this file too (src/pii-stdout-filter.ts).
+installPiiStdoutFilter();
 
 // Single source of truth: load the project's .env.local from the repo root.
 loadDotenv({
@@ -65,8 +68,6 @@ import { callEndedEvent, callStartedEvent, connectPhasesEvent, originLabel } fro
 import { configLoadedLog } from './src/config-loaded-log.js';
 import { readStoredVoice } from './src/voice-contract.js';
 import { reportUsage, usageCallId } from './src/usage-report.js';
-import { errorFactsMetadata, errorFactsText } from './src/error-facts.js';
-import { chatctxSnapshotMetadata } from './src/console-scrub.js';
 import { classifyRealtimeError, createFatalGate, geminiErrorCode } from './src/realtime-errors.js';
 import { fetchConfig, isFallbackConfig } from './src/config-fetcher.js';
 import { callEndSkipped, callMeConfig } from './src/call-me.js';
@@ -554,21 +555,19 @@ export default defineAgent<ProcessUserData>({
             break;
           case 'error': {
             const errCode = e.error?.code ?? '';
-            // Written: code, type, status, a known sentence (src/error-facts.ts).
-            const facts = errorFactsText(e.error);
-            const factsMetadata = { ...errorFactsMetadata(e.error), provider: 'openai' };
+            const errMsg = e.error?.message ?? 'erreur inconnue';
             const kind = classifyRealtimeError(errCode);
             if (kind === 'fatal') {
               // Non-retryable (bad key, no quota…): report once, end the
               // call. Repeats until teardown are dropped on purpose.
               if (fatalGate(errCode)) {
-                console.error('[realtime_fatal_error]', 'openai', facts);
+                console.error('[realtime_fatal_error]', errCode, errMsg);
                 void remoteLog(
                   'agent',
                   'realtime_fatal_error',
-                  `OpenAI Realtime fatal (${errCode}) — call ended: ${facts}`,
+                  `OpenAI Realtime fatal (${errCode}) — call ended: ${errMsg.slice(0, 200)}`,
                   'error',
-                  { ...factsMetadata, code: errCode },
+                  { code: errCode, rawEvent: event },
                 );
                 fatalClose('openai', `openai_fatal:${errCode}`);
               }
@@ -580,19 +579,19 @@ export default defineAgent<ProcessUserData>({
               void remoteLog(
                 'agent',
                 'realtime_server_warning',
-                `OpenAI bénin (${errCode}) : ${facts}`,
+                `OpenAI bénin (${errCode}) : ${errMsg.slice(0, 200)}`,
                 'warn',
-                factsMetadata,
+                { rawEvent: event },
               );
               break;
             }
-            console.warn('[realtime_server_error]', 'openai', facts);
+            console.warn('[realtime_server_error]', errMsg);
             void remoteLog(
               'agent',
               'realtime_server_error',
-              `OpenAI Realtime error : ${facts}`,
+              `OpenAI Realtime error : ${errMsg.slice(0, 300)}`,
               'error',
-              factsMetadata,
+              { rawEvent: event },
             );
             break;
           }
@@ -646,15 +645,15 @@ export default defineAgent<ProcessUserData>({
       installGrokReplace(sess as never, grokNativeFields.replace);
       sess.on('error', (ev: { error?: { code?: string; message?: string; body?: { code?: string } } }) => {
         const errCode = ev?.error?.code ?? ev?.error?.body?.code ?? '';
+        const errMsg = ev?.error?.message ?? 'unknown error';
         if (errCode && fatalGate(errCode)) {
-          const facts = errorFactsText(ev?.error);
-          console.error('[realtime_fatal_error]', 'xai', errCode, facts);
+          console.error('[realtime_fatal_error]', errCode, errMsg);
           void remoteLog(
             'agent',
             'realtime_fatal_error',
-            `Grok Voice fatal (${errCode}) — call ended: ${facts}`,
+            `Grok Voice fatal (${errCode}) — call ended: ${errMsg.slice(0, 200)}`,
             'error',
-            { ...errorFactsMetadata(ev?.error), code: errCode, provider: 'xai' },
+            { code: errCode, provider: 'xai' },
           );
           fatalClose('xai', `xai_fatal:${errCode}`);
         }
@@ -678,15 +677,15 @@ export default defineAgent<ProcessUserData>({
       // model ends the call once, loudly, instead of a silent line.
       sess.on('error', (ev: { error?: unknown }) => {
         const errCode = geminiErrorCode(ev?.error);
+        const errMsg = (ev?.error as { message?: string } | undefined)?.message ?? 'unknown error';
         if (errCode && fatalGate(errCode)) {
-          const facts = errorFactsText(ev?.error);
-          console.error('[realtime_fatal_error]', 'gemini', errCode, facts);
+          console.error('[realtime_fatal_error]', errCode, errMsg);
           void remoteLog(
             'agent',
             'realtime_fatal_error',
-            `Gemini Live fatal (${errCode}) — call ended: ${facts}`,
+            `Gemini Live fatal (${errCode}) — call ended: ${errMsg.slice(0, 200)}`,
             'error',
-            { ...errorFactsMetadata(ev?.error), code: errCode, provider: 'gemini' },
+            { code: errCode, provider: 'gemini' },
           );
           fatalClose('gemini', `gemini_fatal:${errCode}`);
         }
@@ -1262,13 +1261,11 @@ export default defineAgent<ProcessUserData>({
       const reachLine = clientAgentReachLogLine(reached, cfg.connectorRoute);
       if (reachLine) console.log(reachLine);
       const measured = turnMetrics.turns();
-      // The provider that served the call, after any failover (`engine` is updated by it).
-      const clientAgentMode = clientAgentLead ? 'lead' : clientAgentVoice ? 'voice' : undefined;
-      logTurnLatencies(currentCallId() ?? 'none', measured, { engine: engine.provider, mode: clientAgentMode });
+      logTurnLatencies(currentCallId() ?? 'none', measured);
       for (const line of gptLiveTiming.lines(currentCallId() ?? 'none')) console.log(line);
       const metricsFields = callMetricsFields(measured, {
         // The mode the call was made in, recorded now (old calls keep their meaning).
-        clientAgentMode,
+        clientAgentMode: clientAgentLead ? 'lead' : clientAgentVoice ? 'voice' : undefined,
         latencyMetricsOn: latencyMetricsEnabled(),
       });
       // + the owner recap's "to check" lines (omitted when none).
@@ -2010,15 +2007,14 @@ export default defineAgent<ProcessUserData>({
 
 
     // Snapshot du contexte LLM pour audit/debug dans /dashboard/logs.
-    // Mesure ce qui est envoyé au modèle :
+    // Cet event matérialise ce qui sera EXACTEMENT envoyé à OpenAI :
     //   - systemPrompt : `STATIC_INSTRUCTIONS` (= cfg.instructions assemblé
     //     côté /api/agent/config). Sert de base immutable pour la session.
     //   - perCallContext : `PER_CALL_CONTEXT` (= template avec placeholders
     //     substitués : date, heure, caller_hint_block). Injecté au début
     //     du chatCtx comme system message.
     //   - greetingInstructions : phrase d'accueil littérale.
-    // L'event ne porte que les longueurs, le compte et les noms des tools
-    // (chatctxSnapshotMetadata, src/console-scrub.ts). Une fois par session.
+    // Loggé une seule fois par session — taille typique 8-12kB metadata.
     // T5c "lead" only: the ask_client_agent tool, pointed at clientAgent.url.
     const clientAgentTools =
       clientAgentLead && toolEndpoint
@@ -2069,11 +2065,14 @@ export default defineAgent<ProcessUserData>({
       'chatctx_snapshot',
       `ChatCtx assemblé · system ${STATIC_INSTRUCTIONS.length} chars · per-call ${PER_CALL_CONTEXT.length} chars`,
       'info',
-      chatctxSnapshotMetadata({
+      {
         systemPrompt: STATIC_INSTRUCTIONS,
         perCallContext: PER_CALL_CONTEXT,
         greetingInstructions: cfg.greetingInstructions,
         callerHintBlock,
+        fromNumber: localFromNumber || null,
+        toNumber: toNumber || null,
+        sessionStartedAt: new Date().toISOString(),
         // Tools registrés visibles par le LLM (built-in + knowledge)
         toolsRegistered: [
           ...(cfg.features.calendar !== false
@@ -2092,7 +2091,7 @@ export default defineAgent<ProcessUserData>({
           ...Object.keys(clientAgentTools),
           'end_call',
         ],
-      }),
+      },
     );
 
     // Per-call context goes at the END of the instructions, not in the initial
@@ -2197,9 +2196,9 @@ export default defineAgent<ProcessUserData>({
         void remoteLog(
           'agent',
           'session_start_failed',
-          `session.start() a échoué : ${errorFactsText(e)}`,
+          `session.start() a échoué : ${(e as Error)?.message ?? String(e)}`,
           'error',
-          { ...errorFactsMetadata(e), provider: engine.provider },
+          {},
         );
         await closeSession('start_failed');
         throw e;

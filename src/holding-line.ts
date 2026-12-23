@@ -27,7 +27,6 @@
 import type { AudioFrame } from '@livekit/rtc-node';
 
 import { stallLine } from './agent-webhook.js';
-import { errorFactsText } from './error-facts.js';
 
 export type HoldingLineCallKind = 'all_tts' | 'realtime';
 export type HoldingLineMode = 'tts' | 'model' | 'skip';
@@ -87,7 +86,7 @@ export function makeHoldingLine(deps: HoldingLineDeps): () => (() => void) | nul
         if (cancelled || deps.isClosed()) return;
         deps.say(line, audio);
       })
-      .catch((e) => console.warn(`[client_agent] holding line failed: ${errorFactsText(e)}`));
+      .catch((e) => console.warn(`[client_agent] holding line failed: ${(e as Error).message}`));
     // The answer arrived: a line not started yet is never said; one already
     // playing finishes, and the model's answer, scheduled after it on the
     // same speech queue, follows it (no overlap, no cut-off line).

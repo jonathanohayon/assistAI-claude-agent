@@ -23,7 +23,7 @@ const { remoteLog } = await import('../src/remote-log.js');
 const { postCallEnd, recoveryDumpForLog, reportCallEndNotDelivered } = await import('../src/post-call.js');
 const { callEndedEvent, callStartedEvent, connectPhasesEvent } = await import('../src/call-events.js');
 const { callIdFromRoomName } = await import('../src/session-context.js');
-const { chatctxSnapshotMetadata, maskPhoneLike, safeRoomName } = await import('../src/console-scrub.js');
+const { maskPhoneLike, safeRoomName } = await import('../src/console-scrub.js');
 const { urlOrigin } = await import('../src/brain-mode.js');
 
 const PLANTED_NUMBER = '+15550107731';
@@ -185,29 +185,26 @@ test('call_metrics: fromNumber masked on the console, posted unchanged', async (
   assert.deepEqual(postedEvent('call_metrics')[0]!.body.metadata, metadata);
 });
 
-test('chatctx_snapshot: lengths, counts and tool names only, on the console and in the posted event', async () => {
+test('chatctx_snapshot: ONE console line, sizes and tool names only; posted unchanged', async () => {
   posted = [];
-  const context = {
+  const metadata = {
     systemPrompt: 'mock system prompt',
     perCallContext: `caller ${PLANTED_NUMBER} ${PLANTED_NAME}`,
     greetingInstructions: 'Hello mock',
     callerHintBlock: `hint ${PLANTED_NUMBER}`,
-    toolsRegistered: ['book_appointment', 'end_call', 'not a tool name'],
+    fromNumber: PLANTED_NUMBER,
+    toNumber: BUSINESS,
+    sessionStartedAt: '2026-01-01T00:00:00.000Z',
+    toolsRegistered: ['book_appointment', 'end_call'],
   };
-  const lines = await capture(() => remoteLog('agent', 'chatctx_snapshot', 'ChatCtx assemblé', 'info', chatctxSnapshotMetadata(context)));
-  assert.deepEqual(lines, [
-    `[agent:chatctx_snapshot] system 18 chars · per-call ${context.perCallContext.length} chars · greeting 10 chars · tools 3: book_appointment, end_call, ?`,
-  ]);
-  assert.deepEqual(postedEvent('chatctx_snapshot')[0]!.body.metadata, {
-    systemPromptChars: 18,
-    perCallContextChars: context.perCallContext.length,
-    greetingInstructionsChars: 10,
-    callerHintBlockChars: context.callerHintBlock.length,
-    toolCount: 3,
-    toolsRegistered: ['book_appointment', 'end_call', '?'],
-  });
-  const src = readFileSync(new URL('../agent.ts', import.meta.url), 'utf8');
-  assert.match(src, /'chatctx_snapshot',\s*`[^`]*`,\s*'info',\s*chatctxSnapshotMetadata\(\{/);
+  const lines = await capture(() => remoteLog('agent', 'chatctx_snapshot', 'ChatCtx assemblé', 'info', metadata));
+  assert.equal(lines.length, 1);
+  assert.equal(
+    lines[0],
+    `[agent:chatctx_snapshot] system ${metadata.systemPrompt.length} chars · per-call ${metadata.perCallContext.length} chars · greeting ${metadata.greetingInstructions.length} chars · tools 2: book_appointment, end_call`,
+  );
+  assertNoCallerData(lines[0]!);
+  assert.deepEqual(postedEvent('chatctx_snapshot')[0]!.body.metadata, metadata, 'posted unchanged');
 });
 
 test('webhook_agent line: the URL origin only, never its path or query', () => {
