@@ -18,7 +18,7 @@
  * parameter is sent on the first socket and on every reconnect.
  */
 
-import { REALTIME_CONN_OPTIONS } from './start-deadline.js';
+import { engineConnOptions } from './start-deadline.js';
 
 /** The xAI plugin's own default (`XAI_BASE_URL` in agents-plugin-xai realtime_model.js:8). */
 export const XAI_REALTIME_BASE_URL = 'wss://api.x.ai/v1';
@@ -56,7 +56,7 @@ export function grokModelOptions(
     ...(baseURL ? { baseURL } : {}),
     ...(mapped.turnDetection ? { turnDetection: mapped.turnDetection as never } : {}),
     voice,
-    // Shorter attempts than the SDK's 10 s (src/start-deadline.ts).
-    connOptions: { ...REALTIME_CONN_OPTIONS },
+    // Shorter attempts than the SDK's 10 s, the first one longer (src/start-deadline.ts).
+    connOptions: engineConnOptions(),
   };
 }

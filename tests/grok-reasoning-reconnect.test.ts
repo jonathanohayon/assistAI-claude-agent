@@ -125,8 +125,8 @@ ok('no effort (xAI default "high"): no reasoning on any URL or session.update, a
 
 // ── 3. Byte-identical without an effort ──────────────────────────────────
 const td = { type: 'server_vad', threshold: 0.6 };
-// The connect limits (src/start-deadline.ts), on every Grok call.
-const conn = { connOptions: { timeoutMs: 2_000, maxRetry: 3, retryIntervalMs: 2_000 } };
+// The connect limits (src/start-deadline.ts), on every Grok call: the first connection's own.
+const conn = { connOptions: { maxRetry: 3, retryIntervalMs: 2_000, timeoutMs: 8_000 } };
 assert.deepEqual(grokModelOptions(base, {}, 'eve'), { model: 'grok-voice-mock', voice: 'eve', apiKey: 'test-key', ...conn });
 assert.deepEqual(grokModelOptions(base, { turnDetection: td }, 'rex'), { model: 'grok-voice-mock', voice: 'rex', apiKey: 'test-key', turnDetection: td, ...conn });
 assert.ok(!('baseURL' in grokModelOptions(base, { turnDetection: td }, 'rex')), 'no effort → no baseURL key');

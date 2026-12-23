@@ -9,11 +9,14 @@
  * each shorter (REALTIME_CONN_OPTIONS), and this clock alone bounds the start.
  *
  * The numbers:
- *   - timeoutMs 2 000 per attempt: a handshake is about 4 round trips (0.5 s at
- *     120 ms) and one lost SYN costs 1 s more, so 2 s covers a healthy but
- *     unlucky connection (the SDK default is 10 s).
- *   - ENGINE_START_MS 4 500: two whole attempts (2 000 + 100 + 2 000 = 4 100)
- *     plus the first server event. Then the other engine starts, when there is one.
+ *   - timeoutMs, FIRST attempt 8 000: a slow engine answers late rather than
+ *     never. Cut at 2 s and begun again, one that always needs 3 s never
+ *     connected. The clocks below still bound the caller's wait, and 8 s leaves
+ *     time for one more attempt before the call's end.
+ *   - timeoutMs, every later attempt 2 000 (a reconnection mid-call included): a
+ *     handshake is about 4 round trips (0.5 s at 120 ms) and one lost SYN costs
+ *     1 s more (the SDK default is 10 s).
+ *   - ENGINE_START_MS 4 500: then the other engine starts, when there is one.
  *   - CALL_START_MS 10 500, from the first engine's start: the other engine gets
  *     6 s; with no other engine, the first one keeps trying. Then the call is
  *     over: one recorded sentence (src/refusal-message.ts), under 12 s.
@@ -28,6 +31,26 @@ import { APITimeoutError } from '@livekit/agents';
 
 /** OpenAI Realtime and Grok (the same plugin base). SDK defaults: 10 000 / 3 / 2 000. */
 export const REALTIME_CONN_OPTIONS = Object.freeze({ timeoutMs: 2_000, maxRetry: 3, retryIntervalMs: 2_000 });
+/** The first connection's own limit (see the numbers above). */
+export const FIRST_CONNECT_MS = 8_000;
+
+/**
+ * One engine's connect options, for ONE model (one call, one session): the
+ * plugin reads `timeoutMs` at each attempt, so the first read is the first
+ * connection's. Never spread the result: a copy would freeze the first value.
+ */
+export function engineConnOptions(): { timeoutMs: number; maxRetry: number; retryIntervalMs: number } {
+  let first = true;
+  return {
+    maxRetry: REALTIME_CONN_OPTIONS.maxRetry,
+    retryIntervalMs: REALTIME_CONN_OPTIONS.retryIntervalMs,
+    get timeoutMs() {
+      if (!first) return REALTIME_CONN_OPTIONS.timeoutMs;
+      first = false;
+      return FIRST_CONNECT_MS;
+    },
+  };
+}
 /** The plugin's wait before the first retry (@livekit/agents/dist/types.js:22). */
 export const FIRST_RETRY_MS = 100;
 
