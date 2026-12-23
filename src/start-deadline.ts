@@ -30,7 +30,7 @@
  * does (src/connect-guard.ts): the path a refused connection already takes.
  * Never fires once the engine answered or spoke. Never throws.
  */
-import { APITimeoutError } from '@livekit/agents';
+import { APIError, APITimeoutError } from '@livekit/agents';
 
 import { logConnectAttempts } from './connect-log.js';
 import type { BareModel, Standby } from './standby.js';
@@ -184,15 +184,25 @@ export function createStartDeadline(deps: StartDeadlineDeps) {
           const to = move ? deps.other?.() : { engine, model: (sess as { realtimeModel?: unknown }).realtimeModel };
           const model = to?.model as Partial<BareModel> | undefined;
           if (!to || typeof model?.openBare !== 'function') return false;
-          standby.start(to.engine, () => model.openBare!(), () => {
+          const moveNow = (what: string, slow: boolean) => {
             try {
               if (isConnected() || deps.engineSpoke()) return;
-              if (deps.canMove()) report('not connected and another engine is', true);
+              if (deps.canMove()) report(what, slow);
               else standby.end();
             } catch {
               // never break the session
             }
-          });
+          };
+          const open = () => {
+            const opening = model.openBare!();
+            // Not an answer of the engine: the bare connection itself can't be made
+            // (an SDK change). The call moves now, and the new session connects by itself.
+            opening.catch((e: unknown) => {
+              if (move && !(e instanceof APIError)) moveNow('not connected', false);
+            });
+            return opening;
+          };
+          standby.start(to.engine, open, () => moveNow('not connected and another engine is', true));
           return true;
         };
         const check = (last: boolean) => () => {

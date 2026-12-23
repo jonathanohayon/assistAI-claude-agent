@@ -286,7 +286,7 @@ async function call(o: { first: Name; openai: Engine; xai?: Engine; untilMs: num
   await Promise.race([over, sleep(o.untilMs - at())]);
   const whileRunning = { openai: servers.openai.open(), xai: servers.xai.open() };
   const t1 = Date.now();
-  await close();
+  await Promise.race([close(), sleep(3_000)]);
   const closeMs = Date.now() - t1;
   deadline.stop();
   await sleep(150);
@@ -563,7 +563,16 @@ test('the call is over: every connection is closed, a later one too, and none is
   r.a.resolve(a.s);
   await sleep(5);
   assert.ok(a.calls.includes('terminate'));
-  await assert.rejects(r.h.dial({}, 'xai', () => assert.fail('no attempt')));
+  await assert.rejects(r.h.dial({}, 'xai', () => assert.fail('no attempt')), /the call is over/);
+
+  const h = createStandby(() => {});
+  const late = deferred();
+  void h.dial({}, 'openai', () => late.promise);
+  h.stop(); // while the first engine is still connecting
+  late.resolve(a.s);
+  a.calls.length = 0;
+  await sleep(5);
+  assert.deepEqual(a.calls, ['terminate']);
 });
 
 test('a throw of ours: the plugin connects its own way, and the call still moves', async () => {
@@ -572,28 +581,24 @@ test('a throw of ours: the plugin connects its own way, and the call still moves
   const broken = { ...createStandby(() => {}), dial: () => { throw new Error('mock'); } };
   const Model = withStandby(openai.realtime, 'openai', broken as never);
   const sess = new Model({ apiKey: 'test-openai', model: 'm', baseURL: server.url }).session();
-  await new Promise<void>((r) => sess.on('openai_server_event_received', () => r()));
+  await Promise.race([new Promise<void>((r) => sess.on('openai_server_event_received', () => r())), sleep(1_000)]);
   assert.equal(server.dials.length, 1);
   await sess.close();
   server.close();
 
-  const errors: unknown[] = [];
-  const d = createStartDeadline({
-    canMove: () => true,
-    engineSpoke: () => false,
-    log: () => {},
-    connectLog: () => {},
-    standby: createStandby(() => {}),
-    other: () => {
-      throw new Error('mock');
-    },
-  });
-  const fake = new EventEmitter();
-  fake.on('error', (e: unknown) => errors.push(e));
-  d.watch(fake, 'openai');
-  await sleep(ENGINE_START_MS + 200);
-  assert.equal(errors.length, 1, 'moved at the usual moment');
-  d.stop();
+  const broken2 = { engine: 'xai', model: { openBare: () => Promise.reject(new TypeError('mock')) } };
+  await Promise.all(
+    [() => { throw new Error('mock'); }, () => broken2].map(async (other) => {
+      const errors: unknown[] = [];
+      const d = createStartDeadline({ canMove: () => true, engineSpoke: () => false, log: () => {}, connectLog: () => {}, standby: createStandby(() => {}), other });
+      const fake = new EventEmitter();
+      fake.on('error', (e: unknown) => errors.push(e));
+      d.watch(fake, 'openai');
+      await sleep(ENGINE_START_MS + 200);
+      assert.equal(errors.length, 1, 'moved at the usual moment');
+      d.stop();
+    }),
+  );
 });
 
 test('an engine without our hook (GPT-Live, Gemini) first: the other one takes the call when its connection opens, not when it is already connected', async () => {
@@ -636,6 +641,7 @@ test('an engine without our hook (GPT-Live, Gemini) first: the other one takes t
 function failoverOnly() {
   const steps: string[] = [];
   let spoke = false;
+  let ended = 0;
   const f = createProviderFailover<{ id: string }>({
     initialProvider: 'xai',
     initialModel: { id: 'first' },
@@ -644,6 +650,7 @@ function failoverOnly() {
     hasAgentAudio: () => spoke,
     buildModel: (provider, voiceName) => ({ id: `${provider}:${voiceName}` }),
     buildFirstModel: () => ({ id: 'first again' }),
+    standby: { leave: () => {}, end: () => void ended++ },
     swapModel: (m, provider, back) => steps.push(`${provider} ${m.id} back=${back}`),
     makeRefusalMessage: (p) => ({ observe: () => {}, onRefusal: async () => (steps.push(`sentence ${p}`), 'played'), playout: async () => {} }) as never,
     makeRefusalReporter: () => () => true,
@@ -655,7 +662,7 @@ function failoverOnly() {
     f.onSessionError({ error: inner, source });
     return f.shouldDropError(inner);
   };
-  return { f, steps, fail, speak: () => (spoke = true) };
+  return { f, steps, fail, ended: () => ended, speak: () => (spoke = true) };
 }
 /** The clock's own error, when the second connection opens first. */
 async function slowStartError(): Promise<unknown> {
@@ -687,8 +694,10 @@ test('the way back: once, only to an engine that was slow, never after a sound, 
   a.f.onFatalError('openai', new Error('late'));
   assert.equal(a.steps.length, 2);
   assert.equal(a.f.eligible(), false);
+  assert.equal(a.ended(), 0);
   assert.equal(a.fail(new Error('refused')), false, 'no third move');
   assert.deepEqual(a.steps.slice(2), ['sentence xai']);
+  assert.equal(a.ended(), 1, 'waiting connections closed before the sentence plays');
 
   const refused = failoverOnly();
   refused.fail(new Error('key refused'));
