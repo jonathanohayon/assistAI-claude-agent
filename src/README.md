@@ -34,6 +34,7 @@ ne peut pas extraire proprement sans gros refactor.
 | **`ending-sentences.ts`** | Every sentence said when WE end a call (supplier lost, long silence, maximum duration), fr/en/he. |
 | **`closing-sentence.ts`** | One bounded sentence by the live engine before a silence / maximum-duration hang-up. |
 | **`start-deadline.ts`** | How long a call waits for its engine to connect, and why these numbers. |
+| **`standby.ts`** | A slow start: the second bare connection, who serves, and when the other one is closed. |
 | **`agent-audio.ts`** | What the caller heard: our pre-rendered greeting, or the engine's own voice. |
 
 ## `tools/` (racine du repo)
