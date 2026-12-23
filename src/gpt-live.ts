@@ -134,12 +134,22 @@ export function liveHandOverBlock(cfg: AgentOnlyConfig): string {
   return cfg.transferNumber?.trim() ? LIVE_HAND_OVER_BLOCK.replace(LIVE_BYE_LINE, `${LIVE_TRANSFER_LINE}\n${LIVE_BYE_LINE}`) : LIVE_HAND_OVER_BLOCK;
 }
 
+/**
+ * GPT-Live only: its backend reads the agent's answer a second time and once
+ * took « Je vous conseille la Capsule Compacte… » for no information (asked
+ * « Vous avez une machine à capsules ? »). The other engines read it once,
+ * with MISSING_INFORMATION_RULE alone, and said the machine.
+ */
+export const OFFERED_IS_AN_ANSWER =
+  'That rule is only for a precise detail that is missing (a warranty, a colour, opening hours, a delivery, a promotion): a description of the product without that detail is still missing it. But when the caller asks whether the business has, sells or recommends something, an answer that offers, recommends or describes such a thing IS the information, even with no yes or no: return it whole, with its price. If you hesitate between the two, return the agent\'s answer.';
+
 /** The other half, for the backend model that holds the tools. */
 export const LIVE_BACKEND_AGENT_BLOCK = `──────────────────────────────────────────
 **YOUR PART OF THE CALL**
 You work behind a voice that is speaking with the caller. It hands you the caller's requests.
 - For every question or request about the business, call ask_client_agent with the caller's complete request, then return the agent's answer in the caller's language, with every price, figure, name and question unchanged. Add nothing, except what the next line asks.
 - ${MISSING_INFORMATION_RULE}
+- ${OFFERED_IS_AN_ANSWER}
 - Never answer from your own knowledge and never return an answer without calling ask_client_agent first.
 - If it does not answer, say only that this can't be checked right now.
 - When the caller is ending the call, call end_call and nothing else.
