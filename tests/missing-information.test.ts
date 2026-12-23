@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 import { toolResultText, type ClientAgentResult } from '../src/client-agent.js';
-import { customerAgentOnly, LIVE_HAND_OVER_BLOCK, gptLiveModelOptions, withLiveHandOver } from '../src/gpt-live.js';
+import { customerAgentOnly, LIVE_HAND_OVER_BLOCK, OFFERED_IS_AN_ANSWER, gptLiveModelOptions, withLiveHandOver } from '../src/gpt-live.js';
 import { makeClientAgentTools } from '../tools/client-agent.js';
 
 const RULE =
@@ -41,7 +41,11 @@ for (const [cfg, expected] of [[lead, HEAD + RULE], [reception, RECEPTION]] as c
 // GPT-Live: the same rule for the backend that holds the tool, the same condition.
 const backend = (cfg: object) =>
   (gptLiveModelOptions({ voice: 'marin', instructions: 'Mock rules.', ...cfg }, 'marin', {}) as { responsesOptions: { instructions: string } }).responsesOptions.instructions;
-assert.ok(backend(lead).includes(`- ${RULE}\n`));
+assert.ok(backend(lead).includes(`- ${RULE}\n- ${OFFERED_IS_AN_ANSWER}\n`), 'right after the rule it limits');
+for (const words of ['whether the business has, sells or recommends', 'IS the information', 'If you hesitate between the two, return the agent\'s answer', 'a warranty, a colour, opening hours, a delivery, a promotion']) assert.ok(OFFERED_IS_AN_ANSWER.includes(words), words);
+// The other engines keep the text they were measured with.
+assert.ok(!toolResultText(answered, { takesNoMessage: true }).includes(OFFERED_IS_AN_ANSWER));
+assert.equal(withLiveHandOver('xai', lead, 'Mock rules.'), 'Mock rules.');
 assert.equal(backend(reception), 'Mock rules.');
 assert.match(LIVE_HAND_OVER_BLOCK, /never offer to check or ask again, and never tell the caller about a backend/);
 assert.equal(withLiveHandOver('openai_live', reception, 'Mock rules.'), 'Mock rules.');
