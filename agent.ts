@@ -146,7 +146,6 @@ import {
 import { grokModelOptions } from './src/grok-connection.js';
 import { installConnectGuard } from './src/connect-guard.js';
 import { geminiModelOptions } from './src/gemini-live.js';
-import { installGeminiToolResultGuard, withLateToolResults } from './src/gemini-tool-result.js';
 import { openaiSessionOptions } from './src/openai-session-options.js';
 import { createRefusalMessage } from './src/refusal-message.js';
 import { playPcmInRoom } from './src/refusal-playout.js';
@@ -674,8 +673,6 @@ export default defineAgent<ProcessUserData>({
     // (#11) do not apply to it; TTFA and tokens still come from MetricsCollected.
     const LoggingGeminiModel = withSessionHook(google.realtime.RealtimeModel, (sess) => {
       capturedRtSession = sess;
-      // The plugin must not cut its own tool calls (src/gemini-tool-result.ts).
-      installGeminiToolResultGuard(sess);
       // Same fatal gate as OpenAI (#11): bad key / no billing / unknown
       // model ends the call once, loudly, instead of a silent line.
       sess.on('error', (ev: { error?: unknown }) => {
@@ -1647,10 +1644,7 @@ export default defineAgent<ProcessUserData>({
         }) => {
           if (
             ev.oldState === 'speaking' &&
-            (ev.newState === 'listening' ||
-              ev.newState === 'idle' ||
-              // Gemini: the goodbye is over, this tool's own result is on its way.
-              (engine.provider === 'gemini' && ev.newState === 'thinking'))
+            (ev.newState === 'listening' || ev.newState === 'idle')
           ) {
             session.off(
               voice.AgentSessionEventTypes.AgentStateChanged,
@@ -2136,8 +2130,6 @@ export default defineAgent<ProcessUserData>({
         ...clientAgentTools,
       },
     };
-    // Gemini: an action done after the caller interrupted still reaches the model.
-    agentOptions.tools = withLateToolResults(agentOptions.tools, () => capturedRtSession);
     const agent = new TenantAgent(agentOptions);
     // B: the same agent (instructions with the per-call context, tools,
     // language) on the fallback provider's realtime model.
