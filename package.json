@@ -6,7 +6,7 @@
   "description": "Worker LiveKit/WebRTC pour le salon Prestige — Grok Realtime via plugin OpenAI.",
   "scripts": {
     "dev": "tsx agent.ts dev",
-    "start": "exec node --import tsx agent.ts start",
+    "start": "tsx agent.ts start",
     "typecheck": "tsc --noEmit",
     "test": "for f in tests/*.test.ts; do tsx \"$f\" || exit 1; done",
     "generate:refusal-audio": "tsx scripts/generate-refusal-audio.ts",
