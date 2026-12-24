@@ -136,7 +136,6 @@ import { greetingInstructionsText } from './src/greeting-instructions.js';
 import {
   customerAgentOnly,
   gptLiveModelOptions,
-  withLiveHandOver,
   gptLiveSeedsGreeting,
   initialAgentChatCtx,
   installGreetingOnce,
@@ -2105,8 +2104,7 @@ export default defineAgent<ProcessUserData>({
       withClosingLanguageRule(
         buildSessionInstructions(
           [
-            // GPT-Live, a customer's agent alone: when to hand over to it (src/gpt-live.ts).
-            withLiveHandOver(provider, cfg, STATIC_INSTRUCTIONS),
+            STATIC_INSTRUCTIONS,
             profileInstructions(profile, provider, {
               ...mapCtx,
               voiceGender: servedVoiceGender(provider, servedVoiceName, cfg.voice).gender,
