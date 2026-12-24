@@ -1,12 +1,9 @@
+// FIRST import, before anything that loads a logger: technical output keeps
+// codes and counts only, here and in every job process (src/output-guard.ts).
+import './src/output-guard.js';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config as loadDotenv } from 'dotenv';
-import { installPiiStdoutFilter } from './src/pii-stdout-filter.js';
-
-// No conversation text in stdout from the LiveKit SDK's own logger (its
-// `lk.pii.*` fields: tool arguments, transcripts). Before anything logs; every
-// job process loads this file too (src/pii-stdout-filter.ts).
-installPiiStdoutFilter();
 
 // Single source of truth: load the project's .env.local from the repo root.
 loadDotenv({
@@ -68,6 +65,8 @@ import { callEndedEvent, callStartedEvent, connectPhasesEvent, originLabel } fro
 import { configLoadedLog } from './src/config-loaded-log.js';
 import { readStoredVoice } from './src/voice-contract.js';
 import { reportUsage, usageCallId } from './src/usage-report.js';
+import { errorFactsMetadata, errorFactsText } from './src/error-facts.js';
+import { chatctxSnapshotMetadata } from './src/console-scrub.js';
 import { classifyRealtimeError, createFatalGate, geminiErrorCode } from './src/realtime-errors.js';
 import { fetchConfig, isFallbackConfig } from './src/config-fetcher.js';
 import { callEndSkipped, callMeConfig } from './src/call-me.js';
@@ -127,7 +126,7 @@ import {
 } from './src/client-agent-reach.js';
 import { createCampaignProgressReporter } from './src/campaign-progress.js';
 import { computeCallCostUsd } from './src/pricing.js';
-import { probeRegionsAtStartup } from './src/region-probe.js';
+import { probeRegionsInBackground } from './src/region-probe.js';
 import { enterSession, remoteLog } from './src/remote-log.js';
 import { createProviderRefusalReporter } from './src/provider-refusal.js';
 import { createFailoverOpenaiModel } from './src/failover-openai-model.js';
@@ -148,6 +147,11 @@ import { installConnectGuard } from './src/connect-guard.js';
 import { geminiModelOptions } from './src/gemini-live.js';
 import { openaiSessionOptions } from './src/openai-session-options.js';
 import { createRefusalMessage } from './src/refusal-message.js';
+import { RESUME_INSTRUCTIONS, alreadyGreetedBlock, createAgentAudio, openingAfterFailover } from './src/agent-audio.js';
+import { createClosingSentence, speaksClosingSentence, type ClosingKind } from './src/closing-sentence.js';
+import { endingInstructions, endingText } from './src/ending-sentences.js';
+import { createStartDeadline } from './src/start-deadline.js';
+import { createStandby, withStandby } from './src/standby.js';
 import { playPcmInRoom } from './src/refusal-playout.js';
 import {
   createProviderFailover,
@@ -166,6 +170,7 @@ import {
   wireTurnMetrics,
 } from './src/turn-metrics.js';
 import { extractText, withoutSayTags } from './src/transcript.js';
+import { installNeutralToolErrors } from './src/neutral-tool-errors.js';
 import type {
   ProcessUserData,
   TranscriptEntry,
@@ -208,12 +213,9 @@ export default defineAgent<ProcessUserData>({
     // Probe région : mesure RTT réels depuis le container LK Cloud Agent
     // vers Twilio / LK SFU / OpenAI / Web. Loggé dans /dashboard/logs
     // sous l'event `infra_region_probe` pour corréler env INFRA_* vs réalité.
-    // Best-effort, ne bloque pas le boot si ça foire.
-    try {
-      await probeRegionsAtStartup();
-    } catch (e) {
-      console.warn('[region-probe] failed:', (e as Error).message);
-    }
+    // In the background: awaited, a web app that accepts and never answers held
+    // it 5 s + 5 s, past the SDK's 10 s start limit, and no process could start.
+    probeRegionsInBackground();
   },
 
   entry: async (ctx: JobContext<ProcessUserData>) => {
@@ -467,6 +469,7 @@ export default defineAgent<ProcessUserData>({
     const zombieWatch = createZombieWatch();
     ctx.addShutdownCallback(async () => {
       const { lastEventAgoMs } = zombieWatch.markShutdown();
+      startDeadline.stop();
       const result = await closeWithTimeout(capturedRtSession, 3_000);
       void remoteLog(
         'agent',
@@ -476,34 +479,36 @@ export default defineAgent<ProcessUserData>({
         { result, lastEventAgoMs },
       );
     });
-    // Fires once per call on a non-retryable OpenAI error (src/realtime-errors).
-    const fatalGate = createFatalGate();
-    // B (src/provider-fallback.ts): set once the session exists. A fatal error
-    // from a provider that no longer serves the call (replaced by the
-    // fallback) closes nothing; while a fallback is still possible, the close
-    // waits a short grace so the AgentSession error path can start it.
+    // B (src/provider-fallback.ts): set once the session exists.
     let failover: ProviderFailover | null = null;
-    const FATAL_CLOSE_GRACE_MS = 1_000;
-    const fatalClose = (provider: RealtimeProvider, reason: string): void => {
-      const f = failover;
-      if (f && f.provider() !== provider) {
-        console.warn(`[realtime] fatal from the replaced provider ${provider} ignored (${reason})`);
-        return;
-      }
-      if (f && f.eligible()) {
-        setTimeout(() => {
-          if (!f.fallbackStarted()) void closeSession(reason);
-        }, FATAL_CLOSE_GRACE_MS);
-        return;
-      }
-      void closeSession(reason);
+    // What the caller heard, and whether the ENGINE itself spoke (src/agent-audio.ts).
+    const agentAudio = createAgentAudio();
+    // Bounds the wait for the engine's connection (src/start-deadline.ts).
+    // A slow start: the second connection, and the one of the engine left (src/standby.ts).
+    const standby = createStandby();
+    const startDeadline = createStartDeadline({
+      engineSpoke: agentAudio.engineSpoke,
+      canMove: () => failover?.eligible() ?? false,
+      standby,
+      other: () => failover?.prepare() ?? null,
+      wayBack: () => failover?.wayBack() ?? null,
+      greeted: agentAudio.heard,
+    });
+    // A fatal error (each session has its own createFatalGate, src/realtime-errors):
+    // the other engine takes the call at once, else a recorded sentence, then the
+    // line closes. From a provider the fallback already replaced: nothing.
+    const fatalClose = (provider: RealtimeProvider, reason: string, error: unknown): void => {
+      if (failover) failover.onFatalError(provider, error);
+      else void closeSession(reason);
     };
 
-    const LoggingRealtimeModel = withSessionHook(openai.realtime.RealtimeModel, (sess) => {
+    const LoggingRealtimeModel = withSessionHook(withStandby(openai.realtime, 'openai', standby), (sess) => {
       capturedRtSession = sess;
+      const fatalGate = createFatalGate();
+      startDeadline.watch(sess, 'openai');
       // A connection closed again and again before the agent spoke → one
       // unrecoverable error → the failover (src/connect-guard.ts).
-      installConnectGuard(sess, { engine: 'openai', hasAgentAudio: () => agentProducedAudio });
+      installConnectGuard(sess, { engine: 'openai', hasAgentAudio: agentAudio.engineSpoke });
       sess.on('openai_server_event_received', (event: unknown) => {
         if (zombieWatch.onEvent()) {
           // The job is over but OpenAI is still talking to us: a surviving
@@ -555,21 +560,23 @@ export default defineAgent<ProcessUserData>({
             break;
           case 'error': {
             const errCode = e.error?.code ?? '';
-            const errMsg = e.error?.message ?? 'erreur inconnue';
+            // Written: code, type, status, a known sentence (src/error-facts.ts).
+            const facts = errorFactsText(e.error);
+            const factsMetadata = { ...errorFactsMetadata(e.error), provider: 'openai' };
             const kind = classifyRealtimeError(errCode);
             if (kind === 'fatal') {
               // Non-retryable (bad key, no quota…): report once, end the
               // call. Repeats until teardown are dropped on purpose.
               if (fatalGate(errCode)) {
-                console.error('[realtime_fatal_error]', errCode, errMsg);
+                console.error('[realtime_fatal_error]', 'openai', facts);
                 void remoteLog(
                   'agent',
                   'realtime_fatal_error',
-                  `OpenAI Realtime fatal (${errCode}) — call ended: ${errMsg.slice(0, 200)}`,
+                  `OpenAI Realtime fatal (${errCode}) — call ended: ${facts}`,
                   'error',
-                  { code: errCode, rawEvent: event },
+                  { ...factsMetadata, code: errCode },
                 );
-                fatalClose('openai', `openai_fatal:${errCode}`);
+                fatalClose('openai', `openai_fatal:${errCode}`, { message: e.error?.message, body: e.error });
               }
               break;
             }
@@ -579,19 +586,19 @@ export default defineAgent<ProcessUserData>({
               void remoteLog(
                 'agent',
                 'realtime_server_warning',
-                `OpenAI bénin (${errCode}) : ${errMsg.slice(0, 200)}`,
+                `OpenAI bénin (${errCode}) : ${facts}`,
                 'warn',
-                { rawEvent: event },
+                factsMetadata,
               );
               break;
             }
-            console.warn('[realtime_server_error]', errMsg);
+            console.warn('[realtime_server_error]', 'openai', facts);
             void remoteLog(
               'agent',
               'realtime_server_error',
-              `OpenAI Realtime error : ${errMsg.slice(0, 300)}`,
+              `OpenAI Realtime error : ${facts}`,
               'error',
-              { rawEvent: event },
+              factsMetadata,
             );
             break;
           }
@@ -630,10 +637,12 @@ export default defineAgent<ProcessUserData>({
     });
     // Grok Voice (xAI): OpenAI-compatible Realtime. Session captured for the
     // shutdown close (#14); its error events go through the same fatal gate.
-    const LoggingGrokModel = withSessionHook(xai.realtime.RealtimeModel, (sess) => {
+    const LoggingGrokModel = withSessionHook(withStandby(xai.realtime, 'xai', standby), (sess) => {
       capturedRtSession = sess;
+      const fatalGate = createFatalGate();
+      startDeadline.watch(sess, 'xai');
       // Same reconnect loop as OpenAI's base session: same guard (src/connect-guard.ts).
-      installConnectGuard(sess, { engine: 'xai', hasAgentAudio: () => agentProducedAudio });
+      installConnectGuard(sess, { engine: 'xai', hasAgentAudio: agentAudio.engineSpoke });
       // xAI reasoning.effort (session.update; default "high"). plugin-xai
       // 1.9.5 to 1.12.0 does not send it, so we do, only when the profile says "none".
       // This update reaches the FIRST socket only: the same effort also rides on
@@ -645,17 +654,17 @@ export default defineAgent<ProcessUserData>({
       installGrokReplace(sess as never, grokNativeFields.replace);
       sess.on('error', (ev: { error?: { code?: string; message?: string; body?: { code?: string } } }) => {
         const errCode = ev?.error?.code ?? ev?.error?.body?.code ?? '';
-        const errMsg = ev?.error?.message ?? 'unknown error';
         if (errCode && fatalGate(errCode)) {
-          console.error('[realtime_fatal_error]', errCode, errMsg);
+          const facts = errorFactsText(ev?.error);
+          console.error('[realtime_fatal_error]', 'xai', errCode, facts);
           void remoteLog(
             'agent',
             'realtime_fatal_error',
-            `Grok Voice fatal (${errCode}) — call ended: ${errMsg.slice(0, 200)}`,
+            `Grok Voice fatal (${errCode}) — call ended: ${facts}`,
             'error',
-            { code: errCode, provider: 'xai' },
+            { ...errorFactsMetadata(ev?.error), code: errCode, provider: 'xai' },
           );
-          fatalClose('xai', `xai_fatal:${errCode}`);
+          fatalClose('xai', `xai_fatal:${errCode}`, ev?.error);
         }
       });
     });
@@ -666,6 +675,7 @@ export default defineAgent<ProcessUserData>({
     const GreetOnceGPTLiveModel = withSessionHook(GPTLiveModel, (sess) => {
       installGreetingOnce(sess, greetingOnce);
       installGptLiveTiming(sess, gptLiveTiming);
+      startDeadline.watch(sess, 'openai_live');
     });
 
     // Gemini Live: same capture of the session for the shutdown close (#14).
@@ -673,21 +683,23 @@ export default defineAgent<ProcessUserData>({
     // (#11) do not apply to it; TTFA and tokens still come from MetricsCollected.
     const LoggingGeminiModel = withSessionHook(google.realtime.RealtimeModel, (sess) => {
       capturedRtSession = sess;
+      const fatalGate = createFatalGate();
+      startDeadline.watch(sess, 'gemini');
       // Same fatal gate as OpenAI (#11): bad key / no billing / unknown
       // model ends the call once, loudly, instead of a silent line.
       sess.on('error', (ev: { error?: unknown }) => {
         const errCode = geminiErrorCode(ev?.error);
-        const errMsg = (ev?.error as { message?: string } | undefined)?.message ?? 'unknown error';
         if (errCode && fatalGate(errCode)) {
-          console.error('[realtime_fatal_error]', errCode, errMsg);
+          const facts = errorFactsText(ev?.error);
+          console.error('[realtime_fatal_error]', 'gemini', errCode, facts);
           void remoteLog(
             'agent',
             'realtime_fatal_error',
-            `Gemini Live fatal (${errCode}) — call ended: ${errMsg.slice(0, 200)}`,
+            `Gemini Live fatal (${errCode}) — call ended: ${facts}`,
             'error',
-            { code: errCode, provider: 'gemini' },
+            { ...errorFactsMetadata(ev?.error), code: errCode, provider: 'gemini' },
           );
-          fatalClose('gemini', `gemini_fatal:${errCode}`);
+          fatalClose('gemini', `gemini_fatal:${errCode}`, ev?.error);
         }
       });
     });
@@ -784,6 +796,8 @@ export default defineAgent<ProcessUserData>({
     });
     const rtModel = firstModel.model;
     let servedVoice = firstModel.voice;
+    /** The same model again, for a call that comes back to its first engine. */
+    const rebuildFirstModel = () => buildRealtimeModel(firstModel.provider, firstModel.voice, firstModel.failedOver?.openaiModel);
     if (firstModel.failedOver) {
       realtimeProvider = 'openai';
       engine.provider = 'openai';
@@ -830,12 +844,14 @@ export default defineAgent<ProcessUserData>({
     // A2a: when the provider error is UNRECOVERABLE (the session closes) and
     // comes BEFORE the agent produced any audio, the
     // caller hears a short pre-recorded "temporarily unavailable" message
-    // (assets/refusal/), then the line closes. Never mid-conversation, at
-    // most once, fail-open (src/refusal-message.ts). A2b: the account's owner
-    // or an admin (web's callerIsAccountStaff) hears why instead.
-    let agentProducedAudio = false;
+    // (assets/refusal/), then the line closes. Mid-conversation: a recorded
+    // "a technical problem is ending this call". At most once, and the line
+    // always closes (src/refusal-message.ts). A2b: the account's owner or an
+    // admin (web's callerIsAccountStaff) hears why instead, before any audio.
     session.on(voice.AgentSessionEventTypes.AgentStateChanged, (ev) => {
-      if ((ev as { newState?: string }).newState === 'speaking') agentProducedAudio = true;
+      if ((ev as { newState?: string }).newState === 'speaking') agentAudio.speaking();
+      // The engine is heard: the other connection is closed.
+      if (agentAudio.engineSpoke()) standby.spoke(engine.provider);
     });
     // An owner's mic test only: the page is told which engine speaks
     // (src/test-engine-message.ts). A no-op on every other session.
@@ -867,8 +883,24 @@ export default defineAgent<ProcessUserData>({
         primaryLanguage: cfg.primaryLanguage,
         // A2b: the account's owner / an admin hears WHY (owner variant).
         callerIsAccountStaff: cfg.callerIsAccountStaff,
-        hasAgentAudio: () => agentProducedAudio,
-        play: (pcm) => playPcmInRoom(ctx.room, pcm),
+        hasAgentAudio: agentAudio.heard,
+        callLanguage: () => callerLanguage(),
+        nothingToSay: () => closing || endCall === 'said' || ctx.room.remoteParticipants.size === 0,
+        // A transfer under way does not need the engine: let it finish first.
+        transferInFlight: () =>
+          transferPending() || transferFlow.state().ok === true
+            ? transferFlow.background().then(() => transferFlow.state().ok === true)
+            : null,
+        play: (pcm) => {
+          // After a fatal error flagged recoverable the session still runs:
+          // nothing it is playing (our greeting included) covers the message.
+          try {
+            session.interrupt({ force: true });
+          } catch {
+            // already closed
+          }
+          return playPcmInRoom(ctx.room, pcm);
+        },
         hangup: () => closeSession('provider_refused_message'),
         remoteLog,
       });
@@ -883,31 +915,48 @@ export default defineAgent<ProcessUserData>({
     }
     // The model a failover session runs and the call's records then name.
     const failoverModel = createFailoverOpenaiModel({ storedModel: cfg.model, engineModelFor, remoteLog });
+    const firstEngineModel = engine.model;
     failover = createProviderFailover({
       initialProvider: realtimeProvider,
       initialModel: rtModel as unknown,
       webhookMode,
       gateInstalled: closeGateInstalled,
-      hasAgentAudio: () => agentProducedAudio,
+      hasAgentAudio: agentAudio.engineSpoke,
       // The fallback voice onto OpenAI: the account's (fallbackVoiceFor, the build-fail path's rule too).
       accountVoice: cfg.voice,
       // A failover to OpenAI runs tamara-voice's OpenAI model rule, not the
       // stored legacy default (src/failover-openai-model.ts).
       buildModel: (provider, voiceName) =>
         buildRealtimeModel(provider, voiceName, provider === 'openai' ? failoverModel.openaiModel() : undefined) as unknown,
-      swapModel: (model, provider) => {
-        // Nothing has played yet: cancel the failed provider's pending
-        // greeting so the old activity drains at once, then hand over.
-        try {
-          const pending = session.interrupt({ force: true }) as unknown as { await?: Promise<unknown> };
-          void pending?.await?.catch(() => {});
-        } catch {
-          // nothing to interrupt
-        }
-        session.updateAgent(fallbackAgent(model as typeof rtModel, provider));
+      buildFirstModel: () => rebuildFirstModel() as unknown,
+      mayMove: startDeadline.mayMove,
+      standby,
+      swapModel: (model, provider, back) => {
+        const swap = () => {
+          // The engine has not spoken: cancel the failed provider's pending
+          // greeting so the old activity drains at once, then hand over. The
+          // pre-rendered greeting is not the engine's: it plays to its end.
+          if (!agentAudio.openerPlaying()) {
+            try {
+              const pending = session.interrupt({ force: true }) as unknown as { await?: Promise<unknown> };
+              void pending?.await?.catch(() => {});
+            } catch {
+              // nothing to interrupt
+            }
+          }
+          session.updateAgent(fallbackAgent(model as typeof rtModel, provider, back));
+        };
+        // Before session.start() has returned, updateAgent would not start the
+        // new agent (AgentSession.updateAgent returns early): done right after.
+        if (sessionReadyAtMs === null) pendingSwap = swap;
+        else swap();
         engine.provider = provider;
-        engine.model = failoverModel.engineModel(provider);
-        logSessionVoice(`[voice] provider=${provider} voice=${logSafe(fallbackVoiceFor(provider, cfg.voice))} source=fallback`);
+        engine.model = back ? firstEngineModel : failoverModel.engineModel(provider);
+        logSessionVoice(
+          back
+            ? `[voice] provider=${provider} voice=${logSafe(servedVoice)} source=first_engine`
+            : `[voice] provider=${provider} voice=${logSafe(fallbackVoiceFor(provider, cfg.voice))} source=fallback`,
+        );
       },
       makeRefusalMessage,
       makeRefusalReporter: (provider) => createProviderRefusalReporter({ provider, remoteLog }),
@@ -999,9 +1048,13 @@ export default defineAgent<ProcessUserData>({
             }),
           )
         : null;
-    session.once(voice.AgentSessionEventTypes.Close, () => {
+    session.once(voice.AgentSessionEventTypes.Close, (ev) => {
       voiceSessionClosed = true;
       clientAgentVoiceQueue?.stop();
+      // The SDK gave the session up on an error: it never closes the ROOM, so
+      // the caller would stay on an open silent line. No-op when the error path
+      // above already took care of it.
+      if ((ev as { reason?: string }).reason === 'error' && !closing) void activeFailover.lineLost();
     });
     // The caller stopped speaking: its final transcript is on its way.
     session.on(voice.AgentSessionEventTypes.UserStateChanged, (ev) => {
@@ -1261,11 +1314,13 @@ export default defineAgent<ProcessUserData>({
       const reachLine = clientAgentReachLogLine(reached, cfg.connectorRoute);
       if (reachLine) console.log(reachLine);
       const measured = turnMetrics.turns();
-      logTurnLatencies(currentCallId() ?? 'none', measured);
+      // The provider that served the call, after any failover (`engine` is updated by it).
+      const clientAgentMode = clientAgentLead ? 'lead' : clientAgentVoice ? 'voice' : undefined;
+      logTurnLatencies(currentCallId() ?? 'none', measured, { engine: engine.provider, mode: clientAgentMode });
       for (const line of gptLiveTiming.lines(currentCallId() ?? 'none')) console.log(line);
       const metricsFields = callMetricsFields(measured, {
         // The mode the call was made in, recorded now (old calls keep their meaning).
-        clientAgentMode: clientAgentLead ? 'lead' : clientAgentVoice ? 'voice' : undefined,
+        clientAgentMode,
         latencyMetricsOn: latencyMetricsEnabled(),
       });
       // + the owner recap's "to check" lines (omitted when none).
@@ -1303,6 +1358,10 @@ export default defineAgent<ProcessUserData>({
     // on ne compte PAS de silence — sinon un long monologue (ex. argumentaire de
     // vente > SILENCE_HANGUP_MS) déclenchait un auto_hangup en plein milieu.
     let agentState = 'initializing';
+    // end_call: 'requested' while the goodbye plays, 'said' once it has.
+    let endCall: 'none' | 'requested' | 'said' = 'none';
+    /** A failover decided before session.start() returned (swapModel). */
+    let pendingSwap: (() => void) | null = null;
     const resetActivity = () => {
       lastActivity = Date.now();
     };
@@ -1493,11 +1552,17 @@ export default defineAgent<ProcessUserData>({
     }
 
     // Reset on any activity that means "the call is alive".
-    session.on(voice.AgentSessionEventTypes.UserInputTranscribed, resetActivity);
+    session.on(voice.AgentSessionEventTypes.UserInputTranscribed, (ev) => {
+      resetActivity();
+      if ((ev as { transcript?: string }).transcript?.trim()) closingSentence.callerSpoke();
+    });
     session.on(voice.AgentSessionEventTypes.UserStateChanged, (ev) => {
       const next = (ev as { newState?: string }).newState;
       const old = (ev as { oldState?: string }).oldState;
-      if (next === 'speaking') resetActivity();
+      if (next === 'speaking') {
+        resetActivity();
+        closingSentence.callerSpoke();
+      }
       // User just finished speaking → start the responsiveness timer.
       if (old === 'speaking' && (next === 'listening' || next === 'away')) {
         lastUserDoneAtMs = Date.now();
@@ -1506,6 +1571,7 @@ export default defineAgent<ProcessUserData>({
     session.on(voice.AgentSessionEventTypes.AgentStateChanged, (ev) => {
       const next = (ev as { newState?: string }).newState;
       if (next) agentState = next;
+      if (next === 'speaking') closingSentence.agentSpeaking();
       // 'listening' is the idle state where we WANT to count silence — only
       // reset on 'speaking' / 'thinking' / 'initializing' which represent
       // active processing.
@@ -1527,15 +1593,53 @@ export default defineAgent<ProcessUserData>({
     // (no closing line: the browser shows the end); every other call keeps
     // the profile's cap.
     const maxDurationMs = sessionMaxDurationMs(sessionMapped.maxDurationMs, voiceTest);
+    // One sentence by the live engine before these two hang-ups (src/closing-sentence.ts).
+    const closingSentence = createClosingSentence({
+      say: async (kind) => {
+        // External-brain mode with a TTS: the TTS is the call's voice.
+        if (webhookMode && getTtsEngine()) return speakVerbatim(endingText(kind, callerLanguage()));
+        return session.generateReply({ instructions: endingInstructions(kind, callerLanguage()) }).waitForPlayout();
+      },
+      close: (reason) => closeSession(reason),
+      trailingMs: END_CALL_TRAILING_MS,
+    });
+    const hangUpAfterSentence = (kind: ClosingKind, reason: string): void => {
+      if (!speaksClosingSentence(origin.kind, voiceTest)) {
+        void closeSession(reason);
+        return;
+      }
+      // The agent always speaks first: not one sound by now is an engine that
+      // connected and never spoke. It is not asked for the sentence: the other
+      // engine takes the call, else the recorded one, then the line closes.
+      if (kind === 'silence' && !agentAudio.heard()) {
+        resetActivity();
+        activeFailover.onFatalError(activeFailover.provider(), new Error('connected and never spoke'));
+        return;
+      }
+      if (kind === 'max_duration') {
+        try {
+          session.interrupt(); // a long answer would hold the sentence back
+        } catch {
+          // nothing to interrupt
+        }
+      }
+      closingSentence.start(kind, reason);
+    };
+    const transferPending = (): boolean => {
+      const t = transferFlow.state();
+      return t.attempted && t.ok === undefined;
+    };
     const silenceWatcher = setInterval(() => {
-      if (closing) return;
+      if (closing || closingSentence.active()) return;
+      // end_call closes the line itself (8.6 s at most); a transfer is bounded
+      // too (src/transfer-flow.ts): neither is talked over or cut.
+      if (endCall !== 'none' || transferPending()) return;
       // Hard-cap durée d'appel : au-delà de MAX_CALL_DURATION_MS, c'est
       // presque toujours une ligne zombie (SIP pas raccroché, boucle LLM)
       // qui facture Twilio + OpenAI pour rien. Même chemin de fermeture
       // que le silence, quel que soit l'état de l'agent.
       if (maxDurationReached(Date.now() - sessionStartedAt, maxDurationMs)) {
-        clearInterval(silenceWatcher);
-        void closeSession('max_duration');
+        hangUpAfterSentence('max_duration', 'max_duration');
         return;
       }
       // Grace period at the start: don't hang up just because the customer
@@ -1548,8 +1652,7 @@ export default defineAgent<ProcessUserData>({
         return;
       }
       if (Date.now() - lastActivity > sessionMapped.idleHangupMs) {
-        clearInterval(silenceWatcher);
-        void closeSession(`silence_${sessionMapped.idleHangupMs}ms`);
+        hangUpAfterSentence('silence', `silence_${sessionMapped.idleHangupMs}ms`);
       }
     }, 2_000);
 
@@ -1573,6 +1676,7 @@ export default defineAgent<ProcessUserData>({
         const done = () => {
           clearTimeout(cap);
           session.off(voice.AgentSessionEventTypes.AgentStateChanged, onState);
+          session.off(voice.AgentSessionEventTypes.Close, done);
           resolve();
         };
         const onState = (ev: { newState?: string }) => {
@@ -1581,6 +1685,8 @@ export default defineAgent<ProcessUserData>({
         };
         const cap = setTimeout(done, capMs);
         session.on(voice.AgentSessionEventTypes.AgentStateChanged, onState);
+        // The engine is gone: no announcement will come.
+        session.once(voice.AgentSessionEventTypes.Close, done);
       });
     const transferFlow = makeTransferFlow({
       canTransfer,
@@ -1609,6 +1715,7 @@ export default defineAgent<ProcessUserData>({
       ...END_CALL_SPEC,
       execute: async ({ reason }) => {
         logToolCall('end_call', { reason });
+        endCall = 'requested';
         // A closed token (src/tool-log.ts reasonToken): the model's free text never reaches auto_hangup.
         const r = reasonToken(reason, END_CALL_REASONS, 'llm_end');
         // Don't close immediately — the LLM emits the tool call AT THE
@@ -1623,6 +1730,7 @@ export default defineAgent<ProcessUserData>({
         const finish = (cause: string) => {
           if (closed) return;
           closed = true;
+          if (cause === 'speech_done') endCall = 'said';
           if (hardCapTimer !== undefined) clearTimeout(hardCapTimer);
           // Le résultat du tool est réinjecté au LLM, qui génère une réponse
           // de suivi → l'agent redit "au revoir" une fois de trop avant la
@@ -1712,6 +1820,7 @@ export default defineAgent<ProcessUserData>({
     // generates its reply, and inject a system message that forces the
     // language for THIS upcoming response. The model can't sandbag a
     // fresh system instruction the same way it sandbags the system prompt.
+    let openerText = '';
     class TenantAgent extends voice.Agent {
       private lastUserLang: 'he' | 'lat' | null = null;
 
@@ -1740,13 +1849,30 @@ export default defineAgent<ProcessUserData>({
         // opening line, so the tenant's opener is not played there either.
         // A superseded agent greets nobody (the fallback agent's own onEnter
         // runs the opener step).
-        const openerStep = await runPrerenderedOpenerStep({
+        // A fallback agent whose caller already heard the pre-rendered greeting
+        // does not greet a second time (src/agent-audio.ts).
+        if (activeFailover.fallbackStarted()) {
+          const opening = startDeadline.opening() ?? openingAfterFailover(agentAudio.sinceOpenerMs());
+          if (opening === 'listen') return startDeadline.listening();
+          if (opening === 'resume') {
+            await this.session.generateReply({ instructions: RESUME_INSTRUCTIONS });
+            return;
+          }
+        }
+        // While the call may still go back to the first engine, this one greets
+        // by itself: the recorded greeting would be a second voice.
+        const openerStep = startDeadline.mayReturn() ? 'model' : await runPrerenderedOpenerStep({
           provider: () => activeFailover.provider(),
           clientAgentVoice,
           openerPromise,
           superseded: () => this.superseded(),
           session: this.session,
           toAudio: pcmToFrameStream,
+          onOpener: (step, text) => {
+            openerText = text;
+            if (step === 'started') agentAudio.openerStarted();
+            else agentAudio.openerEnded();
+          },
           onPlayError: (e) => {
             void remoteLog(
               'agent',
@@ -1781,7 +1907,14 @@ export default defineAgent<ProcessUserData>({
             greetingSource = 'webhook';
             return;
           }
-          // No answer → the model greeting below, as in the legacy mode.
+          // No answer: the account's greeting by the voice that will say the
+          // answers, not by the realtime model's own (two voices in one call).
+          // No TTS or no greeting text → the model greeting below.
+          if (this.superseded()) return;
+          if (customGreeting && getTtsEngine()) {
+            await speakVerbatim(customGreeting);
+            return;
+          }
         } else if (webhookMode && agentWebhook) {
           const opening = await callAgentWebhook(agentWebhook, {
             roomName: ctx.room.name ?? 'call',
@@ -2007,14 +2140,15 @@ export default defineAgent<ProcessUserData>({
 
 
     // Snapshot du contexte LLM pour audit/debug dans /dashboard/logs.
-    // Cet event matérialise ce qui sera EXACTEMENT envoyé à OpenAI :
+    // Mesure ce qui est envoyé au modèle :
     //   - systemPrompt : `STATIC_INSTRUCTIONS` (= cfg.instructions assemblé
     //     côté /api/agent/config). Sert de base immutable pour la session.
     //   - perCallContext : `PER_CALL_CONTEXT` (= template avec placeholders
     //     substitués : date, heure, caller_hint_block). Injecté au début
     //     du chatCtx comme system message.
     //   - greetingInstructions : phrase d'accueil littérale.
-    // Loggé une seule fois par session — taille typique 8-12kB metadata.
+    // L'event ne porte que les longueurs, le compte et les noms des tools
+    // (chatctxSnapshotMetadata, src/console-scrub.ts). Une fois par session.
     // T5c "lead" only: the ask_client_agent tool, pointed at clientAgent.url.
     const clientAgentTools =
       clientAgentLead && toolEndpoint
@@ -2059,20 +2193,20 @@ export default defineAgent<ProcessUserData>({
             }),
           })
         : {};
+    // A call answered only for the customer's agent: the SDK's own tool error
+    // messages never reach the model (src/neutral-tool-errors.ts).
+    if (customerAgentOnly(cfg)) installNeutralToolErrors(session);
 
     void remoteLog(
       'agent',
       'chatctx_snapshot',
       `ChatCtx assemblé · system ${STATIC_INSTRUCTIONS.length} chars · per-call ${PER_CALL_CONTEXT.length} chars`,
       'info',
-      {
+      chatctxSnapshotMetadata({
         systemPrompt: STATIC_INSTRUCTIONS,
         perCallContext: PER_CALL_CONTEXT,
         greetingInstructions: cfg.greetingInstructions,
         callerHintBlock,
-        fromNumber: localFromNumber || null,
-        toNumber: toNumber || null,
-        sessionStartedAt: new Date().toISOString(),
         // Tools registrés visibles par le LLM (built-in + knowledge)
         toolsRegistered: [
           ...(cfg.features.calendar !== false
@@ -2091,7 +2225,7 @@ export default defineAgent<ProcessUserData>({
           ...Object.keys(clientAgentTools),
           'end_call',
         ],
-      },
+      }),
     );
 
     // Per-call context goes at the END of the instructions, not in the initial
@@ -2117,10 +2251,12 @@ export default defineAgent<ProcessUserData>({
           PER_CALL_CONTEXT,
         ),
       );
+    // Empty, except on GPT-Live with a seeded greeting (src/gpt-live.ts).
+    const firstChatCtx = () =>
+      greetingSeeded ? initialAgentChatCtx(realtimeProvider, customGreeting, clientAgentVoice) : llm.ChatContext.empty();
     const agentOptions = {
       instructions: sessionInstructionsWith(realtimeProvider, servedVoice),
-      // Empty, except on GPT-Live with a seeded greeting (src/gpt-live.ts).
-      chatCtx: greetingSeeded ? initialAgentChatCtx(realtimeProvider, customGreeting, clientAgentVoice) : llm.ChatContext.empty(),
+      chatCtx: firstChatCtx(),
       tools: {
         ...calendarTools,
         ...ordersTools,
@@ -2136,11 +2272,14 @@ export default defineAgent<ProcessUserData>({
     // The fallback's voice-profile block is built for the fallback engine and
     // its default voice (pace, holding wording + gender; a Grok call's
     // pronunciations come back as prompt lines, since `replace` stays on Grok).
-    const fallbackAgent = (model: typeof rtModel, provider: RealtimeProvider): TenantAgent =>
+    // Back on the first engine: its own voice, and the greeting GPT-Live starts with.
+    const fallbackAgent = (model: typeof rtModel, provider: RealtimeProvider, back: boolean): TenantAgent =>
       new TenantAgent({
         ...fallbackAgentOptions(agentOptions, model),
-        instructions: sessionInstructionsWith(provider, fallbackVoiceFor(provider, cfg.voice)),
-        chatCtx: llm.ChatContext.empty(),
+        instructions:
+          sessionInstructionsWith(provider, back ? servedVoice : fallbackVoiceFor(provider, cfg.voice)) +
+          (agentAudio.heard() ? `\n\n${alreadyGreetedBlock(openerText)}` : ''),
+        chatCtx: back && !agentAudio.heard() ? firstChatCtx() : llm.ChatContext.empty(),
       });
 
     // Wait until the session actually emits Close (caller hung up OR we
@@ -2196,10 +2335,12 @@ export default defineAgent<ProcessUserData>({
         void remoteLog(
           'agent',
           'session_start_failed',
-          `session.start() a échoué : ${(e as Error)?.message ?? String(e)}`,
+          `session.start() a échoué : ${errorFactsText(e)}`,
           'error',
-          {},
+          { ...errorFactsMetadata(e), provider: engine.provider },
         );
+        // A recorded sentence first, unless the caller is already gone.
+        await activeFailover.lineLost();
         await closeSession('start_failed');
         throw e;
       }
@@ -2210,9 +2351,11 @@ export default defineAgent<ProcessUserData>({
       // first 'speaking' transition is the greeting latency.
       sessionReadyAtMs = Date.now();
       tSessionStarted = sessionReadyAtMs;
+      (pendingSwap as (() => void) | null)?.();
       await sessionClosed;
     } finally {
       clearInterval(silenceWatcher);
+      startDeadline.stop();
       // Ship enriched latency metrics. Pulls from BOTH:
       //   - Native LiveKit MetricsCollected events (TTFA = ttftMs canonique
       //     côté Realtime, EOU + transcription, cache hit ratio)
