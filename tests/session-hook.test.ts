@@ -78,7 +78,9 @@ for (const [name, Base] of engines) {
     'xai.realtime.RealtimeModel',
     'google.realtime.RealtimeModel',
   ]) {
-    assert.ok(src.includes(`withSessionHook(${base},`), `agent.ts wraps ${base} with withSessionHook`);
+    // OpenAI and Grok go through src/standby.ts, which forwards the options too (tests/start-standby.test.ts).
+    const wrapped = `withSessionHook(withStandby(${base.replace('.RealtimeModel', '')},`;
+    assert.ok(src.includes(`withSessionHook(${base},`) || src.includes(wrapped), `agent.ts wraps ${base} with withSessionHook`);
   }
   assert.ok(!/super\.session\(\s*\)/.test(src), 'agent.ts has no argument-less super.session()');
   assert.ok(!/override\s+session\(\s*\)/.test(src), 'agent.ts has no argument-less session() override');

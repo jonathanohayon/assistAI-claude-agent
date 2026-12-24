@@ -239,26 +239,25 @@ test('a missing owner file → the NEUTRAL file plays (never silence), one log l
   }
 });
 
-test('an owner file AND the neutral one missing → today ending (failed), no throw', async () => {
+test('an owner file AND the neutral one missing → failed, the line still closes, no throw', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'refowner-'));
   try {
     const h = harness({ provider: 'xai', primaryLanguage: 'fr', staff: true, load: (f) => loadRefusalAudioFile(f, dir) });
     assert.equal(await h.msg.onRefusal(), 'failed');
-    assert.deepEqual(h.steps, []);
+    assert.deepEqual(h.steps, ['hangup']);
     assert.deepEqual(h.calls, []);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('never after the agent spoke, staff or not', async () => {
+test('after the agent spoke: the midcall recording, never an owner one, staff or not', async () => {
   for (const staff of [true, false]) {
     const h = harness({ provider: 'openai', primaryLanguage: 'fr', staff, agentSpoke: true });
     const w = wired(h);
     w.onError(sessionError(credits(), false));
     await w.settle();
-    assert.deepEqual(h.steps, []);
-    assert.deepEqual(h.calls, []);
+    assert.deepEqual(h.steps, ['load:midcall.fr.wav', 'play:480', 'hangup']);
   }
 });
 
