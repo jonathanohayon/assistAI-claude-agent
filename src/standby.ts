@@ -285,6 +285,11 @@ export function createStandby(log: (line: string) => void = (l) => console.log(l
         then();
       };
     },
+    /** A connection to this engine waits, open or still opening. */
+    waits(engine: string): boolean {
+      const line = kept.get(engine);
+      return !!line && line.failure === undefined && (!line.socket || line.socket.readyState === OPEN);
+    },
     isOpen: (engine: string) => kept.get(engine)?.socket?.readyState === OPEN,
     /** The engine refused the waiting connection, and would refuse the next one. */
     refused: (engine: string) => (kept.get(engine)?.failure as { retryable?: boolean } | undefined)?.retryable === false,

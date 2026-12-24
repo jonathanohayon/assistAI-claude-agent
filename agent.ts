@@ -492,6 +492,7 @@ export default defineAgent<ProcessUserData>({
       standby,
       other: () => failover?.prepare() ?? null,
       wayBack: () => failover?.wayBack() ?? null,
+      greeted: agentAudio.heard,
     });
     // A fatal error (each session has its own createFatalGate, src/realtime-errors):
     // the other engine takes the call at once, else a recorded sentence, then the
@@ -1851,14 +1852,16 @@ export default defineAgent<ProcessUserData>({
         // A fallback agent whose caller already heard the pre-rendered greeting
         // does not greet a second time (src/agent-audio.ts).
         if (activeFailover.fallbackStarted()) {
-          const opening = openingAfterFailover(agentAudio.sinceOpenerMs());
-          if (opening === 'listen') return;
+          const opening = startDeadline.opening() ?? openingAfterFailover(agentAudio.sinceOpenerMs());
+          if (opening === 'listen') return startDeadline.listening();
           if (opening === 'resume') {
             await this.session.generateReply({ instructions: RESUME_INSTRUCTIONS });
             return;
           }
         }
-        const openerStep = await runPrerenderedOpenerStep({
+        // While the call may still go back to the first engine, this one greets
+        // by itself: the recorded greeting would be a second voice.
+        const openerStep = startDeadline.mayReturn() ? 'model' : await runPrerenderedOpenerStep({
           provider: () => activeFailover.provider(),
           clientAgentVoice,
           openerPromise,

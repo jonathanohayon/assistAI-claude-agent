@@ -25,6 +25,11 @@
  *   - ENGINE_START_MS again, from the moment the second engine is asked to speak:
  *     still not heard and no tool begun, the call goes back to the first engine
  *     if its connection is open, or as soon as it opens.
+ *   - a recorded greeting was heard: the second engine isn't asked to speak, it
+ *     listens. Not heard and no tool begun, the call goes back as soon as the
+ *     first engine's connection is open; if a turn of the caller has ended, only
+ *     ENGINE_START_MS after its end. The first engine gets the caller's audio
+ *     since the greeting (src/caller-audio.ts) and answers it.
  *   - after a cut, not bounded by this clock: a second connection to the same
  *     engine is opened beside the first at ENGINE_START_MS (src/standby.ts), and
  *     the first to open serves. A service that never answers again is given up
@@ -37,6 +42,7 @@
  */
 import { APIError, APITimeoutError } from '@livekit/agents';
 
+import { createCallerAudio, type AudioSession } from './caller-audio.js';
 import { logConnectAttempts } from './connect-log.js';
 import type { BareModel, Standby } from './standby.js';
 
@@ -136,6 +142,10 @@ export interface StartDeadlineDeps {
   other?: () => { engine: string; model: unknown } | null;
   /** The first engine, while the call may still go back to it (src/provider-fallback.ts `wayBack`). */
   wayBack?: () => string | null;
+  /** True once the caller heard the recorded greeting. */
+  greeted?: () => boolean;
+  /** Default: its own (src/caller-audio.ts). */
+  callerAudio?: ReturnType<typeof createCallerAudio>;
   log?: (line: string) => void;
   /** One line per connection attempt (src/connect-log.ts); default: the console. */
   connectLog?: (line: string) => void;
@@ -152,9 +162,39 @@ export function createStartDeadline(deps: StartDeadlineDeps) {
   let expired = false;
   /** The clock of the engine asked to speak: the first event doesn't stop it. */
   let mute: ReturnType<typeof setTimeout> | undefined;
+  /** The clock of the engine that listens, from the end of a caller's turn. */
+  let turn: ReturnType<typeof setTimeout> | undefined;
+  /** The serving engine begins to listen, after a recorded greeting. */
+  let listen: (() => void) | null = null;
+  /** The call goes back to the first engine after a recorded greeting. */
+  let returning: { turnEnded: boolean } | null = null;
+  let opening: 'listen' | 'resume' | null = null;
+  const callerAudio = deps.callerAudio ?? createCallerAudio();
   const stop = () => {
     for (const t of timers) clearTimeout(t);
     timers = [];
+  };
+  /** The first engine, while the call may go back to it and its connection waits. */
+  const mayReturn = (): string | null => {
+    try {
+      const first = deps.wayBack?.() ?? null;
+      return first && deps.standby?.waits(first) ? first : null;
+    } catch {
+      return null;
+    }
+  };
+  /** Keeps the caller's audio, or gives it to the engine that takes the call back. */
+  const followAudio = (sess: AudioSession, engine: string, first: boolean) => {
+    const back = returning;
+    returning = null;
+    if (back) {
+      opening = back.turnEnded ? 'resume' : 'listen';
+      if (callerAudio.giveTo(sess, !back.turnEnded)) opening = 'listen';
+    } else if (first ? engine === 'openai' : deps.greeted?.() && mayReturn()) {
+      // First: only OpenAI plays the recorded greeting. What is said right after
+      // it still goes to that session. Nothing is kept once it is connected.
+      callerAudio.keepFrom(sess);
+    } else callerAudio.drop();
   };
   /**
    * The engine that took the call from a slow one, asked to speak and mute:
@@ -164,35 +204,85 @@ export function createStartDeadline(deps: StartDeadlineDeps) {
   const watchMute = (sess: EmitterSession, engine: string) => {
     let asked = false;
     let settled = false;
+    let listening = false;
+    let talking = false;
+    let turnEndedAt = 0;
     sess.on('openai_server_event_received', (ev) => {
       const e = ev as { type?: string; item?: { type?: string } } | undefined;
-      if (/^response\.(output_)?audio\.delta$/.test(e?.type ?? '') || e?.type?.startsWith('response.function_call_arguments.') || e?.item?.type === 'function_call') settled = true;
+      if (/^response\.(output_)?audio\.delta$/.test(e?.type ?? '') || e?.type?.startsWith('response.function_call_arguments.') || e?.item?.type === 'function_call') {
+        settled = true;
+        callerAudio.drop();
+      } else if (e?.type === 'input_audio_buffer.speech_started') {
+        talking = true;
+      } else if (e?.type === 'input_audio_buffer.speech_stopped') {
+        talking = false;
+        turnEndedAt = Date.now();
+        hear();
+      }
     });
-    const goBack = () => {
+    const goBack = (what = 'asked to speak and mute') => {
       try {
         if (settled || deps.engineSpoke() || !deps.wayBack?.()) return;
         settled = true;
-        log(`[realtime] start_deadline engine=${engine}: connected, asked to speak and mute, back to the first engine`);
-        const error = new APITimeoutError({ message: 'the engine was asked to speak and stayed mute', options: { retryable: false } });
+        if (listening) returning = { turnEnded: turnEndedAt > 0 };
+        log(`[realtime] start_deadline engine=${engine}: connected, ${what}, back to the first engine`);
+        const error = new APITimeoutError({ message: `the engine was connected, ${what}`, options: { retryable: false } });
         sess.emit('error', { type: 'realtime_model_error', timestamp: Date.now(), label: engine, error, recoverable: false });
       } catch {
         // never break the session
       }
     };
+    /** After a recorded greeting: back if the first engine is open, and any turn has had its answer's time. */
+    const hear = () => {
+      try {
+        clearTimeout(turn);
+        const first = deps.wayBack?.();
+        if (!listening || (talking && turnEndedAt) || !first || !deps.standby?.isOpen(first)) return;
+        const left = turnEndedAt ? turnEndedAt + ENGINE_START_MS - Date.now() : 0;
+        if (left > 0) turn = setTimeout(hear, left);
+        else goBack('listening and silent');
+      } catch {
+        // never break the session
+      }
+    };
+    listen = () => {
+      const first = deps.wayBack?.();
+      if (asked || settled || !first) return;
+      listening = true;
+      // Later: never from inside a session that is starting.
+      turn = setTimeout(() => deps.standby?.whenOpen(first, hear), 0);
+    };
     sess.on('openai_client_event_queued', (ev) => {
       if (asked || (ev as { type?: string } | undefined)?.type !== 'response.create' || !deps.wayBack?.()) return;
       asked = true;
+      listening = false; // the clock below, alone
+      callerAudio.drop();
       mute = setTimeout(() => {
         const first = deps.wayBack?.();
-        if (first) deps.standby?.whenOpen(first, goBack);
+        if (first) deps.standby?.whenOpen(first, () => goBack());
       }, ENGINE_START_MS);
     });
   };
   return {
+    /** The first engine, while the call may go back to it: the serving one then greets by itself, no recorded greeting. */
+    mayReturn,
+    /** The serving engine is not asked to speak: the caller has just heard the recorded greeting. */
+    listening: (): void => {
+      try {
+        listen?.();
+      } catch {
+        // it is waited for, as without this
+      }
+    },
+    /** How the engine that took the call back opens; null: the usual choice (src/agent-audio.ts). */
+    opening: () => opening,
     /** The call is over: no clock, no waiting connection. */
     stop: () => {
       stop();
       clearTimeout(mute);
+      clearTimeout(turn);
+      listen = null;
+      callerAudio.drop();
       deps.standby?.stop();
     },
     /** May the call move to this engine now? Past the limit: only onto a connection already open. */
@@ -203,6 +293,13 @@ export function createStartDeadline(deps: StartDeadlineDeps) {
         const sess = session as EmitterSession & { activeSession?: unknown };
         stop();
         clearTimeout(mute);
+        clearTimeout(turn);
+        listen = null;
+        try {
+          followAudio(session as AudioSession, engine, callT0 === null);
+        } catch {
+          callerAudio.drop();
+        }
         const now = Date.now();
         callT0 ??= now;
         let connected = false;
@@ -220,6 +317,7 @@ export function createStartDeadline(deps: StartDeadlineDeps) {
             if (connected || (ev as { type?: string } | undefined)?.type === 'error') return;
             connected = true;
             stop();
+            if (!deps.wayBack?.()) callerAudio.drop(); // no other engine will need it
           });
         }
         watchMute(sess, engine);
