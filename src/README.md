@@ -24,7 +24,6 @@ ne peut pas extraire proprement sans gros refactor.
 | **`remote-log.ts`** | `remoteLog()` — POST `/api/events` best-effort. Mirror stdout pour Railway logs. `enterSession()`/`runWithSession()` propagent `origin` via AsyncLocalStorage. |
 | **`post-call.ts`** | `postCallEnd()` (inbound → `/api/calls/end`) et `postCampaignResult()` (campagne → `/api/agent/campaign-result`). Retry/backoff 3 tentatives, dump console du payload en dernier recours. |
 | **`greeting-player.ts`** | `fetchOpenerPcm()` (GET `/api/agent/greeting-audio`, timeout 600 ms, null si indispo) + `pcmToFrameStream()` — accueil pré-généré joué via `session.say`. |
-| **`greeting-instructions.ts`** | `greetingInstructionsText()` — what the engine is told to open with: the greeting word for word, then the persona's first step, or stop and listen when the greeting already ends with a question. |
 | **`pricing.ts`** | `computeRealtimeCostUsd()` — coût USD d'un appel depuis le breakdown tokens (audio/texte/cached) au tarif du modèle. |
 | **`region-probe.ts`** | `probeRegionsAtStartup()` — RTT réels vers Twilio/LiveKit/OpenAI/Web au boot, loggé `infra_region_probe`. N'utilise PAS `web-api.ts` (sonde réseau bas niveau). |
 | **`phone.ts`** | `callerNumber()` — numéro masqué → vide (l'agent le demande). `toIsraeliLocal()` — `+972…` → `0…`. Appliqué partout où un numéro E.164 entre dans le flux conversationnel ou les tools. |

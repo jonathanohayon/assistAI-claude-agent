@@ -12,7 +12,6 @@ import {
   askClientAgent,
   buildClientAgentRequest,
   toolResultText,
-  type ClientAgentResult,
 } from '../src/client-agent.js';
 import { createAgentPool, MAX_RESPONSE_BYTES } from '../src/net/agent-post.js';
 import type { ResolvedAddress, Resolver } from '../src/net/safe-url.js';
@@ -249,7 +248,7 @@ for (const opts of [{ hasOwnerChannel: false }, {}]) {
 
 // ── 5b. the tool's "no answer" text follows the served hasOwnerChannel (#64)
 {
-  const run = async (hasOwnerChannel: unknown, takesNoMessage?: boolean, ask: () => Promise<ClientAgentResult> = async () => ({ answer: null, elapsedMs: 2500, failure: 'timeout' as const })) =>
+  const run = async (hasOwnerChannel: unknown) =>
     (makeClientAgentTools({
       webhook: hook,
       getCallId: () => 'f39f8112641da664',
@@ -257,8 +256,7 @@ for (const opts of [{ hasOwnerChannel: false }, {}]) {
       getCallerSaid: () => 'raw caller words',
       getHistory: () => [],
       hasOwnerChannel,
-      ...(takesNoMessage === undefined ? {} : { takesNoMessage }),
-      ask,
+      ask: async () => ({ answer: null, elapsedMs: 2500, failure: 'timeout' as const }),
     }).ask_client_agent as unknown as { execute: (a: unknown, o: unknown) => Promise<string> }).execute({ question: 'q' }, {});
   const log = console.log;
   console.log = () => {};
@@ -266,23 +264,8 @@ for (const opts of [{ hasOwnerChannel: false }, {}]) {
   const noChannel = await run(false);
   const absent = await run(undefined);
   const notLiteral = await run('true');
-  // A call answered only for the customer's agent: no message, whatever the owner receives, on a timeout and on an error.
-  const agentOnly = [
-    await run(true, true),
-    await run(false, true),
-    await run(true, true, async () => {
-      throw new Error('mock');
-    }),
-  ];
-  const reception = await run(true, false);
   console.log = log;
   assert.match(withChannel, /offer to take a message/, 'a channel: offer a message, as before');
-  assert.equal(reception, withChannel, 'a reception call: unchanged');
-  for (const t of agentOnly) {
-    assert.match(t, /only that you can't check this right now/);
-    assert.match(t, /Do NOT offer to take, note or pass on a message/);
-    assert.doesNotMatch(t, /and offer to take|note their request/);
-  }
   for (const t of [noChannel, absent, notLiteral]) {
     assert.match(t, /you note their request for the team/, 'no channel: note the request');
     assert.doesNotMatch(t, /offer to take a message \(/, 'no channel: never offer a message');
