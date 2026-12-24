@@ -174,6 +174,8 @@ export interface ProviderFailover<M = unknown> {
   provider: () => RealtimeProvider;
   /** The engine a fallback would run, with its model already built: startFallback then uses it. Null: none. */
   prepare: () => { engine: RealtimeProvider; model: M } | null;
+  /** The first engine, while the call may still go back to it; else null. */
+  wayBack: () => RealtimeProvider | null;
   /** True once the call has moved to another engine. */
   fallbackStarted: () => boolean;
   /** True while a refusal right now would start a fallback (the fatal-close grace uses it). */
@@ -323,6 +325,7 @@ export function createProviderFailover<M>(deps: ProviderFailoverDeps<M>): Provid
       if (!to || moves > 0) return null;
       return (prepared ??= { engine: to, model: buildTarget(to) });
     },
+    wayBack: () => (moves === 1 && eligible() ? target() : null),
     shouldDropError: (error: unknown) => isObj(error) && dropped.has(error),
     provider: () => activeProvider,
     fallbackStarted: () => moves > 0,

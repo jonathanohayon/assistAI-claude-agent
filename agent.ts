@@ -491,6 +491,7 @@ export default defineAgent<ProcessUserData>({
       canMove: () => failover?.eligible() ?? false,
       standby,
       other: () => failover?.prepare() ?? null,
+      wayBack: () => failover?.wayBack() ?? null,
     });
     // A fatal error (each session has its own createFatalGate, src/realtime-errors):
     // the other engine takes the call at once, else a recorded sentence, then the

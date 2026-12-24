@@ -1,7 +1,8 @@
 /**
  * The bare connections of a slow start: a second one is opened beside an
  * engine that is not connected yet, and the engine that is not serving keeps
- * its own until the serving one is heard. One object per call.
+ * its own until the serving one is heard. After a cut, a second one to the same
+ * engine is opened in the same way, once per cut. One object per call.
  * Unit-tested in tests/start-standby.test.ts.
  *
  * A bare connection carries nothing: no session, no instructions, no greeting.
@@ -12,7 +13,8 @@
  *   - the serving session's own opens first: it serves, the other one waits;
  *   - the other one opens first: `onOpen` moves the call (src/provider-fallback.ts),
  *     or, on the same engine, the waiting session takes it over.
- * A connection of a session that was left is never handed to that session.
+ * A connection of a session that was left is never handed to that session, and
+ * the one it had is closed at once: nothing it sends later is heard or run.
  *
  * Closed (`end`, `stop`, `closed`): at the first sound, at the limit, when the
  * call ends. An attempt still in progress cannot be cut from outside the
@@ -25,7 +27,7 @@
 import { APIConnectionError } from '@livekit/agents';
 import type * as openai from '@livekit/agents-plugin-openai';
 
-import { FIRST_RETRY_MS, MAX_RETRY, RETRY_INTERVAL_MS } from './start-deadline.js';
+import { ENGINE_START_MS, FIRST_RETRY_MS, MAX_RETRY, RETRY_INTERVAL_MS, canReconnect, type EngineConnOptions } from './start-deadline.js';
 
 /** What is used of a `ws` WebSocket. */
 export interface BareSocket {
@@ -33,8 +35,16 @@ export interface BareSocket {
   pause(): void;
   resume(): void;
   terminate(): void;
+  onmessage?: unknown;
 }
 type Dial = () => Promise<BareSocket>;
+/** What a session gives with each attempt, for the ones after a cut. */
+interface Again {
+  /** src/start-deadline.ts EngineConnOptions. */
+  cutAt: () => number | null;
+  /** Another connection of the same session. */
+  real: Dial;
+}
 
 interface Line {
   engine: string;
@@ -51,6 +61,8 @@ interface Serving {
   engine: string;
   /** The attempt in progress; null between two attempts and once handed over. */
   line: Line | null;
+  /** The connection handed over last; null while it waits for one. */
+  socket: BareSocket | null;
   /** When a connection was first handed to this session (0: never). */
   openedAt: number;
   resolve: (socket: BareSocket) => void;
@@ -69,6 +81,8 @@ export function createStandby(log: (line: string) => void = (l) => console.log(l
   /** The call has left its first engine: the next session dials by itself. */
   let moved = false;
   let serving: Serving | null = null;
+  /** The cut that already has its second connection. */
+  let lastCut = 0;
   /** The connections no session holds, one per engine. */
   const kept = new Map<string, Line>();
   /** Sessions the call left, with what ends their wait. */
@@ -127,6 +141,7 @@ export function createStandby(log: (line: string) => void = (l) => console.log(l
     if (kept.get(line.engine) === line) kept.delete(line.engine);
     if (s.line !== line) drop(s.line);
     s.line = null;
+    s.socket = socket;
     s.openedAt ||= Date.now();
     drop(kept.get(s.engine)); // a second connection to the same engine is of no more use
     s.resolve(socket);
@@ -144,21 +159,43 @@ export function createStandby(log: (line: string) => void = (l) => console.log(l
     else drop(s.line);
   };
 
+  /** After a cut: a second connection beside the attempts of this session. The first to open serves. */
+  const besideCut = (session: object, engine: string, cutAt: number, real: Dial) => {
+    lastCut = cutAt;
+    setTimeout(() => {
+      try {
+        if (over || lastCut !== cutAt || serving?.session !== session || serving.socket) return;
+        const line = open(engine, real);
+        keep(line, (socket) => {
+          const s = serving;
+          if (s?.session !== session || s.socket) drop(line);
+          else if (s.line) hand(s, line, socket);
+          // else: between two attempts, the next one takes it
+        });
+      } catch {
+        // the session's own attempts go on
+      }
+    }, cutAt + ENGINE_START_MS - Date.now());
+  };
+
   return {
     /** The plugin's createWsConn, for the session that serves the call. */
-    dial(session: object, engine: string, real: Dial): Promise<BareSocket> {
+    dial(session: object, engine: string, real: Dial, again?: Again): Promise<BareSocket> {
       if (over) return Promise.reject(new APIConnectionError({ message: 'the call is over', options: { retryable: false } }));
       return new Promise<BareSocket>((resolve, reject) => {
         // Left, not closed yet: no new attempt, the wait ends with its close().
         if (left.has(session)) return void left.set(session, reject);
         if (serving && serving.session !== session) leave(false);
         const before = serving?.session === session ? serving : null;
-        const s: Serving = { session, engine, line: null, openedAt: before?.openedAt ?? 0, resolve, reject };
+        const s: Serving = { session, engine, line: null, socket: null, openedAt: before?.openedAt ?? 0, resolve, reject };
         const waiting = kept.get(engine);
         if (waiting?.socket?.readyState === OPEN) {
           serving = s;
           return hand(s, waiting, waiting.socket);
         }
+        const lost = () => new APIConnectionError({ message: 'the engine did not come back in time', options: { retryable: false } });
+        const since = again?.cutAt() ?? null;
+        if (since !== null && !canReconnect(since)) return reject(lost());
         const gone = waiting && (waiting.failure !== undefined || waiting.socket);
         if (gone) drop(waiting);
         // Still opening: taken over as it is. Except the second connection to
@@ -167,23 +204,28 @@ export function createStandby(log: (line: string) => void = (l) => console.log(l
         if (line === waiting) kept.delete(engine);
         s.line = line;
         line.onOpen = (socket) => hand(s, line, socket);
+        // Read after the attempt has begun: the first one after a cut sets it.
+        const cutAt = again?.cutAt() ?? null;
         line.onFail = (error) => {
           s.line = null;
-          reject(error);
+          // No time for another real attempt: the plugin gives up now.
+          reject(cutAt !== null && !canReconnect(cutAt, RETRY_INTERVAL_MS) ? lost() : error);
         };
         serving = s;
+        if (again && cutAt !== null && cutAt !== lastCut) besideCut(session, engine, cutAt, again.real);
       });
     },
 
     /**
      * Opens the second connection, once per call. `onOpen`: it opened while the
      * serving session has none (never called for the same engine). A passing
-     * failure is tried again at the plugin's own rhythm, while `wanted`.
+     * failure is tried again at the plugin's own rhythm, while `wanted`. An
+     * engine that refuses for good is replaced by `instead`, the serving one.
      */
-    start(engine: string, real: Dial, onOpen: () => void, wanted: () => boolean = () => true): void {
+    start(engine: string, real: Dial, onOpen: () => void, wanted: () => boolean = () => true, instead?: { engine: string; real: Dial }): void {
       if (over || used) return;
       used = true;
-      const attempt = (retries: number) => {
+      const attempt = (engine: string, real: Dial, retries: number) => {
         const line = open(engine, real);
         keep(line, (socket) => {
           const s = serving;
@@ -194,20 +236,28 @@ export function createStandby(log: (line: string) => void = (l) => console.log(l
           // else: between two attempts, the next one takes it
         });
         line.onFail = (error) => {
-          if (retries === MAX_RETRY || (error as { retryable?: boolean } | undefined)?.retryable !== true) return;
+          // No longer kept: heard, ended, or a session has dialled this engine itself.
+          const useful = () => kept.get(engine) === line && !moved && !serving?.openedAt && wanted();
+          const retryable = (error as { retryable?: boolean } | undefined)?.retryable;
+          if (retryable === false && instead && engine !== instead.engine && useful()) return attempt(instead.engine, instead.real, 0);
+          if (retries === MAX_RETRY || retryable !== true) return;
           setTimeout(() => {
-            // No longer kept: heard, ended, or a session has dialled this engine itself.
-            if (kept.get(engine) !== line || moved || serving?.openedAt || !wanted()) return;
-            attempt(retries + 1);
+            if (useful()) attempt(engine, real, retries + 1);
           }, retries === 0 ? FIRST_RETRY_MS : RETRY_INTERVAL_MS);
         };
       };
-      attempt(0);
+      attempt(engine, real, 0);
     },
     used: () => used,
 
-    /** The call leaves the serving session; its attempt in progress is kept when the call may come back. */
-    leave,
+    /** The call leaves the serving session: its connection is closed; an attempt in progress is kept when the call may come back. */
+    leave(mayComeBack: boolean): void {
+      const socket = serving?.socket;
+      leave(mayComeBack);
+      if (!socket) return;
+      socket.onmessage = null; // what is already received is not delivered either
+      socket.terminate();
+    },
     /** The session is closing: its wait ends now, whatever its attempt does. */
     closed(session: object): void {
       const reject = left.get(session);
@@ -224,6 +274,17 @@ export function createStandby(log: (line: string) => void = (l) => console.log(l
       }
     },
 
+    /** Runs `then` now if this engine's waiting connection is open, else when it opens. */
+    whenOpen(engine: string, then: () => void): void {
+      const line = kept.get(engine);
+      if (!line || line.failure !== undefined) return;
+      if (line.socket) return line.socket.readyState === OPEN ? then() : undefined;
+      const { onOpen } = line;
+      line.onOpen = (socket) => {
+        onOpen(socket);
+        then();
+      };
+    },
     isOpen: (engine: string) => kept.get(engine)?.socket?.readyState === OPEN,
     /** The engine refused the waiting connection, and would refuse the next one. */
     refused: (engine: string) => (kept.get(engine)?.failure as { retryable?: boolean } | undefined)?.retryable === false,
@@ -232,8 +293,9 @@ export function createStandby(log: (line: string) => void = (l) => console.log(l
 
     /** The engine's first sound: the other connection is of no more use. */
     spoke(engine: string): void {
-      if (used && !heard) say(`[engine_connect] served=${engine}`);
+      if (heard) return; // called at every change of state: a connection opened after a cut stays
       heard = true;
+      if (used) say(`[engine_connect] served=${engine}`);
       end();
     },
     /** No connection waits any more. */
@@ -270,7 +332,9 @@ export function withStandby<R extends { RealtimeModel: unknown; RealtimeSession:
       let real: Promise<BareSocket> | undefined;
       const dial = () => (real ??= super.createWsConn() as unknown as Promise<BareSocket>);
       try {
-        return standby.dial(this, engine, dial) as never;
+        const conn = (this as unknown as { _options?: { connOptions?: Partial<EngineConnOptions> } })._options?.connOptions;
+        const again = conn?.cutAt && { cutAt: conn.cutAt, real: () => super.createWsConn() as unknown as Promise<BareSocket> };
+        return standby.dial(this, engine, dial, again) as never;
       } catch {
         return dial() as never;
       }

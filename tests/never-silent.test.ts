@@ -359,13 +359,13 @@ test('fatal error with no other engine, on each engine: the recorded sentence, t
 });
 
 // ── 3. The start clock ────────────────────────────────────────────────────
-test('the numbers: engine 4.5 s, call 10.5 s, reconnection at most 12.2 s', () => {
+test('the numbers: engine 4.5 s, call 10.5 s, reconnection at most 24 s', () => {
   assert.ok(ENGINE_START_MS < START_ATTEMPT_MS, 'the clock, not the attempt, calls the other engine');
   assert.ok(CALL_START_MS < 12_000);
-  assert.equal(reconnectWorstCaseMs(), 12_200);
+  assert.equal(reconnectWorstCaseMs(), 24_000);
 });
 
-test('one attempt: 10 s at the start, 6 s after a cut; the attempts share a budget; each model has its own', () => {
+test('one attempt: 10 s, at the start and after a cut; the attempts share a budget; each model has its own', () => {
   mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
   try {
     const c = engineConnOptions();
@@ -375,10 +375,10 @@ test('one attempt: 10 s at the start, 6 s after a cut; the attempts share a budg
     assert.deepEqual([next(0), next(8_100), next(4_000)], [START_ATTEMPT_MS, 2_000, 100]);
     c.opened();
     // A cut, minutes later: hangs, then what is left.
-    assert.deepEqual([next(300_000), next(6_100), next(3_900)], [RECONNECT_ATTEMPT_MS, 1_900, 100]);
+    assert.deepEqual([next(300_000), next(10_100), next(12_000)], [RECONNECT_ATTEMPT_MS, RECONNECT_ATTEMPT_MS, 1_900]);
     c.opened();
     // A cut whose first attempts are refused at once: the next one still has its time.
-    assert.deepEqual([next(5_000), next(100), next(2_000), next(2_000)], [RECONNECT_ATTEMPT_MS, RECONNECT_ATTEMPT_MS, 5_900, 3_900]);
+    assert.deepEqual([next(5_000), next(100), next(2_000), next(2_000)], [RECONNECT_ATTEMPT_MS, RECONNECT_ATTEMPT_MS, RECONNECT_ATTEMPT_MS, RECONNECT_ATTEMPT_MS]);
     assert.equal(engineConnOptions().timeoutMs, START_ATTEMPT_MS);
   } finally {
     mock.timers.reset();
@@ -574,16 +574,7 @@ test('real plugins: a cut mid-call, each new connection takes 3 s (or 5 s): the 
   );
 });
 
-test('real plugins: a cut mid-call and a service that never answers again: given up in time', async () => {
-  await Promise.all(
-    (['openai', 'xai'] as const).map(async (plugin) => {
-      const c = await cutThen(plugin, () => {});
-      await sleep(13_200);
-      await c.close();
-      assert.ok(c.gaveUpMs >= 11_900 && c.gaveUpMs < 12_900, `${plugin}: ${c.gaveUpMs} ms`);
-    }),
-  );
-});
+// A service that never answers again after a cut: tests/start-standby.test.ts.
 
 test('real OpenAI and xAI plugins, a service that never answers: the other engine at 4.5 s', async () => {
   await Promise.all(
