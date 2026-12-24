@@ -125,19 +125,22 @@ ok('no effort (xAI default "high"): no reasoning on any URL or session.update, a
 
 // ── 3. Byte-identical without an effort ──────────────────────────────────
 const td = { type: 'server_vad', threshold: 0.6 };
-assert.deepEqual(grokModelOptions(base, {}, 'eve'), { model: 'grok-voice-mock', voice: 'eve', apiKey: 'test-key' });
-assert.deepEqual(grokModelOptions(base, { turnDetection: td }, 'rex'), { model: 'grok-voice-mock', voice: 'rex', apiKey: 'test-key', turnDetection: td });
+// The connect limits (src/start-deadline.ts), on every Grok call: the first connection's own.
+const conn = { connOptions: { maxRetry: 3, retryIntervalMs: 2_000, timeoutMs: 10_000 } };
+assert.deepEqual(grokModelOptions(base, {}, 'eve'), { model: 'grok-voice-mock', voice: 'eve', apiKey: 'test-key', ...conn });
+assert.deepEqual(grokModelOptions(base, { turnDetection: td }, 'rex'), { model: 'grok-voice-mock', voice: 'rex', apiKey: 'test-key', turnDetection: td, ...conn });
 assert.ok(!('baseURL' in grokModelOptions(base, { turnDetection: td }, 'rex')), 'no effort → no baseURL key');
 // Today's inline shape in agent.ts, for comparison: {...grokOptions, ...turnDetection?, voice}.
 assert.equal(
   JSON.stringify(grokModelOptions(base, { turnDetection: td }, 'rex')),
-  JSON.stringify({ ...base, ...{ turnDetection: td }, voice: 'rex' }),
+  JSON.stringify({ ...base, ...{ turnDetection: td }, voice: 'rex', ...conn }),
   'same keys in the same order as before',
 );
 assert.deepEqual(grokModelOptions(base, { reasoningEffort: 'none' }, 'eve'), {
   ...base,
   baseURL: 'wss://api.x.ai/v1?reasoning.effort=none',
   voice: 'eve',
+  ...conn,
 });
 ok('options: no effort → byte-identical to before (no baseURL); "none" → only baseURL added');
 

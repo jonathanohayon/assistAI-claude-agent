@@ -100,18 +100,19 @@ export async function handleConfigRefusal(deps: ConfigRefusalDeps): Promise<{ me
     }
   }
 
-  try {
+  // Sent before the hang-up, awaited after it: the caller never waits on a
+  // slow log (5 s when the web app is down), and the event is still delivered.
+  const logged = (async () => {
     await deps.remoteLog('agent', 'call_refused', deps.message, 'error', {
       ...deps.metadata,
       message_played: messagePlayed,
     });
-  } catch {
-    // Telemetry never blocks the hang-up.
-  }
+  })().catch(() => {});
   try {
     await deps.hangup();
   } catch (e) {
     log(`[call_refused] hangup threw (${(e as Error)?.message ?? 'error'})`);
   }
+  await logged;
   return { messagePlayed };
 }

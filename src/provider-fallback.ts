@@ -7,9 +7,12 @@
  * call by hand. This module makes that manual switch unnecessary.
  *
  * Trigger: the SAME condition as #68's spoken message: an UNRECOVERABLE
- * realtime model error (isSessionClosingProviderError) BEFORE the agent
- * produced any audio on this call. Never mid-conversation, never on a
- * recoverable error (a 429 the plugin retries).
+ * realtime model error (isSessionClosingProviderError) BEFORE the ENGINE
+ * produced any audio on this call (the pre-rendered greeting is ours: it does
+ * not count, src/agent-audio.ts). Never mid-conversation, never on a
+ * recoverable error (a 429 the plugin retries), except one the fatal gate
+ * knows cannot recover (onFatalError: a bad key or no quota that Gemini's
+ * plugin still retries).
  *
  * Action: ONE retry on the other configured provider (xai ↔ openai,
  * gemini → openai; openai → xai only when XAI_API_KEY is set), with that
@@ -28,6 +31,10 @@
  * to the SDK untouched. If `_onError` is missing (SDK change), no gate, no
  * fallback: today's behaviour.
  *
+ * One way back: an engine left only because it was slow to connect
+ * (src/start-deadline.ts, isSlowStart) takes the call again, once, with its own
+ * voice and model, if the other one fails before it is heard. Never a third move.
+ *
  * Never a loop: at most one fallback per call. The fallback provider refusing
  * before speaking → #68 / #69's spoken message naming the provider that
  * refused LAST, then the hangup, exactly as today.
@@ -44,6 +51,7 @@
  */
 import { refusalReasonOf, isSessionClosingProviderError, type RefusalMessage } from './refusal-message.js';
 import type { RealtimeProvider } from './realtime-provider.js';
+import { isSlowStart } from './start-deadline.js';
 import { VOICE_IDS } from 'tamara-voice/public';
 
 type Env = Record<string, string | undefined>;
@@ -126,14 +134,20 @@ export interface ProviderFailoverDeps<M> {
   webhookMode?: boolean;
   /** False when the close gate could not be installed: no fallback (today's behaviour). */
   gateInstalled: boolean;
-  /** True once any agent audio played on this call (greeting included). */
+  /** True once the engine itself spoke on this call (the pre-rendered greeting does not count). */
   hasAgentAudio: () => boolean;
   /** The account's OpenAI voice (`cfg.voice`): the fallback voice onto OpenAI (fallbackVoiceFor). */
   accountVoice?: string | null | undefined;
   /** Builds the fallback realtime model (injected: no provider call in tests). */
   buildModel: (provider: RealtimeProvider, voice: string) => M;
   /** Puts the new model in charge on the same AgentSession (updateAgent); runs the opener. */
-  swapModel: (model: M, provider: RealtimeProvider) => void;
+  swapModel: (model: M, provider: RealtimeProvider, back: boolean) => void;
+  /** Builds the first session's model again (its own voice and model id), for the way back. Absent: no way back. */
+  buildFirstModel?: () => M;
+  /** False when that engine can't take the call now (src/start-deadline.ts `mayMove`). */
+  mayMove?: (provider: RealtimeProvider) => boolean;
+  /** The bare connections (src/standby.ts): told when the call moves, and when it ends. */
+  standby?: { leave: (mayComeBack: boolean) => void; end: () => void };
   /** #68 / #69's message for a provider (the one that refused last). */
   makeRefusalMessage: (provider: RealtimeProvider) => RefusalMessage;
   /** #67's reporter for a provider. */
@@ -142,14 +156,27 @@ export interface ProviderFailoverDeps<M> {
   log?: (line: string) => void;
 }
 
-export interface ProviderFailover {
+export interface ProviderFailover<M = unknown> {
   /** The AgentSession `error` listener. Never throws. */
   onSessionError: (ev: unknown) => void;
+  /**
+   * The fatal gate's call (src/realtime-errors.ts): this error of `provider`
+   * can never recover, whatever its `recoverable` flag. Moves the call to the
+   * other provider, else plays the message and closes the line. `error` is the
+   * provider's error. Never throws.
+   */
+  onFatalError: (provider: RealtimeProvider, error: unknown) => void;
+  /** The session is gone and nobody handled it: the message, then the line closes. Once per call. */
+  lineLost: () => Promise<void>;
   /** The close gate's question: is this SDK error one to drop (do not close the session)? */
   shouldDropError: (error: unknown) => boolean;
   /** The provider currently serving the call. */
   provider: () => RealtimeProvider;
-  /** True once the one fallback of this call has started. */
+  /** The engine a fallback would run, with its model already built: startFallback then uses it. Null: none. */
+  prepare: () => { engine: RealtimeProvider; model: M } | null;
+  /** The first engine, while the call may still go back to it; else null. */
+  wayBack: () => RealtimeProvider | null;
+  /** True once the call has moved to another engine. */
   fallbackStarted: () => boolean;
   /** True while a refusal right now would start a fallback (the fatal-close grace uses it). */
   eligible: () => boolean;
@@ -159,26 +186,36 @@ export interface ProviderFailover {
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object';
 
-export function createProviderFailover<M>(deps: ProviderFailoverDeps<M>): ProviderFailover {
+export function createProviderFailover<M>(deps: ProviderFailoverDeps<M>): ProviderFailover<M> {
   const log = deps.log ?? ((line: string) => console.warn(line));
   const env = deps.env ?? process.env;
   let activeProvider = deps.initialProvider;
   let activeModel: M = deps.initialModel;
-  let started = false;
+  let moves = 0;
+  /** The first engine was only slow: the call may come back to it. */
+  let firstWasSlow = false;
+  let prepared: { engine: RealtimeProvider; model: M } | null = null;
   const dropped = new WeakSet<object>();
   let reporter = deps.makeRefusalReporter(activeProvider);
   let message = deps.makeRefusalMessage(activeProvider);
 
   const target = (): RealtimeProvider | null =>
-    fallbackProviderFor(activeProvider, { env, webhookMode: deps.webhookMode === true });
+    moves === 0
+      ? fallbackProviderFor(activeProvider, { env, webhookMode: deps.webhookMode === true })
+      : moves === 1 && firstWasSlow && deps.buildFirstModel
+        ? deps.initialProvider
+        : null;
 
   const eligible = (): boolean => {
     try {
-      return deps.gateInstalled && !started && !deps.hasAgentAudio() && target() !== null;
+      const to = target();
+      return deps.gateInstalled && !deps.hasAgentAudio() && to !== null && (deps.mayMove?.(to) ?? true);
     } catch {
       return false;
     }
   };
+
+  const buildTarget = (to: RealtimeProvider): M => deps.buildModel(to, fallbackVoiceFor(to, deps.accountVoice));
 
   const drop = (inner: unknown) => {
     if (isObj(inner)) dropped.add(inner);
@@ -188,7 +225,9 @@ export function createProviderFailover<M>(deps: ProviderFailoverDeps<M>): Provid
   const startFallback = (to: RealtimeProvider, ev: Record<string, unknown>): boolean => {
     const from = activeProvider;
     const reason = refusalReasonOf(from, ev) ?? 'unknown';
-    started = true;
+    const back = moves === 1;
+    if (!back) firstWasSlow = isSlowStart((ev['error'] as { error?: unknown } | undefined)?.error);
+    moves++;
     const override = env['REALTIME_PROVIDER']?.trim();
     try {
       log(`[realtime] fallback from=${from} to=${to} reason=${reason}`);
@@ -207,10 +246,11 @@ export function createProviderFailover<M>(deps: ProviderFailoverDeps<M>): Provid
       // logging never blocks the fallback
     }
     try {
-      const model = deps.buildModel(to, fallbackVoiceFor(to, deps.accountVoice));
+      const model = back ? deps.buildFirstModel!() : prepared?.engine === to ? prepared.model : buildTarget(to);
       const nextReporter = deps.makeRefusalReporter(to);
       const nextMessage = deps.makeRefusalMessage(to);
-      deps.swapModel(model, to);
+      deps.standby?.leave(firstWasSlow && !back);
+      deps.swapModel(model, to, back);
       activeProvider = to;
       activeModel = model;
       reporter = nextReporter;
@@ -231,7 +271,34 @@ export function createProviderFailover<M>(deps: ProviderFailoverDeps<M>): Provid
     }
   };
 
+  /** The other provider when possible (true), else the message + the hangup (false). */
+  const moveOrEnd = (ev: Record<string, unknown>): boolean => {
+    const to = eligible() ? target() : null;
+    if (to && startFallback(to, ev)) return true;
+    deps.standby?.end();
+    void message.onRefusal();
+    return false;
+  };
+
   return {
+    onFatalError: (provider: RealtimeProvider, error: unknown) => {
+      try {
+        if (provider !== activeProvider) {
+          log(`[realtime] fatal from the replaced provider ${provider} ignored`);
+          return;
+        }
+        // Same shape as the AgentSession event, for #67's log and A2b's memory.
+        const ev = { error: { type: 'realtime_model_error', error, recoverable: false } };
+        reporter(ev);
+        message.observe(ev);
+        moveOrEnd(ev);
+      } catch (e) {
+        log(`[realtime] fatal error handler threw (${(e as Error)?.message ?? 'error'})`);
+      }
+    },
+    lineLost: async () => {
+      await message.onRefusal().catch(() => {});
+    },
     onSessionError: (ev: unknown) => {
       try {
         if (!isObj(ev)) return;
@@ -239,7 +306,7 @@ export function createProviderFailover<M>(deps: ProviderFailoverDeps<M>): Provid
         const isRealtime = isObj(inner) && inner['type'] === 'realtime_model_error';
         // A late error from the replaced model (its session is being closed):
         // never a message, never a hangup, never a session close.
-        if (started && isRealtime && 'source' in ev && ev['source'] !== undefined && ev['source'] !== activeModel) {
+        if (moves > 0 && isRealtime && 'source' in ev && ev['source'] !== undefined && ev['source'] !== activeModel) {
           drop(inner);
           log('[realtime] error from the replaced provider ignored after the fallback');
           return;
@@ -248,21 +315,20 @@ export function createProviderFailover<M>(deps: ProviderFailoverDeps<M>): Provid
         reporter(ev);
         message.observe(ev);
         if (!isSessionClosingProviderError(ev)) return;
-        if (eligible()) {
-          const to = target();
-          if (to && startFallback(to, ev)) {
-            drop(inner);
-            return;
-          }
-        }
-        void message.onRefusal();
+        if (moveOrEnd(ev)) drop(inner);
       } catch (e) {
         log(`[realtime] failover listener threw (${(e as Error)?.message ?? 'error'})`);
       }
     },
+    prepare: () => {
+      const to = eligible() ? target() : null;
+      if (!to || moves > 0) return null;
+      return (prepared ??= { engine: to, model: buildTarget(to) });
+    },
+    wayBack: () => (moves === 1 && eligible() ? target() : null),
     shouldDropError: (error: unknown) => isObj(error) && dropped.has(error),
     provider: () => activeProvider,
-    fallbackStarted: () => started,
+    fallbackStarted: () => moves > 0,
     eligible,
     playout: () => message.playout(),
   };

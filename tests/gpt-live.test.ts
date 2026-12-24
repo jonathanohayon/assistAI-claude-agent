@@ -118,7 +118,7 @@ ok('recap flag: GPT-Live calls only; other engines\' extras and payloads byte-id
   assert.ok(!/new voice\.AgentSession\([^)]*GPTLiveModel/.test(agentSrc));
   assert.equal((agentSrc.match(/new voice\.AgentSession\(/g) ?? []).length, 1, 'one AgentSession for every engine');
   // The stdout filter is installed first, whatever the engine.
-  assert.ok(agentSrc.indexOf('installPiiStdoutFilter();') > 0);
+  assert.equal(/^import .*$/m.exec(agentSrc)?.[0], "import './src/output-guard.js';");
   ok('privacy: GPT-Live calls go through the ONE session.start (record: false) and the stdout filter');
 }
 

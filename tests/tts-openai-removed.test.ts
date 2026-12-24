@@ -161,7 +161,7 @@ test('speakVerbatim: a null engine → the model; a working engine → session.s
     assert.deepEqual(s.said, []);
     assert.deepEqual(s.replies, [verbatimInstructions(LINE)]);
     assert.equal(warns.length, 1);
-    assert.match(warns[0]!, /mock tts down/);
+    assert.equal(warns[0], '[tts] unknown error — repli sur le modèle');
   }
 });
 
